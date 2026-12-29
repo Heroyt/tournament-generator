@@ -124,7 +124,7 @@ class Game implements WithId, Exportable, JsonSerializable
 	 * @throws Exception
 	 */
 	public function setResults(array $results = []) : Game {
-		if (count($this->results) === 0) {
+		if (count($this->results) !== 0) {
 			$this->resetResults();
 		}
 		arsort($results);
@@ -157,6 +157,9 @@ class Game implements WithId, Exportable, JsonSerializable
 			$this->resetTeamScore($teamId, $score);
 		}
 		$this->results = [];
+		// Back to the state of a game that was not played yet
+		unset($this->winId, $this->lossId, $this->secondId, $this->thirdId);
+		$this->drawIds = [];
 		return $this;
 	}
 
@@ -200,10 +203,13 @@ class Game implements WithId, Exportable, JsonSerializable
      * @return Team|null
      */
     public function getTeam(int|string $id): ?Team {
-        $key = array_search($id, array_map(static function ($a) {
-            return $a->getId();
-        }, $this->teams), true);
-        return ($key !== false ? $this->teams[$key] : null);
+        foreach ($this->teams as $team) {
+            // PHP turns array keys like "22" into integers
+            if ((string) $team->getId() === (string) $id) {
+                return $team;
+            }
+        }
+        return null;
     }
 
 	/**
