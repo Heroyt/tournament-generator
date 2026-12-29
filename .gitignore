@@ -48,7 +48,7 @@ build/coverage
 phpDocumentor.phar
 *cache/
 
-docs/html
+/site/
 
 build/infection/infection.log
 build/infection/infection-log.json

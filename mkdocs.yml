@@ -1,4 +1,5 @@
 site_name: Tournament Generator
+site_url: https://heroyt.github.io/tournament-generator/
 repo_url: https://github.com/Heroyt/tournament-generator
 repo_name: GitHub
 site_author: Tomáš Vojík (Heroyt)
@@ -31,3 +32,4 @@ nav:
       - 'Export structure': export/structure.md
       - 'Export modifiers': export/modifiers.md
       - 'Import': export/import.md
+  - API reference: https://heroyt.github.io/tournament-generator/api/

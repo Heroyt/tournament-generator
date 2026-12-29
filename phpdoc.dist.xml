@@ -7,10 +7,10 @@
 >
     <title>Tournament Generator</title>
     <paths>
-        <output>docs</output>
+        <output>site/api</output>
         <cache>build/cache</cache>
     </paths>
-    <version number="0.3.0">
+    <version number="latest">
         <api>
             <source dsn=".">
                 <path>src</path>

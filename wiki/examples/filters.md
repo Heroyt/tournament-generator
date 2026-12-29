@@ -3,7 +3,7 @@
 
 Filters are special classes used in order to filter out teams only by some given criteria.
 
-You can apply filters to `getTeams()` and `sortTeams()` methods and **[Progressions](https://heroyt.github.io/tournament-generator/classes/TournamentGenerator-Progression.html)**.
+You can apply filters to `getTeams()` and `sortTeams()` methods and **[Progressions](https://heroyt.github.io/tournament-generator/api/classes/TournamentGenerator-Progression.html)**.
 
 ---
 
@@ -87,7 +87,7 @@ This will move 2 best teams from `$group` to `$nextGroup` and all others to `$an
 
 ##More complex filters
 
-If you need to, you can also combine filters to create more complex filters. This uses a helper **[Filter class](https://heroyt.github.io/tournament-generator/classes/TournamentGenerator-Helpers-Filter.html)**.
+If you need to, you can also combine filters to create more complex filters. This uses a helper **[Filter class](https://heroyt.github.io/tournament-generator/api/classes/TournamentGenerator-Helpers-Filter.html)**.
 
 One way of combining filters is creating a list of them. Then it will require the teams to satisfy all of them.
 

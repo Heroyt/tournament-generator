@@ -1,0 +1,61 @@
+name: Documentation
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ master ]
+    paths:
+      - 'src/**'
+      - 'wiki/**'
+      - 'mkdocs.yml'
+      - 'phpdoc.dist.xml'
+      - '.github/workflows/docs.yml'
+  pull_request:
+    branches: [ master ]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build the guide and the API reference
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.14'
+
+      # MkDocs empties the site folder, so the API reference comes second
+      - name: Build the guide
+        run: |
+          pip install mkdocs==1.6.1
+          mkdocs build --strict
+
+      - name: Build the API reference
+        run: docker run --rm -v "$PWD:/data" phpdoc/phpdoc:3
+
+      - uses: actions/upload-pages-artifact@v5
+        if: github.event_name != 'pull_request'
+        with:
+          path: site
+
+  deploy:
+    name: Publish to GitHub Pages
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

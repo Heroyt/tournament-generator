@@ -39,8 +39,10 @@
 		}
 	},
 	"scripts": {
-		"docs": "php phpDocumentor.phar -s src/ -t docs/api/",
-		"doxygen": "doxygen",
+		"docs": [
+			"mkdocs build --strict",
+			"docker run --rm -v \"$PWD:/data\" phpdoc/phpdoc:3"
+		],
 		"test": "./vendor/bin/phpunit",
 		"testMutation": "./vendor/bin/infection --threads=4",
 		"phpstan": "./vendor/bin/phpstan analyse -c phpstan.neon",
