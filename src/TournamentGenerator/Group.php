@@ -98,7 +98,9 @@ class Group extends HierarchyBase implements WithGeneratorSetters, WithSkipSette
     public function addTeam(Team ...$teams) : Group {
         foreach ($teams as $team) {
             $this->teams->insert($team);
-            $team->addGroupResults($this);
+            if (($team->groupResults[$this->id]['group'] ?? null) !== $this) {
+                $team->addGroupResults($this);
+            }
         }
 
         return $this;
