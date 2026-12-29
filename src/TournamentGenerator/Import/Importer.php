@@ -116,8 +116,10 @@ class Importer
             // Check tournament type (can be a preset)
             if (empty($setting['type']) || 'general' === $setting['type']) {
                 $tournament = new Tournament();
-            } else {
+            } elseif (is_a($setting['type'], Tournament::class, true)) {
                 $tournament = new $setting['type']();
+            } else {
+                throw new InvalidImportDataException('Unknown tournament type');
             }
             self::$root = $tournament; // If set - Tournament is always root
 
