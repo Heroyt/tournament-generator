@@ -28,9 +28,6 @@
 	"minimum-stability": "dev",
 	"prefer-stable": true,
 	"config": {
-		"platform": {
-			"php": "8.4.0"
-		},
 		"optimize-autoloader": true,
 		"sort-packages": true,
 		"allow-plugins": {
@@ -58,11 +55,16 @@
 			"TournamentGenerator\\": "src/TournamentGenerator/"
 		}
 	},
+	"autoload-dev": {
+		"psr-4": {
+			"TournamentGenerator\\Tests\\": "tests/"
+		}
+	},
 	"require-dev": {
-		"friendsofphp/php-cs-fixer": "^3.84",
-		"infection/infection": "^0.30",
-		"phpstan/phpstan": "^2.1",
-		"phpunit/phpunit": "^12.2",
-		"rector/rector": "^2.1"
+		"friendsofphp/php-cs-fixer": "3.95.33",
+		"infection/infection": "^0.35",
+		"phpstan/phpstan": "2.4.1",
+		"phpunit/phpunit": "13.5.7",
+		"rector/rector": "^2.9"
 	}
 }

@@ -1,24 +1,15 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <phpunit xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" bootstrap="vendor/autoload.php" colors="true"
-         stopOnFailure="false" xsi:noNamespaceSchemaLocation="https://schema.phpunit.de/12.2/phpunit.xsd"
-         cacheDirectory=".phpunit.cache">
-  <coverage>
-    <report>
-      <clover outputFile="build/coverage.xml"/>
-      <html outputDirectory="build/coverage"/>
-      <php outputFile="build/coverage.serialized"/>
-    </report>
-  </coverage>
+         xsi:noNamespaceSchemaLocation="vendor/phpunit/phpunit/phpunit.xsd"
+         cacheDirectory=".phpunit.cache" failOnAllIssues="true" displayDetailsOnAllIssues="true">
   <testsuites>
     <testsuite name="Tournament Generator">
       <directory>tests</directory>
     </testsuite>
   </testsuites>
-  <logging/>
   <source>
     <include>
-      <directory>./src</directory>
-      <directory>./build</directory>
+      <directory>src</directory>
     </include>
   </source>
 </phpunit>

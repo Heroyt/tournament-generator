@@ -13,12 +13,13 @@ $finder = (new PhpCsFixer\Finder())
 
 return (new PhpCsFixer\Config())
     ->setParallelConfig(PhpCsFixer\Runner\Parallel\ParallelConfigFactory::detect())
+    ->setUnsupportedPhpVersionAllowed(true)
     ->setRules(
         [
             '@PhpCsFixer'                => true,
             '@PER-CS'                    => true,
             '@PSR12'                     => true,
-            '@PHP84Migration'            => true,
+            '@PHP8x4Migration'           => true,
             'array_syntax'               => ['syntax' => 'short'],
             'align_multiline_comment'    => true,
             'array_indentation'          => true,
