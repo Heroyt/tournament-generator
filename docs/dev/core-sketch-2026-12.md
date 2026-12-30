@@ -1,6 +1,6 @@
 # Sketch: core, adapters and saved state
 
-Goes with `survey-2026-12.md` and `options-2026-12.md`. A basis for discussion, nothing here is decided or built. It assumes option C of question 1: objects that never change.
+Goes with `survey-2026-12.md` and `options-2026-12.md`. This was the basis for discussion. **What was decided is in `design-1.0.md`**, which counts wherever the two differ. It assumes option C of question 1: objects that never change.
 
 ## The boundary
 

@@ -1,6 +1,6 @@
 # Options for the major release
 
-Goes with `survey-2026-12.md`. **Questions 1 to 8 were decided on 29 December 2026, all as recommended.** The fix of question 2 is released as 0.5.6 and 0.6.1. Questions 9 to 12 are open. The new code samples are sketches: they show how the library would feel to use, none of it exists, and every name can change.
+Goes with `survey-2026-12.md`. **Questions 1 to 8 were decided on 29 December 2026, all as recommended.** The fix of question 2 is released as 0.5.6 and 0.6.1. Questions 9 to 12 were decided on 30 December in `design-1.0.md`, which counts wherever the two differ. The new code samples are sketches: they show how the library would feel to use, none of it exists, and every name can change.
 
 | | Question | Recommendation |
 |---|---|---|

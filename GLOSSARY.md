@@ -1,0 +1,114 @@
+# Tournament Generator
+
+The language for describing, scheduling and scoring a tournament of almost any shape.
+
+## Structure
+
+**Entrant**:
+A team or a single player taking part, known to the library only by an id.
+_Avoid_: Team, player, participant
+
+**Group**:
+A set of entrants who play one or more games among themselves and share one table.
+_Avoid_: Stage, pool, bracket
+
+**Round**:
+Groups that are played in the same part of a category, in parallel or taking turns. A round starts only when the round before it is finished.
+_Avoid_: Stage, phase
+
+**Category**:
+A part of a tournament with its own rounds, for example beginners and advanced. Its entrants can move on to another category.
+_Avoid_: Division, league
+
+**Plan**:
+The description of what will be played: categories, rounds, groups and their rules, without games or results.
+_Avoid_: Setup, template
+
+**Tournament**:
+A plan that has started, with its games and results. It covers all categories of one event, for example one day of play.
+_Avoid_: Competition, event
+
+**Preset**:
+A ready-made arrangement of ordinary rounds, groups and progressions, for example single elimination.
+_Avoid_: Template, format
+
+## Play
+
+**Pairing**:
+What decides who plays whom in a group, for example everyone against everyone.
+_Avoid_: Format, group type
+
+**Seeding**:
+The order of the entrants in a group, strongest first.
+_Avoid_: Ranking
+
+**Game**:
+A single match between two or more entrants of a group.
+_Avoid_: Match
+
+**Bye**:
+A round in which an entrant has no opponent. It is not a game.
+_Avoid_: Skip, free win
+
+**Position**:
+Where an entrant finished in one game. Entrants who share a position drew.
+_Avoid_: Place, rank
+
+**Score**:
+What an entrant achieved in one game, as a whole number. Positions can be worked out from scores, but a game can also have positions without scores.
+_Avoid_: Points
+
+**Points**:
+What an entrant earns in a table for the position in a game, as a whole number.
+_Avoid_: Score
+
+## Tables
+
+**Table**:
+The ranking of entrants over one group, or over any chosen groups.
+_Avoid_: Standings, leaderboard
+
+**Ranking rule**:
+What decides the order in a table, for example points or the direct encounter. Several rules apply one after another.
+_Avoid_: Tie-break, sorter
+
+**Rank**:
+Where an entrant stands in a table. In a single game it is the position.
+_Avoid_: Place
+
+**Tie**:
+Entrants whom no ranking rule could separate.
+_Avoid_: Draw
+
+## Moving on
+
+**Progression**:
+The move of entrants from one or more groups into a group of a later round, in the same or another category.
+_Avoid_: Advancement, promotion
+
+**Progression rule**:
+What decides which entrants a progression moves, for example the first two or everyone with two wins.
+_Avoid_: Filter
+
+**Open spot**:
+A spot in a group whose entrant isn't known yet, because it depends on another group.
+_Avoid_: Placeholder, blank team
+
+**Finishing a round**:
+The explicit step that closes a round and moves its entrants on.
+
+**Skipped group**:
+A group with a condition that wasn't met, so its games are never played. The second final of double elimination is one when the first final decides everything.
+
+## Changes
+
+**Correction**:
+A new result for a game that already had one.
+
+**Withdrawal**:
+An entrant leaves the tournament for good and can't move on anymore.
+_Avoid_: Dropout, forfeit
+
+**Replacement**:
+Another entrant takes over a spot.
+_Avoid_: Substitution
