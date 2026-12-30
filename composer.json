@@ -28,6 +28,9 @@
 	"minimum-stability": "dev",
 	"prefer-stable": true,
 	"config": {
+		"platform": {
+			"php": "8.4.1"
+		},
 		"optimize-autoloader": true,
 		"sort-packages": true,
 		"allow-plugins": {
