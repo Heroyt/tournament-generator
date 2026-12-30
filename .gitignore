@@ -44,13 +44,10 @@ Temporary Items
 .apdisk
 
 *.cache
-build/coverage
+/build/
 phpDocumentor.phar
 *cache/
 
 /site/
-
-build/infection/infection.log
-build/infection/infection-log.json
 
 temp
