@@ -1,121 +1,40 @@
-<h1 align="center">
-<br>
-Tournament Generator
-<br>
-</h1>
+# Tournament Generator
 
-<h4 align="center">A set of multiple classes to generate and work with all different kinds of tournament brackets or defining a custom bracket.</h4>
+A PHP library for describing, scheduling and scoring a tournament of almost any shape.
 
+> [!WARNING]
+> **Version 1.0 is in development on this branch and can't be used yet.** It's a new core that isn't compatible with 0.x.
+>
+> For real use, take version 0.6. Its code and readme are on the branch [`master`](https://github.com/Heroyt/tournament-generator/tree/master).
 
-<p align="center">
-<a href="https://packagist.org/packages/heroyt/tournament-generator"><img src="https://poser.pugx.org/heroyt/tournament-generator/v/stable" alt="Latest Stable Version"></a>
-<a href="https://packagist.org/packages/heroyt/tournament-generator"><img src="https://poser.pugx.org/heroyt/tournament-generator/downloads" alt="Total Downloads"></a>
-<a href="https://scrutinizer-ci.com/g/heroyt/tournament-generator/?branch=master"><img src="https://scrutinizer-ci.com/g/heroyt/tournament-generator/badges/quality-score.png?b=master" alt="Scrutinizer Code Quality" data-canonical-src="https://scrutinizer-ci.com/g/heroyt/tournament-generator/badges/quality-score.png?b=master" style="max-width:100%;"></a>
-<a href="https://scrutinizer-ci.com/g/Heroyt/tournament-generator/build-status/master"><img src="https://scrutinizer-ci.com/g/Heroyt/tournament-generator/badges/build.png?b=master" alt="Scrutinizer Build" data-canonical-src="https://scrutinizer-ci.com/g/Heroyt/tournament-generator/badges/build.png?b=master" style="max-width:100%;"></a>
-<a href="https://scrutinizer-ci.com/g/Heroyt/tournament-generator/?branch=master"><img src="https://scrutinizer-ci.com/g/Heroyt/tournament-generator/badges/coverage.png?b=master" alt="Code Coverage" data-canonical-src="https://scrutinizer-ci.com/g/heroyt/tournament-generator/badges/quality-score.png?b=master" style="max-width:100%;"></a>
-<img src='https://img.shields.io/endpoint?style=flat&url=https%3A%2F%2Fbadge-api.stryker-mutator.io%2Fgithub.com%2FHeroyt%2Ftournament-generator%2Fmaster' alt="Mutation testing badge" />
-</p>
-
-[Documentation](https://heroyt.github.io/tournament-generator/)
-
-[API documentation](https://heroyt.github.io/tournament-generator/api/)
-
-## Features
-
-- Creating a custom tournament bracket with any number of categories, rounds, groups and teams
-- Defining a multiple different conditions
-- Easily generating Robin-Robin tournaments
-- Generating a tournament using a predefined preset (single elimination, double elimination, 2R2G) with any number of teams
-- Generating brackets with 2 to 4 teams in one game against each other
-- Filling your bracket with results and getting teams table with scores
-
-## Installation
+## Using 0.6
 
 ```shell
-$ composer require heroyt/tournament-generator
+composer require heroyt/tournament-generator:^0.6
 ```
 
-## Basic Usage
+- [Documentation](https://heroyt.github.io/tournament-generator/)
+- [API reference](https://heroyt.github.io/tournament-generator/api/)
 
-```php
-require 'vendor/autoload.php';
+## The way to 1.0
 
-// Create a tournament
-$tournament = new TournamentGenerator\Tournament('Tournament name');
+- [What 1.0 will do](https://github.com/Heroyt/tournament-generator/issues/10)
+- [Design](docs/dev/design-1.0.md) and [decision records](docs/adr)
+- [Glossary](GLOSSARY.md)
 
-// Set tournament lengths - could be omitted
-$tournament
-	->setPlay(7) // SET GAME TIME TO 7 MINUTES
-	->setGameWait(2) // SET TIME BETWEEN GAMES TO 2 MINUTES
-	->setRoundWait(0); // SET TIME BETWEEN ROUNDS TO 0 MINUTES
+## Working on 1.0
 
-// Create a round and a final round
-$round = $tournament->round("First's round's name");
-$final = $tournament->round("Final's round's name");
+You need PHP 8.4 or newer.
 
-// Create 2 groups for the first round
-$group_1 = $round->group('Round 1')
-	->setInGame(2) // 2 TEAMS PLAYING AGAINST EACH OTHER
-	->setType(TournamentGenerator\Constants::ROUND_ROBIN); // ROBIN-ROBIN GROUP
-$group_2 = $round->group('Round 2')
-	->setInGame(2) // 2 TEAMS PLAYING AGAINST EACH OTHER
-	->setType(TournamentGenerator\Constants::ROUND_ROBIN); // ROBIN-ROBIN GROUP
-
-// Create a final group
-$final_group = $final->group('Finale')
-	->setInGame(2) // 2 TEAMS PLAYING AGAINST EACH OTHER
-	->setType(TournamentGenerator\Constants::ROUND_ROBIN); // ROBIN-ROBIN GROUP
-
-// CREATE 6 TEAMS
-for ($i=1; $i <= 6; $i++) {
-	$tournament->team('Team '.$i);
-}
-
-// SET PROGRESSIONS FROM GROUP 1 AND 2 TO FINAL GROUP
-$group_1->progression($final_group, 0, 2); // PROGRESS 2 BEST WINNING TEAMS
-$group_2->progression($final_group, 0, 2); // PROGRESS 2 BEST WINNING TEAMS
-
-// Generate games in the first round
-$round->genGames();
-// Simulate results (or you can fill it with your own real results)
-$round->simulate();
-// Progress best teams from first round to final round
-$round->progress();
-// Generate games in the final round
-$final->genGames();
-// Simulate results (or you can fill it with your own real results)
-$final->simulate();
-
-// GET ALL TEAMS
-$teams = $tournament->getTeams(true); // TRUE to get teams ordered by their results
+```shell
+composer install
+composer test      # PHPUnit
+composer phpstan   # PHPStan at its highest level
+composer cs        # code style, "composer cbf" fixes it
 ```
 
-### Creating a tournament with a template
+GitHub Actions runs the same three checks on every push to `1.x` and on every pull request against it.
 
-```php
-require 'vendor/autoload.php';
+## License
 
-// Create a tournament
-$tournament = new TournamentGenerator\Preset\SingleElimination('Tournament name');
-
-// Set tournament lengths - could be omitted
-$tournament
-	->setPlay(7) // SET GAME TIME TO 7 MINUTES
-	->setGameWait(2) // SET TIME BETWEEN GAMES TO 2 MINUTES
-	->setRoundWait(0); // SET TIME BETWEEN ROUNDS TO 0 MINUTES
-
-// CREATE 6 TEAMS
-for ($i=1; $i <= 6; $i++) {
-	$tournament->team('Team '.$i);
-}
-
-// GENERATE ALL GAMES
-$tournament->generate();
-
-// Simulate games
-$tournament->genGamesSimulate(); // Simulate only games for example to only save bracket to DB
-$tournament->genGamesSimulateReal(); // Simulate games with results like a real tournament
-
-// GET ALL TEAMS
-$teams = $tournament->getTeams(true); // TRUE to get teams ordered by their results
-```
+[MIT](LICENSE)
