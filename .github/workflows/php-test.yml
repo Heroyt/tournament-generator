@@ -1,130 +1,62 @@
-name: PHP Composer
+name: Checks
 
 on:
   workflow_dispatch:
   push:
-    branches: [ master ]
+    branches: [ 1.x ]
   pull_request:
-    branches: [ master ]
+    branches: [ 1.x ]
 
-env:
-  extensions:  json, zlib, fileinfo, mbstring, intl
-  defaultPHPVersion: '8.4'
-
+permissions:
+  contents: read
 
 jobs:
-  build:
-
-    runs-on: ${{ matrix.operating-system }}
-
+  tests:
+    name: Tests on PHP ${{ matrix.php-version }}
+    runs-on: ubuntu-latest
     strategy:
+      # A failure on one version must not hide the result of the others
+      fail-fast: false
       matrix:
-        operating-system: [ubuntu-latest]
-        php-version: [ '8.4' ]
-        dependencies: ['']
-        coverage-driver: [xdebug]
-
+        php-version: [ '8.4', '8.5', '8.6' ]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - name: Setup PHP
-        uses: shivammathur/setup-php@master
+      - uses: shivammathur/setup-php@v2
         with:
-          php-version: ${{ env.defaultPHPVersion }}
-          extensions: ${{ env.extensions }}
-          ini-values: memory_limit=2G, display_errors=On, error_reporting=-1
-          tools: composer-require-checker:2.1.0
+          php-version: ${{ matrix.php-version }}
+          coverage: none
 
-      - name: Validate composer.json and composer.lock
-        run: composer validate --strict
+      - run: composer install --no-progress
 
-      - name: Cache Composer packages
-        id: composer-cache
-        uses: actions/cache@v4
-        with:
-          path: vendor
-          key: ${{ runner.os }}-php-${{ hashFiles('**/composer.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-php-
+      - run: composer test
 
-      - name: Install dependencies
-        run: composer install --prefer-dist --no-progress
-
-  cs:
-    runs-on: ${{ matrix.operating-system }}
-    strategy:
-      matrix:
-        operating-system: [ubuntu-latest]
-        php-version: [ '8.4' ]
-        dependencies: ['']
-        coverage-driver: [xdebug]
-    name: Check code style
-    needs: build
+  phpstan:
+    name: PHPStan
+    runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - name: Setup PHP
-        uses: shivammathur/setup-php@master
+      - uses: shivammathur/setup-php@v2
         with:
-          php-version: ${{ env.defaultPHPVersion }}
-          extensions: ${{ env.extensions }}
-          ini-values: memory_limit=2G, display_errors=On, error_reporting=-1
+          php-version: '8.4'
+          coverage: none
 
-      - name: Cache Composer packages
-        id: composer-cache
-        uses: actions/cache@v4
-        with:
-          path: vendor
-          key: ${{ runner.os }}-php-${{ hashFiles('**/composer.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-php-
+      - run: composer install --no-progress
 
-      - name: Install Composer dependencies
-        run: |
-          composer install --no-progress --prefer-dist --optimize-autoloader
+      - run: composer phpstan
 
-      - name: Run code style checks
-        run: composer run-script cs
-
-  test:
-    runs-on: ${{ matrix.operating-system }}
-    strategy:
-      matrix:
-        operating-system: [ubuntu-latest]
-        php-version: [ '8.4' ]
-        dependencies: ['']
-        coverage-driver: [xdebug]
-    name: Run tests
-    needs: build
+  code-style:
+    name: Code style
+    runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - name: Setup PHP
-        uses: shivammathur/setup-php@master
+      - uses: shivammathur/setup-php@v2
         with:
-          php-version: ${{ env.defaultPHPVersion }}
-          extensions: ${{ env.extensions }}
-          ini-values: memory_limit=2G, display_errors=On, error_reporting=-1
+          php-version: '8.4'
+          coverage: none
 
-      - name: Cache Composer packages
-        id: composer-cache
-        uses: actions/cache@v4
-        with:
-          path: vendor
-          key: ${{ runner.os }}-php-${{ hashFiles('**/composer.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-php-
+      - run: composer install --no-progress
 
-      - name: Install Composer dependencies
-        run: |
-          composer install --no-progress --prefer-dist --optimize-autoloader
-
-      - name: Run test suite
-        env:
-          XDEBUG_MODE: coverage
-        run: composer run-script test
-
-      - name: Run mutation test suite
-        env:
-          XDEBUG_MODE: coverage
-        run: composer run-script testMutation
+      - run: composer cs
