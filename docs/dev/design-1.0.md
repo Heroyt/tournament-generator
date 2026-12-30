@@ -70,7 +70,7 @@ interface ProgressionRule
 - **Everyone against everyone**, also several times. With 3 per game, every possible group of three plays.
 - **Everyone plays N games.** If it doesn't work out, somebody drawn with the seed plays one game fewer, and the schedule says who. A strict option refuses instead.
 - **Single elimination**, with an optional game for third place. **Double elimination**, with a second final under a condition. A bye means that the entrant joins in the second round, and the best seeds get them.
-- **2 rounds to groups**, for every even number of entrants from 4. Odd numbers are still open.
+- **2 rounds to groups**, for any number of entrants from 4. With an odd number, one has a bye in each of the two rounds, which counts as a win without a score. The best seed gets the first one, and nobody gets two.
 - **Swiss system**: one round after another with one group each. A pair never repeats as long as that's possible. By default there are just enough rounds for a single unbeaten entrant. A bye counts as a win without a score, and nobody gets a second one while others had none.
 
 ## Results and tables
