@@ -13,12 +13,15 @@ final readonly class Group
     public array $entrants;
 
     /**
-     * @param array<int|string> $entrants ids in the order of their seeding, strongest first
+     * @param array<int|string> $entrants        ids in the order of their seeding, strongest first
+     * @param bool              $lowestScoreWins for races and the like
      */
     public function __construct(
         public int|string $id,
         array $entrants,
         public Pairing $pairing,
+        public Points $points = new Points(),
+        public bool $lowestScoreWins = false,
     ) {
         $count = count($entrants);
         if ($count < 2) {

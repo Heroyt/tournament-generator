@@ -62,6 +62,9 @@ _Avoid_: Points
 What an entrant earns in a table for the position in a game, as a whole number.
 _Avoid_: Score
 
+**Result**:
+How a game ended: a position for every entrant, with or without their scores. A game with a result is played, one without is open.
+
 ## Tables
 
 **Table**:
