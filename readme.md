@@ -138,7 +138,7 @@ $other = new Plan(new Round($a, $b), new Round($unbeaten));
 3 games in gold, 3 in silver
 ```
 
-`Best::rank(2, from: $a)` takes only the second one, `Best::ranks(3, 4, from: $a)` the third and the fourth.
+`Best::rank(2, from: $a)` takes only the second one, `Best::ranks(3, 4, from: $a)` the third and the fourth. Conditions can compare the rank too: level entrants share one, so such a condition takes or leaves them together.
 
 ## Ranking rules
 

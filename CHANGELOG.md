@@ -28,3 +28,7 @@ Needs PHP 8.4 or newer and nothing else.
 - Corrections in finished rounds.
 - Simulation.
 - The guide and the upgrade guide from 0.x.
+
+### Known limits
+
+- If several rules of one round take from the same groups and many entrants are level, settling the ties can take several orders by hand. In rare plans of this kind, the refusal keeps naming ties without reaching an end. `DrawingByLot` as the last ranking rule avoids it.

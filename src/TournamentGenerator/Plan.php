@@ -145,6 +145,8 @@ final class Plan
         $entrants = [];
         // Who is certainly in a group, by its id
         $certain = $takenByRound = [];
+        // Under which id each object of the application stands
+        $idOfObject = [];
         foreach ($this->rounds as $number => $round) {
             $taken = [];
             foreach ($round->groups as $group) {
@@ -171,7 +173,21 @@ final class Plan
                     $certain[$group->id][$id] = $id;
                     // The first object of the application, a plain id never hides one
                     $object = $group->entrants[$i];
-                    if ($object instanceof Entrant && (!isset($entrants[$id]) || $entrants[$id] instanceof SimpleEntrant)) {
+                    assert($object instanceof Entrant);
+                    $first = $idOfObject[spl_object_id($object)] ??= $id;
+                    // Its ties and results would belong to both
+                    if ($first !== $id) {
+                        throw new InvalidPlanException(
+                            sprintf(
+                                "Group %s has the entrant %s, whose object the plan already has as %s. One object can't "
+                                . 'stand for two entrants.',
+                                var_export($group->id, true),
+                                var_export($id, true),
+                                var_export($first, true),
+                            )
+                        );
+                    }
+                    if (!isset($entrants[$id]) || $entrants[$id] instanceof SimpleEntrant) {
                         $entrants[$id] = $object;
                     }
                 }

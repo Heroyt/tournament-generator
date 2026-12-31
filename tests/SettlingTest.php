@@ -23,6 +23,8 @@ use TournamentGenerator\OrderByHand;
 use TournamentGenerator\Pairing\RoundRobin;
 use TournamentGenerator\Plan;
 use TournamentGenerator\Progression\Best;
+use TournamentGenerator\Progression\Column;
+use TournamentGenerator\Progression\Matching;
 use TournamentGenerator\Ranking\DrawingByLot;
 use TournamentGenerator\Ranking\PointsPerGame;
 use TournamentGenerator\Ranking\ScorePerGame;
@@ -203,6 +205,44 @@ final class SettlingTest extends TestCase
         // Had c won it, all three would be level again
         $tie = self::refusal(self::record($tournament, 'A-6', ['c' => 1, 'a' => 0]))->tie;
         self::assertSame(['a', 'b', 'c'], self::names($tie->entrants ?? []));
+    }
+
+    /**
+     * The condition takes the third of the table, as the other rule does, so no order can fill the second round.
+     *
+     * @param list<string> $order
+     */
+    #[TestWith([['a', 'b', 'c']])]
+    #[TestWith([['b', 'a', 'c']])]
+    public function testARankConditionThatNoOrderCanSatisfyIsRefusedWithTheEntrantWhoWouldMoveTwice(array $order) : void {
+        $a = new Group('A', ['a', 'b', 'c'], new RoundRobin());
+        $b = new Group('B', [Best::rank(3, $a), Matching::all($a, Column::Rank->atLeast(3))], new RoundRobin());
+        $tied = self::play(Tournament::start(new Plan(new Round($a), new Round($b)), 1), []);
+
+        $refusal = self::refusal($tied->orderByHand('A', $order, 'Coin.'));
+
+        self::assertSame(
+            "Round 1 can't be finished: the entrant 'c' would move into group 'B' twice.",
+            $refusal->getMessage(),
+        );
+        self::assertNull($refusal->tie);
+    }
+
+    public function testATieThatTakesAnEntrantTwiceByARankConditionIsNamedAsAnOrderCanSettleIt() : void {
+        $a = new Group('A', ['a', 'b', 'c'], new RoundRobin());
+        // Level, all three have rank 1, so the second one of the table is taken twice
+        $plan = new Plan(new Round($a), new Round(
+            new Group('T', [Matching::all($a, Column::Rank->atMost(1)), 'y'], new RoundRobin()),
+            new Group('U', [Best::rank(2, from: $a), 'z'], new RoundRobin()),
+        ));
+        $tied = self::play(Tournament::start($plan, 1), []);
+
+        $tie = self::refusal($tied)->tie;
+
+        self::assertSame(['a', 'b', 'c'], self::names($tie->entrants ?? []));
+        $finished = $tied->orderByHand('A', ['c', 'a', 'b'], 'Coin.')->finishRound();
+        self::assertSame(['c', 'y'], self::inGroup($finished, 'T'));
+        self::assertSame(['a', 'z'], self::inGroup($finished, 'U'));
     }
 
     public function testOneDecidingGameOfAllWhoAreLevel() : void {

@@ -6,7 +6,6 @@ namespace TournamentGenerator\Progression;
 
 use Closure;
 use Generator;
-use LogicException;
 use TournamentGenerator\Entrant;
 use TournamentGenerator\Exception\CannotFinishRoundException;
 use TournamentGenerator\FinishedRound;
@@ -248,7 +247,7 @@ final readonly class Selection
             fn (int $n) : bool => $this->rules[$n][2] instanceof BestAcross,
         );
         foreach ($compared ? [true, false] : [true] as $favoured) {
-            $ordering = $this->placed($entrant, $source, $position, $place, $favoured, $extremes);
+            $ordering = $this->placed($entrant, $source, $position, $place, $favoured, $this->ordered, $extremes);
             if ($this->into($entrant, $source, $ordering) === $into) {
                 continue;
             }
@@ -258,7 +257,7 @@ final readonly class Selection
                 $ordering,
                 fn (Ordering $other) : bool => $this->into($entrant, $source, $other) !== $into,
             );
-            if ($this->isSettleable($tie)) {
+            if (null !== $tie && $this->isSettleable($tie)) {
                 return $tie;
             }
         }
@@ -272,7 +271,15 @@ final readonly class Selection
      *
      * @param array<list<list<Entrant>>> $extremes see extreme()
      */
-    private function placed(Entrant $entrant, Group $source, int $position, int $place, bool $favoured, array &$extremes) : Ordering {
+    private function placed(
+        Entrant $entrant,
+        Group $source,
+        int $position,
+        int $place,
+        bool $favoured,
+        Closure $across,
+        array &$extremes,
+    ) : Ordering {
         $tables = $this->tables;
         if ($position !== $place) {
             $tables[$source->id] = new Table($tables[$source->id]->exchanged($position, $place));
@@ -298,7 +305,7 @@ final readonly class Selection
             }
         }
 
-        return new Ordering($tables, $this->putting($entrant, $favoured));
+        return new Ordering($tables, self::putting($entrant, $favoured, $across));
     }
 
     /**
@@ -390,7 +397,7 @@ final readonly class Selection
         foreach ($this->orderings($this->tables, $this->ordered) as $ordering) {
             if ($differs($ordering)) {
                 $tie = $this->decidingTie($this->tables, $ordering, $differs);
-                if ($this->isSettleable($tie)) {
+                if (null !== $tie && $this->isSettleable($tie)) {
                     return $tie;
                 }
             }
@@ -406,21 +413,50 @@ final readonly class Selection
     private function refusedAsTheyAre(string $problem) : CannotFinishRoundException {
         $tables = ($this->byHand)($this->sources, false);
         $works = fn (Ordering $ordering) : bool => !is_string($this->possible($ordering));
-        // The orders of the groups are kept if another order across groups is enough
+        // First the orders of the groups are kept, then the orders across groups, and then neither
         $orderings = (function () use ($tables) : Generator {
-            foreach ([$this->tables, $tables] as $from) {
-                yield new Ordering($from, $this->plain);
+            foreach ([[$this->tables, $this->plain], [$tables, $this->ordered], [$tables, $this->plain]] as [$from, $across]) {
+                yield new Ordering($from, $across);
 
-                yield from $this->orderings($from, $this->plain);
+                yield from $this->orderings($from, $across);
             }
         })();
         foreach ($orderings as $ordering) {
-            if ($works($ordering)) {
-                return $this->refusedByTie($this->decidingTie($tables, $ordering, $works), " In this order {$problem}");
+            $ordering = $this->asByHand($ordering);
+            if (!$works($ordering)) {
+                continue;
+            }
+            $tie = $this->decidingTie($tables, $ordering, $works);
+            // An order across groups that was set for other places of the tables can't be taken back, and if it can't
+            // be set differently either, something else has to change
+            if (null !== $tie && (!$this->isOrdered($tie) || $this->isSettleable($tie))) {
+                return $this->refusedByTie($tie, " In this order {$problem}");
             }
         }
 
         return $this->refused($problem);
+    }
+
+    /**
+     * Only an order by hand can change a table, and it leaves nobody level: a condition on the rank, which takes level
+     * entrants together, tells them apart then.
+     *
+     * @return Ordering with every group that isn't as now ordered by hand
+     */
+    private function asByHand(Ordering $ordering) : Ordering {
+        $tables = [];
+        foreach ($ordering->tables as $id => $table) {
+            $tables[$id] = $table === $this->tables[$id] ? $table : $table->apart();
+        }
+
+        return new Ordering($tables, $ordering->across, $ordering->own);
+    }
+
+    /**
+     * @return bool whether it's a tie across groups that has an order by hand
+     */
+    private function isOrdered(Tie $tie) : bool {
+        return null === $tie->group && array_any($this->orders, static fn (OrderByHand $order) : bool => $order->isFor($tie->entrants));
     }
 
     /**
@@ -438,29 +474,62 @@ final readonly class Selection
             array_filter($this->orders, static fn (OrderByHand $order) : bool => !$order->isFor($tie->entrants))
         );
         $across = fn (TableRow ...$rows) : array => ($this->across)(array_values($rows), $orders);
-        // The orders the rules have them in now, and each of them first
-        $candidates = [];
-        foreach ($this->compared($this->tables, $across) as $rows) {
-            $order = array_values(
-                array_filter(
-                    array_column($rows, 'entrant'),
-                    static fn (Entrant $entrant) : bool => in_array($entrant, $tie->entrants, true),
-                )
-            );
-            if (count($order) === count($tie->entrants)) {
-                $candidates[] = $order;
+        foreach ($this->candidates($tie->entrants) as $order) {
+            if (!is_string($this->possible(new Ordering($this->tables, $this->ordering($order, $orders))))) {
+                return true;
             }
         }
-        foreach ($tie->entrants as $first) {
-            $candidates[] = [$first, ...array_values(array_filter($tie->entrants, static fn (Entrant $one) : bool => $one !== $first))];
-        }
 
-        return array_any(
-            $candidates,
-            fn (array $order) : bool => !is_string(
-                $this->possible(new Ordering($this->tables, $this->arranging($order, $across)))
-            ),
+        return false;
+    }
+
+    /**
+     * @param list<Entrant> $entrants level across groups
+     *
+     * @return Generator<int,list<Entrant>> the orders of them that are worth trying: all of them, or of a tie with more
+     *                                      orders than self::EVERY_ORDER those with each of them first and last
+     */
+    private function candidates(array $entrants) : Generator {
+        // As they are is the likeliest one to work
+        yield $entrants;
+
+        $count = 1;
+        for ($i = 2; $i <= count($entrants) && $count <= self::EVERY_ORDER; ++$i) {
+            $count *= $i;
+        }
+        if ($count <= self::EVERY_ORDER) {
+            yield from self::permutations($entrants);
+
+            return;
+        }
+        foreach ($entrants as $one) {
+            $others = array_values(array_filter($entrants, static fn (Entrant $other) : bool => $other !== $one));
+
+            yield [$one, ...$others];
+
+            yield [...$others, $one];
+        }
+    }
+
+    /**
+     * @param list<Entrant>     $entrants level across groups, best first
+     * @param list<OrderByHand> $orders   the other orders that count
+     *
+     * @return Closure(TableRow...):list<TableRow> ranks across groups as it would with an order by hand of them, which
+     *                                             also orders a smaller tie of them, but not a larger one
+     */
+    private function ordering(array $entrants, array $orders) : Closure {
+        $orders[] = new OrderByHand(
+            null,
+            $entrants,
+            'tried',
+            array_map(fn (Entrant $entrant) : int|string => $this->idOf[spl_object_id($entrant)], $entrants),
+            $this->round,
         );
+        // Those of fewer entrants first, as the orders that count are given
+        usort($orders, static fn (OrderByHand $a, OrderByHand $b) : int => count($a->entrants) <=> count($b->entrants));
+
+        return fn (TableRow ...$rows) : array => ($this->across)(array_values($rows), $orders);
     }
 
     /**
@@ -469,8 +538,10 @@ final readonly class Selection
      *
      * @param array<Table>           $blocks  tables in which the tie is still there
      * @param Closure(Ordering):bool $differs whether an ordering makes the difference
+     *
+     * @return null|Tie null if the ordering differs by no tie that could be named
      */
-    private function decidingTie(array $blocks, Ordering $ordering, Closure $differs) : Tie {
+    private function decidingTie(array $blocks, Ordering $ordering, Closure $differs) : ?Tie {
         $tables = $ordering->tables;
         foreach ($tables as $id => $table) {
             if ($table !== $this->tables[$id]) {
@@ -485,7 +556,9 @@ final readonly class Selection
                 continue;
             }
             foreach ($blocks[$id]->rows as $i => $row) {
-                if ($this->tables[$id]->rows[$i]->entrant !== $table->rows[$i]->entrant) {
+                $now = $this->tables[$id]->rows[$i];
+                // An order by hand can keep everyone in place and still tell level entrants apart
+                if ($now->entrant !== $table->rows[$i]->entrant || $now->rank !== $table->rows[$i]->rank) {
                     return new Tie(
                         $this->sources[$id]->id,
                         array_column(
@@ -497,7 +570,15 @@ final readonly class Selection
             }
         }
 
-        // Only the order across groups is left, of a comparison that now selects others
+        // Only the order across groups is left. It's kept for every rule that the difference doesn't need another one of
+        $own = $ordering->own;
+        foreach ($this->rules as $n => [, , $rule]) {
+            $kept = [$n => $this->ordered] + $own;
+            if ($rule instanceof BestAcross && $differs(new Ordering($tables, $ordering->across, $kept))) {
+                $own = $kept;
+            }
+        }
+        $ordering = new Ordering($tables, $ordering->across, $own);
         foreach ($this->rules as $n => [, , $rule]) {
             if (!$rule instanceof BestAcross) {
                 continue;
@@ -515,7 +596,7 @@ final readonly class Selection
             }
         }
 
-        throw new LogicException('An ordering only differs from the tables by ties.');
+        return null;
     }
 
     /**
@@ -541,9 +622,9 @@ final readonly class Selection
         // Everyone who is compared across groups, first and last of those who are level there
         foreach ($this->compared($tables, $across) as $rows) {
             foreach ($rows as $row) {
-                yield new Ordering($tables, $this->putting($row->entrant, true));
+                yield new Ordering($tables, self::putting($row->entrant, true, $across));
 
-                yield new Ordering($tables, $this->putting($row->entrant, false));
+                yield new Ordering($tables, self::putting($row->entrant, false, $across));
             }
         }
         // Everyone at every place of their tie
@@ -558,7 +639,7 @@ final readonly class Selection
                         foreach ([true, false] as $favoured) {
                             $entrant = $table->rows[$position]->entrant;
 
-                            yield $this->placed($entrant, $this->sources[$id], $position, $place, $favoured, $extremes);
+                            yield $this->placed($entrant, $this->sources[$id], $position, $place, $favoured, $across, $extremes);
                         }
                     }
                 }
@@ -570,8 +651,9 @@ final readonly class Selection
 
     /**
      * Every order of the level entrants of all groups, and with each every order of those who are level across groups at
-     * the last place a rule takes, if they aren't more than self::EVERY_ORDER. Rules that compare the same level
-     * entrants order them alike, as an order by hand would.
+     * the last place a rule takes, up to self::EVERY_ORDER of them. Rules that compare the same level entrants order them
+     * alike, as an order by hand would. If the groups alone have more orders than that, they stay as they are, and only
+     * the orders across groups are tried.
      *
      * @param array<Table>                        $tables
      * @param Closure(TableRow...):list<TableRow> $across
@@ -583,14 +665,14 @@ final readonly class Selection
         $blocks = [];
         foreach ($tables as $id => $table) {
             foreach (self::blocks($table->rows) as [$start, $size]) {
-                for ($i = 2; $i <= $size; ++$i) {
+                for ($i = 2; $i <= $size && $count <= self::EVERY_ORDER; ++$i) {
                     $count *= $i;
-                    if ($count > self::EVERY_ORDER) {
-                        return;
-                    }
                 }
                 $blocks[] = [$id, $start, $size];
             }
+        }
+        if ($count > self::EVERY_ORDER) {
+            $blocks = [];
         }
 
         $left = self::EVERY_ORDER;
@@ -847,21 +929,18 @@ final readonly class Selection
     }
 
     /**
-     * @param Entrant|list<Entrant> $entrants
+     * @param Closure(TableRow...):list<TableRow> $across
      *
-     * @return Closure(TableRow...):list<TableRow> ranks across groups with these first or last among those who are
+     * @return Closure(TableRow...):list<TableRow> the same ranking, with this one first or last among those who are
      *                                             level
      */
-    private function putting(Entrant|array $entrants, bool $first) : Closure {
-        $entrants = $entrants instanceof Entrant ? [$entrants] : $entrants;
-        $plain = $this->ordered;
-
-        return static function (TableRow ...$rows) use ($entrants, $first, $plain) : array {
+    private static function putting(Entrant $entrant, bool $first, Closure $across) : Closure {
+        return static function (TableRow ...$rows) use ($entrant, $first, $across) : array {
             // Those who stay level keep the order they come in
-            $put = static fn (TableRow $row) : int => in_array($row->entrant, $entrants, true) === $first ? 0 : 1;
+            $put = static fn (TableRow $row) : int => ($row->entrant === $entrant) === $first ? 0 : 1;
             usort($rows, static fn (TableRow $a, TableRow $b) : int => $put($a) <=> $put($b));
 
-            return $plain(...$rows);
+            return $across(...$rows);
         };
     }
 

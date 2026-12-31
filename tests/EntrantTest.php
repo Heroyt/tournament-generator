@@ -8,6 +8,7 @@ use PHPUnit\Framework\Attributes\CoversNothing;
 use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use TournamentGenerator\Entrant;
+use TournamentGenerator\Exception\InvalidPlanException;
 use TournamentGenerator\Exception\TournamentException;
 use TournamentGenerator\Game;
 use TournamentGenerator\Group;
@@ -251,6 +252,19 @@ final class EntrantTest extends TestCase
         $this->expectException(TournamentException::class);
         $this->expectExceptionMessage('Two of the passed entrants have the id ' . var_export($second, true));
         Tournament::fromState($state, entrants: [new Team($first, 'one'), new Team($second, 'two')]);
+    }
+
+    public function testRefusesTheSameObjectUnderTwoIds() : void {
+        $team = new Team('a', 'One');
+        $first = new Group('A', [$team, 'k'], new RoundRobin());
+        $team->id = 'b';
+        $second = new Group('B', [$team, 'l'], new RoundRobin());
+
+        $this->expectException(InvalidPlanException::class);
+        $this->expectExceptionMessage(
+            "Group 'B' has the entrant 'b', whose object the plan already has as 'a'. One object can't stand for two entrants."
+        );
+        new Plan(new Round($first, $second));
     }
 
     private static function start(Entrant|int|string ...$entrants) : Tournament {

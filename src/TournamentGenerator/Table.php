@@ -41,6 +41,17 @@ final readonly class Table
     }
 
     /**
+     * @internal as an order by hand of every tie leaves the table, if it keeps the order of the rows
+     */
+    public function apart() : self {
+        return new self(array_map(
+            static fn (TableRow $row, int $place) : TableRow => $row->ranked($place + 1, $row->separatedBy),
+            $this->rows,
+            array_keys($this->rows),
+        ));
+    }
+
+    /**
      * Who is level with whom: nothing has decided between the entrants of one tie, although one row comes first.
      *
      * @return list<list<Entrant>> the entrants of each tie, best tie first

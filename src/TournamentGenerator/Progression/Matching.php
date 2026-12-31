@@ -15,6 +15,8 @@ use TournamentGenerator\Tables;
  * Everyone of a group whose table row meets a condition: Matching::all($a, Column::Wins->is(2)) takes those with two
  * wins, Matching::any($a, Column::Wins->atLeast(2), Column::Points->atLeast(5)) those who meet one of the two. They
  * move in the order of the table, and how many they are is only known once the round is finished.
+ *
+ * Level entrants share a rank, so a condition on Column::Rank takes or leaves them together.
  */
 final readonly class Matching implements ProgressionRule
 {

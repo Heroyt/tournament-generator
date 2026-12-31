@@ -12,6 +12,7 @@ use TournamentGenerator\TableRow;
  */
 enum Column : string
 {
+    /** Level entrants share a rank, so a condition on it takes or leaves them together. */
     case Rank = 'rank';
     case Games = 'games';
     case Wins = 'wins';

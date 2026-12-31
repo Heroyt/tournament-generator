@@ -120,7 +120,8 @@ final class TieSearchTest extends TestCase
 
     public function testEveryTieThatDecidesIsRefused() : void {
         $checked = $refused = $finished = 0;
-        for ($seed = 1; $seed <= 600; ++$seed) {
+        // The last seed is one with a tie that only shows if an order by hand is tried as it really works
+        foreach ([...range(1, 600), 10244] as $seed) {
             $random = new Randomizer(new Mt19937($seed));
             $plan = self::randomPlan($random, rounds: 1, own: 0 === $seed % 3);
             if (null === $plan) {
@@ -146,7 +147,12 @@ final class TieSearchTest extends TestCase
 
                     continue;
                 }
-                self::assertGreaterThan(1, count($any), "seed {$seed}: refused although nothing decides, {$e->getMessage()}");
+                if (1 === count($any)) {
+                    // Nothing can be chosen among the tables as they are, but an order by hand leaves nobody level, which
+                    // conditions on the rank see
+                    self::assertSame(['impossible'], array_keys($any), "seed {$seed}: refused although nothing decides");
+                    self::assertTrue(self::canBeSettled($tournament, $random), "seed {$seed}: {$e->getMessage()}");
+                }
                 // The tie can be settled
                 self::assertNotSame($tournament, $tournament->orderByHand($e->tie->group, $e->tie->entrants, 'Coin.'));
             }
@@ -159,7 +165,8 @@ final class TieSearchTest extends TestCase
 
     public function testSettlingEveryNamedTieEndsInAFinishedRound() : void {
         $finished = 0;
-        for ($seed = 1; $seed <= 240; ++$seed) {
+        // The last seeds are plans in which settling went round in circles, or ended without a tie being named
+        foreach ([...range(1, 240), 1802, 1967, 100295] as $seed) {
             $random = new Randomizer(new Mt19937($seed));
             $plan = self::randomPlan($random, rounds: 3, own: false);
             if (null === $plan) {
@@ -193,6 +200,26 @@ final class TieSearchTest extends TestCase
         }
 
         self::assertGreaterThan(120, $finished);
+    }
+
+    /**
+     * @return bool whether settling every tie that's named, each in some order, finishes the round
+     */
+    private static function canBeSettled(Tournament $tournament, Randomizer $random) : bool {
+        for ($step = 0; $step < 60; ++$step) {
+            try {
+                $finished = $tournament->finishRound();
+
+                return $finished->isOver() || [] !== $finished->playableGames();
+            } catch (CannotFinishRoundException $e) {
+                if (null === $e->tie) {
+                    return false;
+                }
+                $tournament = $tournament->orderByHand($e->tie->group, $random->shuffleArray($e->tie->entrants), 'Coin.');
+            }
+        }
+
+        return false;
     }
 
     /**
