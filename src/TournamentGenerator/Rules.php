@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace TournamentGenerator;
 
 use TournamentGenerator\Exception\InvalidStateException;
+use TournamentGenerator\Pairing\GamesPerEntrant;
 use TournamentGenerator\Pairing\RoundRobin;
 
 /**
@@ -15,7 +16,7 @@ use TournamentGenerator\Pairing\RoundRobin;
 final readonly class Rules
 {
     /** Every rule class of the library */
-    private const array BUILT_IN = [RoundRobin::class];
+    private const array BUILT_IN = [RoundRobin::class, GamesPerEntrant::class];
 
     /** @var array<class-string<Rule>> by type name */
     private array $classes;

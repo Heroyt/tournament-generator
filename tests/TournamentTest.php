@@ -7,6 +7,7 @@ namespace TournamentGenerator\Tests;
 use PHPUnit\Framework\Attributes\CoversNothing;
 use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
+use Random\Randomizer;
 use TournamentGenerator\Entrant;
 use TournamentGenerator\Exception\TournamentException;
 use TournamentGenerator\Game;
@@ -156,7 +157,7 @@ final class TournamentTest extends TestCase
              */
             public function __construct(private array $games) {}
 
-            public function games(int $spots) : array {
+            public function games(int $spots, Randomizer $randomizer) : array {
                 return $this->games;
             }
 

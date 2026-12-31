@@ -15,6 +15,7 @@ use stdClass;
 use TournamentGenerator\Exception\TournamentException;
 use TournamentGenerator\Game;
 use TournamentGenerator\Group;
+use TournamentGenerator\Pairing\GamesPerEntrant;
 use TournamentGenerator\Pairing\Pairing;
 use TournamentGenerator\Pairing\RoundRobin;
 use TournamentGenerator\Plan;
@@ -109,6 +110,14 @@ final class SavingTest extends TestCase
             }
         }
 
+        foreach ([2, 3, 4] as $perGame) {
+            foreach (range($perGame, 7) as $count) {
+                yield "{$count} entrants, 3 games of {$perGame} each" => [
+                    new Plan(new Round(new Group('A', range(1, $count), new GamesPerEntrant(3, $perGame)))),
+                ];
+            }
+        }
+
         yield 'two rounds with several groups' => [
             new Plan(
                 new Round(
@@ -156,6 +165,21 @@ final class SavingTest extends TestCase
 
         self::assertEquals($plan, $tournament->plan);
         self::assertSame(-5, $tournament->seed);
+    }
+
+    public function testKeepsTheSettingsOfAPairingWithSoManyGamesEach() : void {
+        $plan = new Plan(new Round(
+            new Group('A', range(1, 6), new GamesPerEntrant(4)),
+            new Group('B', range(1, 8), new GamesPerEntrant(3, 4, strict: true)),
+        ));
+
+        $state = self::throughJson(Tournament::start($plan, seed: 2027)->toState());
+
+        self::assertEquals($plan, Tournament::fromState($state)->plan);
+        self::assertStringContainsString(
+            '"pairing":{"type":"games-per-entrant","games":3,"entrantsPerGame":4,"strict":true}',
+            json_encode($state, JSON_THROW_ON_ERROR),
+        );
     }
 
     public function testAnOwnPairingIsSavedByItsTypeNameAndLoadedIfItIsPassed() : void {
@@ -589,7 +613,7 @@ final class SavingTest extends TestCase
                 return new self($state->int('first'));
             }
 
-            public function games(int $spots) : array {
+            public function games(int $spots, Randomizer $randomizer) : array {
                 $games = [];
                 for ($spot = $this->first; $spot < $spots - 1; ++$spot) {
                     $games[] = [$spot, $spot + 1];
@@ -614,7 +638,7 @@ final class SavingTest extends TestCase
                 return new self();
             }
 
-            public function games(int $spots) : array {
+            public function games(int $spots, Randomizer $randomizer) : array {
                 return [[0, 1]];
             }
         };
@@ -637,7 +661,7 @@ final class SavingTest extends TestCase
                 return new self();
             }
 
-            public function games(int $spots) : array {
+            public function games(int $spots, Randomizer $randomizer) : array {
                 return [[0, 1]];
             }
         };
@@ -671,7 +695,7 @@ final class SavingTest extends TestCase
                 ]);
             }
 
-            public function games(int $spots) : array {
+            public function games(int $spots, Randomizer $randomizer) : array {
                 return [[0, 1]];
             }
         };
@@ -703,7 +727,7 @@ final class SavingTest extends TestCase
                 );
             }
 
-            public function games(int $spots) : array {
+            public function games(int $spots, Randomizer $randomizer) : array {
                 return $this->games;
             }
         };

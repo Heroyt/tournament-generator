@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace TournamentGenerator;
 
 use NoDiscard;
+use Random\Engine\Xoshiro256StarStar;
 use Random\Randomizer;
 use TournamentGenerator\Exception\InvalidPlanException;
 use TournamentGenerator\Exception\InvalidStateException;
@@ -34,15 +35,17 @@ final readonly class Tournament
      * @param null|int $seed everything that's left to chance follows from it, one is picked if it isn't given
      */
     public static function start(Plan $plan, ?int $seed = null) : self {
+        // 31 bits fit into any integer column and survive JSON in every language
+        $seed ??= new Randomizer()->getInt(0, 0x7FFFFFFF);
+
         $games = [];
         foreach ($plan->rounds as $round) {
             foreach ($round->groups as $group) {
-                $games = [...$games, ...self::gamesOf($plan, $group)];
+                $games = [...$games, ...self::gamesOf($plan, $group, $seed)];
             }
         }
 
-        // 31 bits fit into any integer column and survive JSON in every language
-        return new self($plan, $seed ?? new Randomizer()->getInt(0, 0x7FFFFFFF), $games);
+        return new self($plan, $seed, $games);
     }
 
     /**
@@ -152,6 +155,31 @@ final readonly class Tournament
         $id = $this->group($group)->id;
 
         return array_values(array_filter($this->games, static fn (Game $game) : bool => $game->group === $id));
+    }
+
+    /**
+     * Who has fewer games in a group than others there, for example because the number of games didn't work out evenly.
+     *
+     * @return list<Entrant> in the order of their seeding
+     */
+    public function playingFewer(Group|int|string $group) : array {
+        $group = $this->group($group);
+        $games = array_fill(0, count($group->ids), 0);
+        foreach ($this->games($group) as $game) {
+            foreach ($game->spots as $spot) {
+                ++$games[$spot];
+            }
+        }
+
+        $most = max(0, ...$games);
+        $fewer = [];
+        foreach ($games as $spot => $count) {
+            if ($count < $most) {
+                $fewer[] = $this->plan->entrant($group->ids[$spot]);
+            }
+        }
+
+        return $fewer;
     }
 
     /**
@@ -277,11 +305,13 @@ final readonly class Tournament
     /**
      * @return list<Game>
      */
-    private static function gamesOf(Plan $plan, Group $group) : array {
+    private static function gamesOf(Plan $plan, Group $group, int $seed) : array {
         $count = count($group->ids);
+        // Every group has chance of its own, so another group in the plan changes nothing here
+        $randomizer = new Randomizer(new Xoshiro256StarStar(hash('sha256', "{$seed} {$group->id}", binary: true)));
 
         try {
-            $meetings = $group->pairing->games($count);
+            $meetings = $group->pairing->games($count, $randomizer);
         } catch (InvalidPlanException $e) {
             throw new InvalidPlanException(sprintf('Group %s: %s', var_export($group->id, true), $e->getMessage()), previous: $e);
         }

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace TournamentGenerator\Pairing;
 
+use Random\Randomizer;
 use TournamentGenerator\Exception\InvalidPlanException;
 use TournamentGenerator\Rule;
 
@@ -18,12 +19,14 @@ interface Pairing extends Rule
      * A spot is a position in the entrant list of the group, counted from 0 in the order of the seeding.
      * So a pairing needs no ids, and it doesn't matter whether somebody already has the spot.
      *
-     * @param int $spots how many spots the group has
+     * @param int        $spots      how many spots the group has
+     * @param Randomizer $randomizer the only chance a pairing may use. It's the same for the same seed and group, so
+     *                               that they give the same games.
      *
      * @return list<list<int>> the spots that meet in each game
      *
      * @throws InvalidPlanException if no games can be made of so many spots, the tournament adds the group to
      *                              the message
      */
-    public function games(int $spots) : array;
+    public function games(int $spots, Randomizer $randomizer) : array;
 }

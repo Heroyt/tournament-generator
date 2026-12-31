@@ -9,6 +9,7 @@ use PHPUnit\Framework\Attributes\CoversNothing;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
+use Random\Randomizer;
 use TournamentGenerator\Exception\TournamentException;
 use TournamentGenerator\Game;
 use TournamentGenerator\Group;
@@ -349,7 +350,7 @@ final class ResultTest extends TestCase
      */
     private static function trio() : Tournament {
         $pairing = new readonly class () implements Pairing {
-            public function games(int $spots) : array {
+            public function games(int $spots, Randomizer $randomizer) : array {
                 return [[0, 1, 2]];
             }
 

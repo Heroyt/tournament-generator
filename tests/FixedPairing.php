@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace TournamentGenerator\Tests;
 
+use Random\Randomizer;
 use TournamentGenerator\Pairing\Pairing;
 use TournamentGenerator\SavedState;
 
@@ -29,7 +30,7 @@ final readonly class FixedPairing implements Pairing
         return new self($state->intLists('spots'));
     }
 
-    public function games(int $spots) : array {
+    public function games(int $spots, Randomizer $randomizer) : array {
         return $this->spots;
     }
 }

@@ -1,0 +1,232 @@
+<?php
+
+declare(strict_types=1);
+
+namespace TournamentGenerator\Pairing;
+
+use Random\Randomizer;
+use TournamentGenerator\Exception\InvalidPlanException;
+use TournamentGenerator\SavedState;
+
+/**
+ * Everyone plays so many games. If spots * games can't be divided by the entrants of one game, the rest of that
+ * division is how many play one game fewer. Chance decides who they are, and who meets whom.
+ *
+ * With two per game: no two meet more often than others, but once. So nobody meets the same opponent twice as long as
+ * there are enough others. Between two games of the same spot lie at least floor((spots - 3) / 2) other games.
+ *
+ * With more per game, repeated meetings are kept low by swapping entrants between games, without a proof of the
+ * best. Two games in a row share an entrant only if every game left shares one with the first of them.
+ */
+final readonly class GamesPerEntrant implements Pairing
+{
+    /** How many swaps are tried for every seat in every game, to separate those who meet often */
+    private const int SWAPS_PER_SEAT = 40;
+
+    /**
+     * @param int  $games           how many games everyone plays
+     * @param int  $entrantsPerGame how many entrants play in one game
+     * @param bool $strict          refuse a group in which not everyone can play that many games
+     */
+    public function __construct(
+        public int $games,
+        public int $entrantsPerGame = 2,
+        public bool $strict = false,
+    ) {
+        if ($games < 1) {
+            throw new InvalidPlanException("Everyone has to play at least one game, not {$games}.");
+        }
+        if ($entrantsPerGame < 2) {
+            throw new InvalidPlanException("A game needs at least two entrants, not {$entrantsPerGame}.");
+        }
+    }
+
+    public static function type() : string {
+        return 'games-per-entrant';
+    }
+
+    public function toState() : array {
+        return ['games' => $this->games, 'entrantsPerGame' => $this->entrantsPerGame, 'strict' => $this->strict];
+    }
+
+    public static function fromState(SavedState $state) : static {
+        return new self($state->int('games'), $state->int('entrantsPerGame'), $state->bool('strict'));
+    }
+
+    public function games(int $spots, Randomizer $randomizer) : array {
+        if ($spots < $this->entrantsPerGame) {
+            throw new InvalidPlanException(
+                sprintf('One game needs %d entrants, there are only %d.', $this->entrantsPerGame, $spots)
+            );
+        }
+        if ($this->strict && 0 !== $spots * $this->games % $this->entrantsPerGame) {
+            throw $this->uneven($spots);
+        }
+
+        return 2 === $this->entrantsPerGame
+            ? $this->pairs($spots, $randomizer)
+            : RestOrder::ofGames($spots, $this->larger($spots, $randomizer));
+    }
+
+    /**
+     * The order of everyone against everyone, cut off when everyone has played enough. Chance decides which spot
+     * stands where in it.
+     *
+     * @return list<list<int>>
+     */
+    private function pairs(int $spots, Randomizer $randomizer) : array {
+        $places = $randomizer->shuffleArray(range(0, $spots - 1));
+
+        $games = [];
+        foreach (RestOrder::ofPairs($spots, intdiv($spots * $this->games, 2)) as [$a, $b]) {
+            $games[] = $places[$a] < $places[$b] ? [$places[$a], $places[$b]] : [$places[$b], $places[$a]];
+        }
+
+        return $games;
+    }
+
+    /**
+     * @return list<list<int>> the games of three or more, not yet in the order they're played
+     */
+    private function larger(int $spots, Randomizer $randomizer) : array {
+        $size = $this->entrantsPerGame;
+        $order = range(0, $spots - 1);
+        // How many games every spot still has to play
+        $left = array_fill(0, $spots, $this->games);
+        foreach (array_slice($randomizer->shuffleArray($order), 0, $spots * $this->games % $size) as $spot) {
+            --$left[$spot];
+        }
+
+        $games = [];
+        for ($number = intdiv($spots * $this->games, $size); $number > 0; --$number) {
+            // Those with the most games left play, so the numbers never drift apart and it can't get stuck
+            $order = $randomizer->shuffleArray($order);
+            usort($order, static fn (int $a, int $b) : int => $left[$b] <=> $left[$a]);
+            $game = array_slice($order, 0, $size);
+            foreach ($game as $spot) {
+                --$left[$spot];
+            }
+            $games[] = $game;
+        }
+
+        $games = array_map(
+            static function (array $game) : array {
+                sort($game);
+
+                return $game;
+            },
+            $this->separate($games, $spots, $randomizer),
+        );
+        // The stronger seeds first, which the order of the games falls back to
+        sort($games);
+
+        return $games;
+    }
+
+    /**
+     * Swaps entrants between two games whenever that doesn't make the meetings less even. It doesn't change how many
+     * games anybody plays.
+     *
+     * @param list<list<int>> $games
+     *
+     * @return array<array<int>>
+     */
+    private function separate(array $games, int $spots, Randomizer $randomizer) : array {
+        $count = count($games);
+        $size = $this->entrantsPerGame;
+        // There's nothing to swap with one game, or if everyone is in every game
+        if ($count < 2 || $spots === $size) {
+            return $games;
+        }
+
+        $met = array_fill(0, $spots, array_fill(0, $spots, 0));
+        foreach ($games as $game) {
+            foreach ($game as $a) {
+                foreach ($game as $b) {
+                    ++$met[$a][$b];
+                }
+            }
+        }
+        // What one more meeting of two costs after so many of them. It grows fast, and it's worst to meet more than
+        // once more often than can't be avoided, which is games * (size - 1) / (spots - 1) rounded up.
+        $limit = intdiv($this->games * ($size - 1) + $spots - 2, $spots - 1) + 1;
+        $cost = [];
+        for ($meetings = 0; $meetings <= $this->games; ++$meetings) {
+            $cost[] = ($meetings + 1) ** 3 - $meetings ** 3 + ($meetings < $limit ? 0 : 1_000_000);
+        }
+
+        for ($swap = self::SWAPS_PER_SEAT * $count * $size; $swap > 0; --$swap) {
+            // Two different games and one seat in each
+            $i = $randomizer->getInt(0, $count - 1);
+            $j = $randomizer->getInt(0, $count - 2);
+            if ($j >= $i) {
+                ++$j;
+            }
+            $p = $randomizer->getInt(0, $size - 1);
+            $q = $randomizer->getInt(0, $size - 1);
+            $a = $games[$i][$p];
+            $b = $games[$j][$q];
+            if (in_array($a, $games[$j], true) || in_array($b, $games[$i], true)) {
+                continue;
+            }
+
+            // Only those who are in one of the two games change whom they meet
+            $withA = $withB = [];
+            $change = 0;
+            foreach ($games[$i] as $spot) {
+                if ($spot !== $a && !in_array($spot, $games[$j], true)) {
+                    $withA[] = $spot;
+                    $change += $cost[$met[$b][$spot]] - $cost[$met[$a][$spot] - 1];
+                }
+            }
+            foreach ($games[$j] as $spot) {
+                if ($spot !== $b && !in_array($spot, $games[$i], true)) {
+                    $withB[] = $spot;
+                    $change += $cost[$met[$a][$spot]] - $cost[$met[$b][$spot] - 1];
+                }
+            }
+            if ($change > 0) {
+                continue;
+            }
+
+            foreach ($withA as $spot) {
+                --$met[$a][$spot];
+                --$met[$spot][$a];
+                ++$met[$b][$spot];
+                ++$met[$spot][$b];
+            }
+            foreach ($withB as $spot) {
+                --$met[$b][$spot];
+                --$met[$spot][$b];
+                ++$met[$a][$spot];
+                ++$met[$spot][$a];
+            }
+            $games[$i][$p] = $b;
+            $games[$j][$q] = $a;
+        }
+
+        return $games;
+    }
+
+    private function uneven(int $spots) : InvalidPlanException {
+        $below = $this->games - 1;
+        while ($below > 0 && 0 !== $spots * $below % $this->entrantsPerGame) {
+            --$below;
+        }
+        $above = $this->games + 1;
+        while (0 !== $spots * $above % $this->entrantsPerGame) {
+            ++$above;
+        }
+
+        return new InvalidPlanException(
+            sprintf(
+                "%d entrants can't all play %d %s when %d play in one. %s games each would work.",
+                $spots,
+                $this->games,
+                1 === $this->games ? 'game' : 'games',
+                $this->entrantsPerGame,
+                $below > 0 ? "{$below} or {$above}" : $above,
+            )
+        );
+    }
+}
