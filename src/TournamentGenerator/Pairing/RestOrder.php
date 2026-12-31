@@ -88,9 +88,16 @@ final readonly class RestOrder
                     $latest = -1;
                     $count = $waited = 0;
                     foreach ($game as $spot) {
-                        $latest = max($latest, $last[$spot]);
+                        $at = $last[$spot];
+                        // Most games have somebody who has rested too little, and nothing else matters then
+                        if ($at > $nextLatest) {
+                            continue 2;
+                        }
+                        if ($at > $latest) {
+                            $latest = $at;
+                        }
                         $count += $played[$spot];
-                        $waited += $last[$spot];
+                        $waited += $at;
                     }
                     if ((($latest <=> $nextLatest) ?: ($count <=> $nextPlayed) ?: ($waited <=> $nextWaited)) < 0) {
                         [$next, $nextLatest, $nextPlayed, $nextWaited] = [$index, $latest, $count, $waited];

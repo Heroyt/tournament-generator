@@ -6,6 +6,7 @@ namespace TournamentGenerator\Pairing;
 
 use Random\Randomizer;
 use TournamentGenerator\Exception\InvalidPlanException;
+use TournamentGenerator\Limits;
 use TournamentGenerator\SavedState;
 
 /**
@@ -34,6 +35,14 @@ final readonly class RoundRobin implements Pairing
         if ($entrantsPerGame < 2) {
             throw new InvalidPlanException("A game needs at least two entrants, not {$entrantsPerGame}.");
         }
+        if ($passes > Limits::PASSES) {
+            throw new InvalidPlanException(sprintf('Everyone meets at most %d times, not %d.', Limits::PASSES, $passes));
+        }
+        if ($entrantsPerGame > Limits::ENTRANTS_PER_GAME) {
+            throw new InvalidPlanException(
+                sprintf('A game has at most %d entrants, not %d.', Limits::ENTRANTS_PER_GAME, $entrantsPerGame)
+            );
+        }
     }
 
     public static function type() : string {
@@ -58,6 +67,13 @@ final readonly class RoundRobin implements Pairing
                 sprintf('One game needs %d entrants, there are only %d.', $this->entrantsPerGame, $spots)
             );
         }
+
+        // How many combinations there are, only until there are too many for a group
+        $combinations = 1;
+        for ($i = 1; $i <= $this->entrantsPerGame && $combinations <= Limits::GAMES_OF_GROUP; ++$i) {
+            $combinations = intdiv($combinations * ($spots - $this->entrantsPerGame + $i), $i);
+        }
+        Limits::refuseTooManyGames($combinations * $this->passes, $this->entrantsPerGame);
 
         if (2 === $this->entrantsPerGame) {
             return RestOrder::ofPairs($spots, $this->passes * intdiv($spots * ($spots - 1), 2));

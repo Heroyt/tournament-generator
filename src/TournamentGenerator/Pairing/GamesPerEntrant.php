@@ -6,6 +6,7 @@ namespace TournamentGenerator\Pairing;
 
 use Random\Randomizer;
 use TournamentGenerator\Exception\InvalidPlanException;
+use TournamentGenerator\Limits;
 use TournamentGenerator\SavedState;
 
 /**
@@ -23,6 +24,9 @@ final readonly class GamesPerEntrant implements Pairing
     /** How many swaps are tried for every seat in every game, to separate those who meet often */
     private const int SWAPS_PER_SEAT = 40;
 
+    /** Swapping takes longer the larger the games are, so this many swaps times entrants per game squared are tried */
+    private const int SWAP_WORK = 10_000_000;
+
     /**
      * @param int  $games           how many games everyone plays
      * @param int  $entrantsPerGame how many entrants play in one game
@@ -38,6 +42,16 @@ final readonly class GamesPerEntrant implements Pairing
         }
         if ($entrantsPerGame < 2) {
             throw new InvalidPlanException("A game needs at least two entrants, not {$entrantsPerGame}.");
+        }
+        if ($games > Limits::GAMES_PER_ENTRANT) {
+            throw new InvalidPlanException(
+                sprintf('Everyone plays at most %d games, not %d.', Limits::GAMES_PER_ENTRANT, $games)
+            );
+        }
+        if ($entrantsPerGame > Limits::ENTRANTS_PER_GAME) {
+            throw new InvalidPlanException(
+                sprintf('A game has at most %d entrants, not %d.', Limits::ENTRANTS_PER_GAME, $entrantsPerGame)
+            );
         }
     }
 
@@ -66,6 +80,16 @@ final readonly class GamesPerEntrant implements Pairing
         if ($this->strict && 0 !== $spots * $this->games % $this->entrantsPerGame) {
             throw $this->uneven($spots);
         }
+        if ($this->entrantsPerGame > 2 && $spots > Limits::ENTRANTS_OF_LARGER_GAMES) {
+            throw new InvalidPlanException(
+                sprintf(
+                    'With games of three or more, a group has at most %d entrants, not %d.',
+                    Limits::ENTRANTS_OF_LARGER_GAMES,
+                    $spots,
+                )
+            );
+        }
+        Limits::refuseTooManyGames(intdiv($spots * $this->games, $this->entrantsPerGame), $this->entrantsPerGame);
 
         return 2 === $this->entrantsPerGame
             ? $this->pairs($spots, $randomizer)
@@ -159,7 +183,8 @@ final readonly class GamesPerEntrant implements Pairing
             $cost[] = ($meetings + 1) ** 3 - $meetings ** 3 + ($meetings < $limit ? 0 : 1_000_000);
         }
 
-        for ($swap = self::SWAPS_PER_SEAT * $count * $size; $swap > 0; --$swap) {
+        $swaps = min(self::SWAPS_PER_SEAT * $count * $size, intdiv(self::SWAP_WORK, $size * $size));
+        for ($swap = $swaps; $swap > 0; --$swap) {
             // Two different games and one seat in each
             $i = $randomizer->getInt(0, $count - 1);
             $j = $randomizer->getInt(0, $count - 2);

@@ -72,7 +72,7 @@
                 {
                     "groups": [
                         {
-                            "id": "advanced",
+                            "id": "elite",
                             "entrants": [
                                 "Ada",
                                 "Bo",
@@ -104,12 +104,12 @@
         {"id": "A-3", "group": "A", "spots": [0, 1], "deciding": false},
         {"id": "B-3", "group": "B", "spots": [0, 1], "deciding": false},
         {"id": "final-1", "group": "final", "spots": [0, 1], "deciding": false},
-        {"id": "advanced-1", "group": "advanced", "spots": [0, 3], "deciding": false},
-        {"id": "advanced-2", "group": "advanced", "spots": [1, 2], "deciding": false},
-        {"id": "advanced-3", "group": "advanced", "spots": [1, 3], "deciding": false},
-        {"id": "advanced-4", "group": "advanced", "spots": [0, 2], "deciding": false},
-        {"id": "advanced-5", "group": "advanced", "spots": [2, 3], "deciding": false},
-        {"id": "advanced-6", "group": "advanced", "spots": [0, 1], "deciding": false}
+        {"id": "elite-1", "group": "elite", "spots": [0, 3], "deciding": false},
+        {"id": "elite-2", "group": "elite", "spots": [1, 2], "deciding": false},
+        {"id": "elite-3", "group": "elite", "spots": [1, 3], "deciding": false},
+        {"id": "elite-4", "group": "elite", "spots": [0, 2], "deciding": false},
+        {"id": "elite-5", "group": "elite", "spots": [2, 3], "deciding": false},
+        {"id": "elite-6", "group": "elite", "spots": [0, 1], "deciding": false}
     ],
     "gameNumbers": [],
     "results": [
@@ -120,7 +120,7 @@
         {"game": "A-3", "positions": [1, 2], "scores": [17, 16]},
         {"game": "B-3", "positions": [1, 2], "scores": [14, 13]},
         {"game": "final-1", "positions": [1, 2], "scores": [17, 14]},
-        {"game": "advanced-1", "positions": [1, 2], "scores": [20, 17]}
+        {"game": "elite-1", "positions": [1, 2], "scores": [20, 17]}
     ],
     "ordersByHand": [],
     "finishedRounds": [
@@ -134,7 +134,7 @@
         },
         {
             "category": "beginners",
-            "moved": [{"group": "advanced", "rule": 3, "entrants": ["Dan"]}],
+            "moved": [{"group": "elite", "rule": 3, "entrants": ["Dan"]}],
             "ties": []
         }
     ]

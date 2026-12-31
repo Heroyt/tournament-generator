@@ -28,25 +28,31 @@ final readonly class HowFar
         $far = $better = [];
         $base = 0;
         foreach ($rounds as $groups) {
+            // For every group a byte for each other one, "\1" if it leads there. As texts, so that all that one group
+            // leads to is taken over at once
             $leads = [];
             foreach ($groups as $group) {
-                foreach ($groups as $other) {
-                    $leads[$group][$other] = self::cameFromBetter($places[$group] ?? [], $places[$other] ?? [], $better);
+                $direct = str_repeat("\0", count($groups));
+                foreach ($groups as $i => $other) {
+                    if (self::cameFromBetter($places[$group] ?? [], $places[$other] ?? [], $better)) {
+                        $direct[$i] = "\1";
+                    }
                 }
+                $leads[] = $direct;
             }
-            foreach ($groups as $via) {
-                foreach ($groups as $group) {
-                    foreach ($groups as $other) {
-                        $leads[$group][$other] = $leads[$group][$other] || ($leads[$group][$via] && $leads[$via][$other]);
+            foreach (array_keys($groups) as $via) {
+                foreach (array_keys($groups) as $i) {
+                    if ("\1" === $leads[$i][$via]) {
+                        $leads[$i] |= $leads[$via];
                     }
                 }
             }
             $above = [];
-            foreach ($groups as $group) {
+            foreach ($groups as $i => $group) {
                 $above[$group] = [];
-                foreach ($groups as $other) {
+                foreach ($groups as $j => $other) {
                     // What leads back too is a circle
-                    if ($leads[$other][$group] && !$leads[$group][$other]) {
+                    if ("\1" === $leads[$j][$i] && "\0" === $leads[$i][$j]) {
                         $above[$group][] = $other;
                         $better[$other][$group] = true;
                     }

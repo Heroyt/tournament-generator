@@ -15,18 +15,15 @@ final readonly class Tables
     /**
      * @internal a tournament makes them when a round is finished
      *
-     * @param array<Table>                           $tables   by the id of the group
-     * @param Closure(list<TableRow>):list<TableRow> $across   ranks rows of different groups
-     * @param array<true>                            $taken    those the other rules take, by the object of the
-     *                                                         entrant; only the rest is told
-     * @param list<Entrant>                          $exchange two entrants to rank the other way round across groups,
-     *                                                         if they're level there, to see whether that decides
+     * @param array<Table>                        $tables by the id of the group
+     * @param Closure(TableRow...):list<TableRow> $across ranks rows of different groups
+     * @param array<true>                         $taken  those the other rules take, by the object of the
+     *                                                    entrant; only the rest is told
      */
     public function __construct(
         private array $tables,
         private Closure $across,
         private array $taken = [],
-        private array $exchange = [],
     ) {}
 
     public function of(Group $group) : Table {
@@ -43,17 +40,7 @@ final readonly class Tables
      * @return list<TableRow> the same, ranked among each other by the rules of the plan and by orders by hand
      */
     public function across(array $rows) : array {
-        $rows = ($this->across)($rows);
-        if ([] === $this->exchange) {
-            return $rows;
-        }
-        $entrants = array_column($rows, 'entrant');
-        $a = array_search($this->exchange[0], $entrants, true);
-        $b = array_search($this->exchange[1], $entrants, true);
-
-        return false !== $a && false !== $b && $rows[$a]->rank === $rows[$b]->rank
-            ? new Table($rows)->exchanged($a, $b)
-            : $rows;
+        return ($this->across)(...$rows);
     }
 
     /**

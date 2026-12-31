@@ -6,9 +6,11 @@ namespace TournamentGenerator\Tournament;
 
 use TournamentGenerator\Category;
 use TournamentGenerator\Entrant;
+use TournamentGenerator\Exception\InvalidPlanException;
 use TournamentGenerator\Exception\InvalidStateException;
 use TournamentGenerator\FinishedRound;
 use TournamentGenerator\Game;
+use TournamentGenerator\Limits;
 use TournamentGenerator\OrderByHand;
 use TournamentGenerator\Plan;
 use TournamentGenerator\Result;
@@ -178,6 +180,12 @@ final readonly class SavedTournament
             $games[$game->id] = $game;
         }
 
+        try {
+            Limits::refuseTooMany(array_values($games));
+        } catch (InvalidPlanException $e) {
+            throw $saved->invalid($e->getMessage(), 'games', $e);
+        }
+
         return $games;
     }
 
@@ -204,12 +212,13 @@ final readonly class SavedTournament
             }
             $least = $highest[$group->id] ?? 1;
             $last = $entry->int('last');
-            if ($last < $least || $last > 999_999_999) {
+            if ($last < $least || $last > Limits::GAME_NUMBER) {
                 throw $entry->invalid(
                     sprintf(
-                        'the last number of a game of group %s is from %d to 999999999, not %d.',
+                        'the last number of a game of group %s is from %d to %d, not %d.',
                         var_export($group->id, true),
                         $least,
+                        Limits::GAME_NUMBER,
                         $last,
                     ),
                     'last',

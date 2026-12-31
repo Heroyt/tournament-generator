@@ -9,6 +9,8 @@ use PHPUnit\Framework\Attributes\CoversNothing;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
+use Random\Engine\Mt19937;
+use Random\Randomizer;
 use TournamentGenerator\Category;
 use TournamentGenerator\Entrant;
 use TournamentGenerator\Exception\AmbiguousRoundException;
@@ -48,7 +50,7 @@ final class CategoryTest extends TestCase
         self::assertSame(
             [
                 'A-1', 'B-1', 'A-2', 'B-2', 'A-3', 'B-3', 'final-1',
-                'advanced-1', 'advanced-2', 'advanced-3', 'advanced-4', 'advanced-5', 'advanced-6',
+                'elite-1', 'elite-2', 'elite-3', 'elite-4', 'elite-5', 'elite-6',
             ],
             self::ids($tournament->games()),
         );
@@ -73,14 +75,14 @@ final class CategoryTest extends TestCase
             $tournament = self::playRound($tournament);
 
             self::assertTrue($tournament->isOver('beginners'));
-            self::assertSame([11, 1, 2, 3], self::entrantsIn($tournament, 'advanced', [11, 1, 2, 3]));
+            self::assertSame([11, 1, 2, 3], self::entrantsIn($tournament, 'elite', [11, 1, 2, 3]));
             $tournament = self::playRound($tournament);
 
             self::assertTrue($tournament->isOver());
             self::assertTrue($tournament->isOver('advanced'));
             self::assertNull($tournament->currentRound());
             self::assertSame([], $tournament->playableGames());
-            self::assertSame([1, 2, 3, 11], self::order($tournament->table('advanced')));
+            self::assertSame([1, 2, 3, 11], self::order($tournament->table('elite')));
             // Who got further comes first, the advanced are further than every beginner
             self::assertSame([1, 2, 3, 11, 14, 12, 15, 13, 16], self::order($tournament->tableOver()));
             self::assertSame([11, 14, 12, 15, 13, 16], self::order($tournament->tableOver($plan->category('beginners'))));
@@ -96,7 +98,7 @@ final class CategoryTest extends TestCase
         self::assertSame(
             [
                 'A-1', 'B-1', 'warmup-1', 'A-2', 'B-2', 'warmup-2', 'A-3', 'B-3', 'warmup-3',
-                'final-1', 'advanced-1', 'advanced-2', 'advanced-3',
+                'final-1', 'elite-1', 'elite-2', 'elite-3',
             ],
             self::ids($tournament->games()),
         );
@@ -118,9 +120,9 @@ final class CategoryTest extends TestCase
             static fn () => $tournament->finishRound('advanced'),
         );
         self::assertRefused(
-            "Game advanced-1 is in round 2 of category 'advanced', which hasn't started: round 1 of category "
+            "Game elite-1 is in round 2 of category 'advanced', which hasn't started: round 1 of category "
             . "'beginners' has to be finished first.",
-            static fn () => $tournament->record('advanced-1', self::won($tournament->games('advanced')[0])),
+            static fn () => $tournament->record('elite-1', self::won($tournament->games('elite')[0])),
         );
 
         // Only one round is left, so it needn't be named
@@ -133,7 +135,7 @@ final class CategoryTest extends TestCase
         $tournament = self::playRound($tournament);
 
         self::assertTrue($tournament->isOver());
-        self::assertSame([1, 2, 11], self::order($tournament->table('advanced')));
+        self::assertSame([1, 2, 11], self::order($tournament->table('elite')));
     }
 
     public function testOneAfterTheOtherOnlyOneRoundIsBeingPlayed() : void {
@@ -308,10 +310,12 @@ final class CategoryTest extends TestCase
         $tournament = Tournament::start($plan, seed: 1);
         $tournament = self::record($tournament, $tournament->playableGames());
 
-        self::assertRefused(
-            "Several rounds are being played, say which category's to finish: 'young' or 'old'.",
-            static fn () => $tournament->finishRound(),
-        );
+        try {
+            $tournament = $tournament->finishRound();
+            self::fail('Which of the two rounds?');
+        } catch (AmbiguousRoundException $e) {
+            self::assertSame("Several rounds are being played, say which category's to finish: 'young' or 'old'.", $e->getMessage());
+        }
 
         try {
             $tournament->currentRound();
@@ -360,7 +364,8 @@ final class CategoryTest extends TestCase
 
         // Only the order in which the rounds were finished differs
         self::assertNotSame($youngFirst->toState(), $oldFirst->toState());
-        self::assertSame(self::ids($youngFirst->games()), self::ids($oldFirst->games()));
+        // The list is made anew when a round is finished, so its order can differ too
+        self::assertEqualsCanonicalizing(self::ids($youngFirst->games()), self::ids($oldFirst->games()));
         // Round by round: both winners of a second round come before both losers of one
         self::assertSame([1, 7, 4, 8], array_slice(self::order($youngFirst->tableOver()), 0, 4));
         self::assertSame(self::order($youngFirst->tableOver()), self::order($oldFirst->tableOver()));
@@ -457,8 +462,8 @@ final class CategoryTest extends TestCase
     #[TestWith([[1, 2, 3], [1, 4], 1])]
     public function testWhoCantRestInEveryGameRestsAsOftenAsPossible(array $first, array $second, int $inARow) : void {
         $plan = new Plan(
-            new Category('a', new Round(new Group('a', $first, new RoundRobin()))),
-            new Category('b', new Round(new Group('b', $second, new RoundRobin()))),
+            new Category('a', new Round(new Group('aa', $first, new RoundRobin()))),
+            new Category('b', new Round(new Group('ba', $second, new RoundRobin()))),
         )->withParallelCategories();
 
         self::assertSame($inARow, self::inARow(Tournament::start($plan, seed: 1), 1));
@@ -523,20 +528,20 @@ final class CategoryTest extends TestCase
         $tournament = self::playRound(self::record($tournament, $tournament->games($yf)), 'X');
         $after = array_slice($tournament->games(), (int) array_search('yf-1', self::ids($tournament->games()), true));
 
-        self::assertCount(7, $after);
+        self::assertCount(6, preg_grep('/^gold-/', self::ids($after)) ?: []);
         self::assertSame(0, self::consecutive($after, 1));
     }
 
     public function testFinishingARoundKeepsTheDecidingGamesOfOtherCategories() : void {
         $plan = new Plan(
-            new Category('x', new Round(new Group('x', [1, 2], new RoundRobin()))),
-            new Category('y', new Round(new Group('y', [3, 4], new RoundRobin()))),
+            new Category('x', new Round(new Group('xa', [1, 2], new RoundRobin()))),
+            new Category('y', new Round(new Group('ya', [3, 4], new RoundRobin()))),
         )->withParallelCategories();
         $tournament = Tournament::start($plan, seed: 1);
-        $drawn = $tournament->record('y-1', new Result(new SingleResult(3, score: 1), new SingleResult(4, score: 1)));
-        $tournament = self::record($drawn->addDecidingGame('y', [3, 4]), $drawn->games('x'))->finishRound('x');
+        $drawn = $tournament->record('ya-1', new Result(new SingleResult(3, score: 1), new SingleResult(4, score: 1)));
+        $tournament = self::record($drawn->addDecidingGame('ya', [3, 4]), $drawn->games('xa'))->finishRound('x');
 
-        self::assertSame(['y-2'], self::ids($tournament->playableGames()));
+        self::assertSame(['ya-2'], self::ids($tournament->playableGames()));
     }
 
     #[TestWith([false])]
@@ -546,7 +551,7 @@ final class CategoryTest extends TestCase
         $tournament = Tournament::start(self::signedUpTwice()->withParallelCategories()->withGameOrder($order), seed: 1);
 
         self::assertSame(
-            ['x-1', 'x-2', 'x-3', 'x-4', 'x-5', 'x-6', 'y-1', 'y-2', 'y-3', 'y-4', 'y-5', 'y-6'],
+            ['xa-1', 'xa-2', 'xa-3', 'xa-4', 'xa-5', 'xa-6', 'ya-1', 'ya-2', 'ya-3', 'ya-4', 'ya-5', 'ya-6'],
             self::ids($tournament->games()),
         );
     }
@@ -654,6 +659,130 @@ final class CategoryTest extends TestCase
         self::assertSame([5, 8, 4, 9, 6], self::order($tournament->tableOver()));
     }
 
+    public function testTheOpenGamesOfAllCurrentRoundsTakeTurnsAlsoWhenOneCategoryIsAhead() : void {
+        $x1 = new Group('X1', ['a', 'b', 'c'], new RoundRobin());
+        $x2 = new Group('X2', [new Best(2, from: $x1), 'd'], new RoundRobin());
+        $plan = new Plan(
+            new Category('X', new Round($x1), new Round($x2)),
+            new Category('Y', new Round(new Group('Y1', ['p', 'q', 'r', 's', 't', 'u'], new RoundRobin()))),
+        )->withParallelCategories();
+        $tournament = self::winInOrderOfIds(Tournament::start($plan, seed: 1), 'X1');
+
+        $tournament = $tournament->finishRound('X');
+
+        $playable = self::ids($tournament->playableGames());
+        self::assertSame($playable, array_slice(self::ids($tournament->openGames()), 0, count($playable)));
+        // The first eight hold all three games of X: they take turns with those of Y
+        self::assertCount(3, preg_grep('/^X2-/', array_slice($playable, 0, 8)) ?: []);
+    }
+
+    public function testNobodyPlaysTwiceInARowAcrossTheBorderBetweenRounds() : void {
+        $x1 = new Group('X1', ['p', 'q'], new RoundRobin());
+        $x2 = new Group('X2', [new Best(2, from: $x1), 'c'], new RoundRobin());
+        $plan = new Plan(
+            new Category('X', new Round($x1), new Round($x2)),
+            new Category('Y', new Round(new Group('Y1', ['p', 'r', 's', 't', 'u'], new RoundRobin()))),
+        )->withParallelCategories();
+        $tournament = self::winInOrderOfIds(Tournament::start($plan, seed: 1), 'X1');
+
+        $tournament = $tournament->finishRound('X');
+
+        self::assertSame(0, self::consecutive($tournament->games(), 'p'));
+    }
+
+    public function testTheRoundAfterIsCountedInWhenTheCurrentOneIsOrdered() : void {
+        // Somebody of the first round of one category is in the second round of the other one
+        $plan = new Plan(
+            new Category('X', new Round(new Group('X1', ['r', 's'], new RoundRobin())), new Round(new Group('X2', ['p', 't'], new RoundRobin()))),
+            new Category('Y', new Round(new Group('Y1', ['p', 'q'], new RoundRobin()))),
+        )->withParallelCategories();
+
+        $games = Tournament::start($plan, seed: 1)->games();
+
+        self::assertSame(['Y1-1', 'X1-1', 'X2-1'], self::ids($games));
+    }
+
+    public function testThePlayableGamesAreAlwaysTheFrontOfTheOpenOnes() : void {
+        foreach (range(1, 40) as $seed) {
+            $random = new Randomizer(new Mt19937($seed));
+            $categories = [];
+            foreach (range(1, $random->getInt(2, 3)) as $c) {
+                $rounds = [];
+                $group = new Group("g{$c}a", array_slice(range(1, 9), $random->getInt(0, 4), $random->getInt(3, 5)), new RoundRobin());
+                $rounds[] = new Round($group);
+                foreach (range(1, $random->getInt(0, 2)) as $r) {
+                    $group = new Group("g{$c}{$r}", [new Best(2, from: $group), 100 * $c + $r], new RoundRobin());
+                    $rounds[] = new Round($group);
+                }
+                $categories[] = new Category("c{$c}", ...$rounds);
+            }
+            $tournament = Tournament::start(new Plan(...$categories)->withParallelCategories(), seed: $seed);
+
+            while (!$tournament->isOver()) {
+                $playable = self::ids($tournament->playableGames());
+                self::assertSame($playable, array_slice(self::ids($tournament->openGames()), 0, count($playable)), "seed {$seed}");
+                $game = $tournament->playableGames()[$random->getInt(0, max(0, min(2, count($playable) - 1)))] ?? null;
+                if (null !== $game) {
+                    $tournament = self::record($tournament, [$game]);
+                }
+                foreach ($tournament->plan->categories as $category) {
+                    if (null !== $tournament->currentRound($category) && [] === array_filter(
+                        $tournament->playableGames($category),
+                        static fn (Game $open) : bool => true,
+                    )) {
+                        try {
+                            $before = self::ids($tournament->games());
+                            $kept = array_search(self::ids($tournament->playedGames())[count($tournament->playedGames()) - 1], $before, true);
+                            $tournament = $tournament->finishRound($category);
+                            self::assertSame(array_slice($before, 0, $kept + 1), array_slice(self::ids($tournament->games()), 0, $kept + 1), "seed {$seed}");
+                        } catch (CannotFinishRoundException $e) {
+                            $tournament = $tournament->orderByHand($e->tie?->group, $e->tie->entrants ?? [], 'Coin.');
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    public function testACategoryAndAGroupCantHaveTheSameId() : void {
+        self::assertRefused(
+            "Category '7': a group of the plan has this id, categories and groups need different ids.",
+            static fn () => new Plan(
+                new Category('7', new Round(new Group('a', [1, 2], new RoundRobin()))),
+                new Category('b', new Round(new Group(7, [3, 4], new RoundRobin()))),
+            ),
+        );
+    }
+
+    public function testAnIdFindsACategoryOrAGroup() : void {
+        $plan = self::ages();
+        $tournament = Tournament::start($plan, seed: 1);
+        $old = $plan->category('old');
+
+        foreach (['games', 'openGames', 'playableGames', 'playedGames'] as $method) {
+            self::assertEquals($tournament->{$method}($old), $tournament->{$method}('old'), $method);
+        }
+        self::assertNotSame([], $tournament->games('old'));
+        self::assertEquals($tournament->tableOver($old), $tournament->tableOver('old'));
+        self::assertEquals($tournament->tableOver(['Y1']), $tournament->tableOver('Y1'));
+        self::assertRefused("'old' is a category, not a group.", static fn () => $tournament->table('old'));
+        self::assertRefused("'old' is a category, not a group.", static fn () => $tournament->playingFewer('old'));
+        self::assertRefused("'old' is a category, not a group.", static fn () => $tournament->addDecidingGame('old', [1, 2]));
+        self::assertRefused("'old' is a category, not a group.", static fn () => $tournament->tableOver(['Y1', 'old']));
+        self::assertRefused("'Y1' is a group, not a category.", static fn () => $tournament->currentRound('Y1'));
+        self::assertRefused("'Y1' is a group, not a category.", static fn () => $tournament->isOver('Y1'));
+        self::assertRefused("'Y1' is a group, not a category.", static fn () => $tournament->finishRound('Y1'));
+    }
+
+    public function testAnOrderAcrossGroupsCanNameItsCategoryById() : void {
+        $plan = self::seconds([1, 2, 3, 4], [1, 2, 3, 4]);
+        $tournament = self::playEverything(Tournament::start($plan, seed: 1));
+
+        $tournament = $tournament->orderByHand('b', [3, 1], 'A coin.');
+
+        self::assertEquals($tournament, $tournament->orderByHand($plan->category('b'), [3, 1], 'A coin.'));
+    }
+
     public function testTotalMinutesCountsSideBySideRoundsAsOne() : void {
         // 13 games of 10 minutes; in parallel three stages: groups and warm-up, the final, the advanced
         self::assertSame(130 + 10 * 2 + 2 * 15, Tournament::start(self::warmUp()->withParallelCategories(), seed: 1)->totalMinutes(10, 2, 15));
@@ -667,8 +796,8 @@ final class CategoryTest extends TestCase
 
         self::assertSame($state, $tournament->toState());
         self::assertTrue($tournament->isOver('beginners'));
-        self::assertSame(['advanced-2', 'advanced-3', 'advanced-4', 'advanced-5', 'advanced-6'], self::ids($tournament->playableGames()));
-        self::assertSame(['Ada', 'Bo', 'Cy', 'Dan'], self::entrantsIn($tournament, 'advanced', ['Ada', 'Bo', 'Cy', 'Dan']));
+        self::assertSame(['elite-2', 'elite-3', 'elite-4', 'elite-5', 'elite-6'], self::ids($tournament->playableGames()));
+        self::assertSame(['Ada', 'Bo', 'Cy', 'Dan'], self::entrantsIn($tournament, 'elite', ['Ada', 'Bo', 'Cy', 'Dan']));
         foreach ($tournament->playableGames() as $game) {
             $tournament = $tournament->record($game, new Result(
                 new SingleResult($game->entrants[0] instanceof Entrant ? $game->entrants[0] : 'nobody', score: 2),
@@ -708,8 +837,8 @@ final class CategoryTest extends TestCase
 
         yield 'a rule that takes from its own group' => [
             'categories.1.rounds.0.groups.0.entrants.3.from',
-            'advanced',
-            "there is no group 'advanced'",
+            'elite',
+            "there is no group 'elite'",
         ];
 
         yield 'an unknown category of a finished round' => [
@@ -758,7 +887,7 @@ final class CategoryTest extends TestCase
         $a = new Group('A', array_slice($beginners, 0, $half), new RoundRobin());
         $b = new Group('B', array_slice($beginners, $half), new RoundRobin());
         $final = new Group('final', [new Best(1, from: $a), new Best(1, from: $b)], new RoundRobin());
-        $experts = new Group('advanced', [...$advanced, new Best(1, from: $final)], new RoundRobin());
+        $experts = new Group('elite', [...$advanced, new Best(1, from: $final)], new RoundRobin());
 
         return new Plan(
             new Category('beginners', new Round($a, $b), new Round($final)),
@@ -774,7 +903,7 @@ final class CategoryTest extends TestCase
         $b = new Group('B', [14, 15, 16], new RoundRobin());
         $final = new Group('final', [new Best(1, from: $a), new Best(1, from: $b)], new RoundRobin());
         $warmUp = new Group('warmup', [1, 2, 3], new RoundRobin());
-        $experts = new Group('advanced', [new Best(2, from: $warmUp), new Best(1, from: $final)], new RoundRobin());
+        $experts = new Group('elite', [new Best(2, from: $warmUp), new Best(1, from: $final)], new RoundRobin());
 
         return new Plan(
             new Category('beginners', new Round($a, $b), new Round($final)),
@@ -788,9 +917,9 @@ final class CategoryTest extends TestCase
     private static function ages() : Plan {
         $y1 = new Group('Y1', [1, 2, 3], new RoundRobin());
         $y2 = new Group('Y2', [4, 5, 6], new RoundRobin());
-        $youngFinal = new Group('young', [new Best(1, from: $y1), new Best(1, from: $y2)], new RoundRobin());
+        $youngFinal = new Group('youngFinal', [new Best(1, from: $y1), new Best(1, from: $y2)], new RoundRobin());
         $old = new Group('O', [7, 8, 9], new RoundRobin());
-        $oldFinal = new Group('old', [new Best(2, from: $old)], new RoundRobin());
+        $oldFinal = new Group('oldFinal', [new Best(2, from: $old)], new RoundRobin());
 
         return new Plan(
             new Category('young', new Round($y1, $y2), new Round($youngFinal)),
@@ -815,8 +944,8 @@ final class CategoryTest extends TestCase
 
     private static function signedUpTwice() : Plan {
         return new Plan(
-            new Category('x', new Round(new Group('x', [1, 2, 3, 4], new RoundRobin()))),
-            new Category('y', new Round(new Group('y', [1, 5, 6, 7], new RoundRobin()))),
+            new Category('x', new Round(new Group('xa', [1, 2, 3, 4], new RoundRobin()))),
+            new Category('y', new Round(new Group('ya', [1, 5, 6, 7], new RoundRobin()))),
         );
     }
 
@@ -986,6 +1115,18 @@ final class CategoryTest extends TestCase
         $ids = self::order($tournament->table($group));
 
         return count($ids) === count($expected) && [] === array_diff($expected, $ids) ? $expected : $ids;
+    }
+
+    private static function winInOrderOfIds(Tournament $tournament, string $group) : Tournament {
+        foreach ($tournament->playableGames($group) as $game) {
+            [$first, $second] = $game->entrants;
+            self::assertInstanceOf(Entrant::class, $first);
+            self::assertInstanceOf(Entrant::class, $second);
+            $wins = $first->id() < $second->id() ? 1 : 0;
+            $tournament = $tournament->record($game, new Result(new SingleResult($first, $wins), new SingleResult($second, 1 - $wins)));
+        }
+
+        return $tournament;
     }
 
     private static function plays(Game $game, int|string $entrant) : bool {

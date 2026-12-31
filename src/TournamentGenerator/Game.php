@@ -67,6 +67,17 @@ final readonly class Game
         if (count($spots) < 2 || count(array_unique($spots)) < count($spots)) {
             return null;
         }
+        if (count($spots) > Limits::ENTRANTS_PER_GAME) {
+            throw new InvalidPlanException(
+                sprintf(
+                    'Group %s: game %s: a game has at most %d entrants, not %d.',
+                    var_export($group->id, true),
+                    $id,
+                    Limits::ENTRANTS_PER_GAME,
+                    count($spots),
+                )
+            );
+        }
         foreach ($spots as $spot) {
             if (!isset($lineup[$spot])) {
                 return null;

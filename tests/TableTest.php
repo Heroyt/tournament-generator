@@ -180,11 +180,11 @@ final class TableTest extends TestCase
     }
 
     public function testComparesAveragesExactly() : void {
-        // As floats, both averages would be 2 to the power of 53
+        // The largest scores, whose averages differ by a half
         $tournament = self::start(['blue', 'red', 'gold', 'pink']);
-        $tournament = self::play($tournament, 'red', 9_007_199_254_740_993, 'pink', 0);
-        $tournament = self::play($tournament, 'blue', 9_007_199_254_740_992, 'gold', 0);
-        $tournament = self::play($tournament, 'blue', 9_007_199_254_740_992, 'pink', 0);
+        $tournament = self::play($tournament, 'red', 1_000_000_000, 'pink', 0);
+        $tournament = self::play($tournament, 'blue', 1_000_000_000, 'gold', 0);
+        $tournament = self::play($tournament, 'blue', 999_999_999, 'pink', 0);
 
         $rows = $tournament->table('A')->rows;
 

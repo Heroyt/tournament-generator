@@ -19,6 +19,11 @@ final readonly class Category
         public int|string $id,
         Round ...$rounds,
     ) {
+        if (is_string($id) && 1 !== preg_match('//u', $id)) {
+            throw new InvalidPlanException(
+                sprintf('The id of a category has to be valid UTF-8 text, not the bytes %s.', bin2hex($id))
+            );
+        }
         if ([] === $rounds) {
             throw new InvalidPlanException(
                 sprintf('Category %s: a category needs at least one round.', var_export($id, true))

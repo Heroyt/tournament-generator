@@ -183,6 +183,28 @@ final class SettlingTest extends TestCase
         self::assertSame(['gold', 'gray'], self::inGroup($settled->finishRound(), 'F'));
     }
 
+    public function testAnOpenDecidingGameStaysRequiredWhileItsEntrantsAreLevelWithoutTheDecidingGames() : void {
+        $a = new Group('A', ['a', 'b', 'c'], new RoundRobin());
+        $plan = new Plan(new Round($a), new Round(new Group('F', [new Best(1, from: $a), 'z'], new RoundRobin())));
+        // All three games are drawn, then a beats b and b beats c in deciding games, so the table says a, b, c already
+        $tournament = self::play(Tournament::start($plan, 1), [])
+            ->addDecidingGame('A', ['a', 'b'])
+            ->addDecidingGame('A', ['b', 'c'])
+            ->addDecidingGame('A', ['a', 'c'])
+        ;
+        $tournament = self::record($tournament, 'A-4', ['a' => 1, 'b' => 0]);
+        $tournament = self::record($tournament, 'A-5', ['b' => 1, 'c' => 0]);
+        self::assertSame([['a', 1], ['b', 2], ['c', 3]], self::standing($tournament->table('A')));
+        self::assertSame([], $tournament->decidingGamesNotCounting());
+
+        self::assertSame(['A-6'], self::ids(self::refusal($tournament)->openGames));
+        self::assertSame(['a', 'z'], self::inGroup($tournament->removeDecidingGame('A-6')->finishRound(), 'F'));
+
+        // Had c won it, all three would be level again
+        $tie = self::refusal(self::record($tournament, 'A-6', ['c' => 1, 'a' => 0]))->tie;
+        self::assertSame(['a', 'b', 'c'], self::names($tie->entrants ?? []));
+    }
+
     public function testOneDecidingGameOfAllWhoAreLevel() : void {
         $tournament = self::play(self::start(), [])->addDecidingGame('A', ['red', 'blue', 'gold']);
         $played = self::record($tournament, 'A-4', ['red' => 1, 'blue' => 3, 'gold' => 2]);

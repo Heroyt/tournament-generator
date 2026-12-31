@@ -14,6 +14,10 @@ use TournamentGenerator\Progression\BestAcross;
  * It counts whenever exactly these entrants are level after the ranking rules and the deciding games. So it doesn't
  * count while one of them isn't level with the others or somebody else is level with them, and it counts again once
  * the same tie is back.
+ *
+ * Across groups, different rules can compare different groups, so the same entrants can be level in one comparison and
+ * only some of them in another one. While an order counts, it also orders such a smaller tie, unless that one has an
+ * order of its own.
  */
 final readonly class OrderByHand
 {
@@ -54,7 +58,8 @@ final readonly class OrderByHand
     }
 
     /**
-     * How the order compares the rows of level entrants. It only separates those it's for.
+     * How the order compares the rows of level entrants. It only separates those it's for, and across groups some of
+     * them: those orders are only given while they count.
      *
      * @internal
      *
@@ -63,7 +68,11 @@ final readonly class OrderByHand
      * @return Closure(TableRow,TableRow):int
      */
     public function comparison(array $level) : Closure {
-        if (!$this->isFor(array_column($level, 'entrant'))) {
+        $entrants = array_column($level, 'entrant');
+        $fits = null === $this->group
+            ? array_all($entrants, fn (Entrant $entrant) : bool => in_array($entrant, $this->entrants, true))
+            : $this->isFor($entrants);
+        if (!$fits) {
             return static fn () : int => 0;
         }
 
@@ -119,6 +128,9 @@ final readonly class OrderByHand
         $reason = $state->string('reason');
         if ('' === trim($reason)) {
             throw $state->invalid('an order by hand needs a reason.', 'reason');
+        }
+        if (1 !== preg_match('//u', $reason)) {
+            throw $state->invalid('the reason of an order by hand has to be valid UTF-8 text.', 'reason');
         }
 
         return new self($group?->id, array_map($plan->entrant(...), $ids), $reason, $ids, $round);

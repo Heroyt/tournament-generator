@@ -38,5 +38,15 @@ final readonly class SingleResult
                 sprintf('The result of %s needs a score, a position or both.', var_export($this->id, true))
             );
         }
+        if (null !== $score && ($score > Limits::SCORE || $score < -Limits::SCORE)) {
+            throw new InvalidResultException(
+                sprintf(
+                    'The result of %s: a score is at most %d, above or below zero, not %d.',
+                    var_export($this->id, true),
+                    Limits::SCORE,
+                    $score,
+                )
+            );
+        }
     }
 }

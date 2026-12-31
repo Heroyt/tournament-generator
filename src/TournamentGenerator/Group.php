@@ -47,6 +47,11 @@ final readonly class Group
         public bool $lowestScoreWins = false,
         ?array $rankingRules = null,
     ) {
+        if (is_string($id) && 1 !== preg_match('//u', $id)) {
+            throw new InvalidPlanException(
+                sprintf('The id of a group has to be valid UTF-8 text, not the bytes %s.', bin2hex($id))
+            );
+        }
         if ([] === $rankingRules) {
             throw new InvalidPlanException(
                 sprintf(
@@ -73,6 +78,15 @@ final readonly class Group
             }
             $identified = IdentifiedEntrant::of($given);
             $entrantId = $identified->id();
+            if (is_string($entrantId) && 1 !== preg_match('//u', $entrantId)) {
+                throw new InvalidPlanException(
+                    sprintf(
+                        'Group %s: the id of an entrant has to be valid UTF-8 text, not the bytes %s.',
+                        var_export($id, true),
+                        bin2hex($entrantId),
+                    )
+                );
+            }
             if (isset($seen[$entrantId])) {
                 throw $seen[$entrantId] === $entrantId
                     ? new InvalidPlanException(

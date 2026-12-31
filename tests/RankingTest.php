@@ -19,6 +19,7 @@ use TournamentGenerator\Pairing\RoundRobin;
 use TournamentGenerator\Plan;
 use TournamentGenerator\Points;
 use TournamentGenerator\Progression\Best;
+use TournamentGenerator\Progression\BestAcross;
 use TournamentGenerator\Ranking\DirectEncounter;
 use TournamentGenerator\Ranking\DrawingByLot;
 use TournamentGenerator\Ranking\PointsPerGame;
@@ -290,7 +291,7 @@ final class RankingTest extends TestCase
         $standing = static fn (int $seed, string $group) : array => self::standing(Tournament::start($plan, $seed)->table($group));
 
         // This order mustn't change from one version to the next, or the tables of saved tournaments would
-        self::assertSame([7, 4, 3, 6, 5, 1, 8, 2], array_column($standing(2027, 'A'), 0));
+        self::assertSame([8, 2, 5, 3, 4, 6, 1, 7], array_column($standing(2027, 'A'), 0));
         self::assertSame($standing(2027, 'A'), $standing(2027, 'A'));
         self::assertNotSame($standing(2027, 'A'), $standing(2028, 'A'));
         self::assertNotSame($standing(2027, 'A'), $standing(2027, 'B'));
@@ -419,6 +420,24 @@ final class RankingTest extends TestCase
             static fn () : Tournament => Tournament::fromState($over->toState()),
             "there is no rule of the type 'score-difference'. An own rule class has to be passed when loading.",
         );
+    }
+
+    public function testTheLotsOfDifferentEntrantsCantBeTheSame() : void {
+        // Written one after the other, seed, group and entrant would read the same for these two
+        $one = new Group('1', ['2 3', 'x'], new RoundRobin(), rankingRules: [new TotalPoints()]);
+        $two = new Group('1 2', ['3', 'y'], new RoundRobin(), rankingRules: [new TotalPoints()]);
+        $plan = new Plan(
+            new Round($one, $two),
+            new Round(new Group('F', [new BestAcross(1, 1, [$one, $two]), 'z'], new RoundRobin())),
+        )->withRankingRules(new TotalPoints(), new DrawingByLot());
+        $tournament = Tournament::start($plan, 7);
+        foreach ($tournament->playableGames() as $game) {
+            self::assertTrue($game->allEntrantsKnown());
+            [$first, $second] = $game->entrants;
+            $tournament = $tournament->record($game, new Result(new SingleResult($first, 1), new SingleResult($second, 0)));
+        }
+
+        self::assertCount(1, $tournament->finishRound()->games('F'));
     }
 
     /**

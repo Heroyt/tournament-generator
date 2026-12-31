@@ -9,10 +9,12 @@ use TournamentGenerator\Entrant;
 use TournamentGenerator\Exception\InvalidSettlementException;
 use TournamentGenerator\Game;
 use TournamentGenerator\Group;
+use TournamentGenerator\Limits;
 use TournamentGenerator\OpenSpot;
 use TournamentGenerator\OrderByHand;
 use TournamentGenerator\Progression\BestAcross;
 use TournamentGenerator\Table;
+use TournamentGenerator\TableRow;
 use TournamentGenerator\Tables;
 
 /**
@@ -35,7 +37,8 @@ final readonly class Ties
      */
     public function orderByHand(Group|Category|int|string|null $group, array $entrants, string $reason) : State {
         $category = null;
-        if (null === $group || $group instanceof Category) {
+        $plan = $this->state->plan;
+        if (null === $group || $group instanceof Category || (!$group instanceof Group && $plan->hasCategory($group))) {
             if ($this->state->isOver()) {
                 throw new InvalidSettlementException("The tournament is over, its ties can't be settled anymore.");
             }
@@ -49,6 +52,9 @@ final readonly class Ties
         }
         if ('' === trim($reason)) {
             throw new InvalidSettlementException("{$subject}: an order by hand needs a reason.");
+        }
+        if (1 !== preg_match('//u', $reason)) {
+            throw new InvalidSettlementException("{$subject}: the reason of an order by hand has to be valid UTF-8 text.");
         }
         $round = null === $group ? $this->roundAcross($category, $entrants) : $this->state->plan->roundOf($group->id);
         $ids = null === $group ? $this->membersOfRound($round, $entrants) : $this->membersOf($group, $entrants);
@@ -74,6 +80,26 @@ final readonly class Ties
         );
 
         return $this->state->with(orders: [...$orders, $order]);
+    }
+
+    /**
+     * @return list<OrderByHand> the orders across the groups of the round that count, as the results are now: those of
+     *                           fewer entrants first, so that each comes before a larger one that holds them, and of
+     *                           equally many the latest first
+     */
+    public function ordersAcross(int $round) : array {
+        $ties = $this->tiesAcross($round);
+        $orders = array_values(
+            array_filter(
+                array_reverse($this->state->orders),
+                static fn (OrderByHand $order) : bool => null === $order->group
+                    && $order->round === $round
+                    && array_any($ties, $order->isFor(...)),
+            )
+        );
+        usort($orders, static fn (OrderByHand $a, OrderByHand $b) : int => count($a->entrants) <=> count($b->entrants));
+
+        return $orders;
     }
 
     /**
@@ -110,6 +136,15 @@ final readonly class Ties
         $number = 1 + ($this->state->gameNumbers[$group->id] ?? max(
             [0, ...array_map(static fn (Game $game) : int => $game->number(), $this->state->games($group))],
         ));
+        if ($number > Limits::GAME_NUMBER) {
+            throw new InvalidSettlementException(
+                sprintf(
+                    'Group %s: the numbers of its games are used up, %d is the highest one.',
+                    var_export($group->id, true),
+                    Limits::GAME_NUMBER,
+                )
+            );
+        }
         $spots = array_map(static fn (int|string $id) : int => (int) array_search($id, $lineup, true), $ids);
         $game = Game::at($this->state->plan, $group, $lineup, "{$group->id}-{$number}", $spots, deciding: true);
         assert(null !== $game);
@@ -149,18 +184,17 @@ final readonly class Ties
         return array_values(
             array_filter(
                 $this->state->games,
-                fn (Game $game) : bool => $game->deciding && !$this->isLevel($game, deciding: false),
+                fn (Game $game) : bool => $game->deciding && !$this->isLevel($game),
             )
         );
     }
 
     /**
-     * Whether those who play in a deciding game are level, so that it can decide between them.
-     *
-     * @param bool $deciding whether other deciding games count for that
+     * Whether those who play in a deciding game are level by the ranking rules alone, without any deciding game. Only
+     * then it decides between them, and has to be played.
      */
-    public function isLevel(Game $game, bool $deciding = true) : bool {
-        return null !== self::tieOf($this->tiesOf($this->state->group($game->group), $deciding), $game->entrants);
+    public function isLevel(Game $game) : bool {
+        return null !== self::tieOf($this->tiesOf($this->state->group($game->group), deciding: false), $game->entrants);
     }
 
     /**
@@ -182,7 +216,10 @@ final readonly class Ties
                 continue;
             }
             $rows = $rule->compared(
-                new Tables($this->tables->ofGroups($rule->from), fn (array $rows) : array => $this->tables->across($round, $rows, [])),
+                new Tables(
+                    $this->tables->ofGroups($rule->from),
+                    fn (TableRow ...$rows) : array => $this->tables->across($round, array_values($rows), []),
+                ),
             );
             array_push($ties, ...new Table($rows)->ties());
         }
@@ -194,16 +231,21 @@ final readonly class Ties
      * @param list<list<Entrant>>     $ties
      * @param array<Entrant|OpenSpot> $entrants
      *
-     * @return null|list<Entrant> the tie that all of them are in, null if they aren't level
+     * @return null|list<Entrant> the tie of exactly these entrants, otherwise a larger one that they're all in; null if
+     *                            they aren't level
      */
     private static function tieOf(array $ties, array $entrants) : ?array {
-        return array_find(
+        $holding = array_filter(
             $ties,
             static fn (array $tie) : bool => array_all(
                 $entrants,
                 static fn (Entrant|OpenSpot $entrant) : bool => in_array($entrant, $tie, true),
             ),
         );
+
+        return array_find($holding, static fn (array $tie) : bool => count($tie) === count($entrants))
+            ?? array_values($holding)[0]
+            ?? null;
     }
 
     /**

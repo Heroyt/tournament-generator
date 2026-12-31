@@ -123,8 +123,9 @@ final readonly class Tournament
 
     /**
      * Closes a current round: its results can't be changed anymore, and entrants move on by the rules. Deciding games
-     * that don't have to be played anymore are removed. Open groups of the rounds that start now get their games, and
-     * the games of their stage that come after the last played one are ordered by the plan's order of games. A round
+     * that don't have to be played anymore are removed. Open groups of the rounds that start now get their games. With
+     * parallel categories, or if there are new games, what comes after the last played game is ordered anew by the
+     * plan's order of games: the games of all current rounds together, then those of the rounds after them. A round
      * without games can be finished at once.
      *
      * @param null|Category|int|string $category whose round to finish; it has to be named if several rounds are being
@@ -132,12 +133,14 @@ final readonly class Tournament
      *
      * @return self the tournament after the round; this one stays as it is
      *
+     * @throws AmbiguousRoundException    if several rounds are being played and no category is named
      * @throws CannotFinishRoundException while games of the round are open, if a tie decides who moves on or into which
      *                                    group, if a rule selects something impossible, if an entrant would be in a
      *                                    later round twice, if the points or the pairing of an open group don't fit the
-     *                                    number of entrants it gets, if the tournament or the category is over, if the
-     *                                    category waits for another one or if several rounds are being played and none
-     *                                    is named. A deciding game has to be played as long as its entrants are level.
+     *                                    number of entrants it gets, if the tournament would get too many games, if the
+     *                                    tournament or the category is over or if the category waits for another one.
+     *                                    A deciding game has to be played as long as its entrants are level by the
+     *                                    ranking rules alone, without the deciding games.
      * @throws UnknownCategoryException
      */
     #[NoDiscard]
@@ -178,7 +181,7 @@ final readonly class Tournament
     /**
      * The games in the order they should be played, those of later rounds with open spots until the entrants are known.
      *
-     * @param null|Category|Group|int|string $of only the games of this group or category; an id is that of a group
+     * @param null|Category|Group|int|string $of only the games of this group or category, or with this id
      *
      * @return list<Game>
      */
@@ -200,11 +203,11 @@ final readonly class Tournament
      * or of different groups of a current round, among whom a progression rule compares them.
      *
      * The order counts whenever exactly these entrants are level, see OrderByHand. It replaces an earlier order of the
-     * same entrants.
+     * same entrants. A tie of exactly these entrants is looked for first, then a larger one that holds them.
      *
      * @param null|Category|Group|int|string $group    null for entrants of different groups, as Tie::$group is for them;
-     *                                                 their category instead, if the same ones are level in the current
-     *                                                 rounds of several
+     *                                                 their category or its id instead, if the same ones are level in the
+     *                                                 current rounds of several
      * @param array<Entrant|int|string>      $entrants all who are level with each other, best first
      * @param string                         $reason   why, not empty
      *
@@ -231,7 +234,8 @@ final readonly class Tournament
      *
      * @return self the tournament with the game, listed after the others of the round; this one stays as it is
      *
-     * @throws InvalidPlanException if the group has no points for a game of so many entrants
+     * @throws InvalidPlanException if the group has no points for a game of so many entrants, or the tournament would
+     *                              have too many games
      */
     #[NoDiscard]
     public function addDecidingGame(Group|int|string $group, array $entrants) : self {
@@ -251,15 +255,15 @@ final readonly class Tournament
     }
 
     /**
-     * @return list<Game> the deciding games that change nothing, because the ranking rules separate their entrants by
-     *                    now; they don't have to be played
+     * @return list<Game> the deciding games that change nothing, because the ranking rules alone, without the deciding
+     *                    games, separate their entrants by now; they don't have to be played
      */
     public function decidingGamesNotCounting() : array {
         return new Ties($this->state)->decidingGamesNotCounting();
     }
 
     /**
-     * @param null|Category|Group|int|string $of only the games of this group or category; an id is that of a group
+     * @param null|Category|Group|int|string $of only the games of this group or category, or with this id
      *
      * @return list<Game> the games without a result, of all rounds, in the order they should be played
      */
@@ -272,7 +276,7 @@ final readonly class Tournament
     /**
      * The games that can be played now: the open ones of the current rounds. All their entrants are known.
      *
-     * @param null|Category|Group|int|string $of only the games of this group or category; an id is that of a group
+     * @param null|Category|Group|int|string $of only the games of this group or category, or with this id
      *
      * @return list<Game> in the order they should be played
      */
@@ -286,7 +290,7 @@ final readonly class Tournament
     }
 
     /**
-     * @param null|Category|Group|int|string $of only the games of this group or category; an id is that of a group
+     * @param null|Category|Group|int|string $of only the games of this group or category, or with this id
      *
      * @return list<Game> the games with a result, in the order of the games, not in which they were played
      */
@@ -357,18 +361,19 @@ final readonly class Tournament
      * plan and of their seeding there. Orders by hand only count within the tables of their groups, which GotFurther
      * takes over.
      *
-     * @param null|array<Group|int|string>|Category|Round $over         the groups, all of a round or category, or null for
-     *                                                                  the whole tournament
-     * @param null|array<RankingRule>                     $rankingRules for this table, applied one after another; by
-     *                                                                  default those of the plan, over a category or the
-     *                                                                  whole tournament with GotFurther before them
-     *                                                                  unless they place it themselves
+     * @param null|array<Group|int|string>|Category|int|Round|string $over         the groups, all of a round or category, the id
+     *                                                                             of a category or of one group, or null for the
+     *                                                                             whole tournament
+     * @param null|array<RankingRule>                                $rankingRules for this table, applied one after another; by
+     *                                                                             default those of the plan, over a category or the
+     *                                                                             whole tournament with GotFurther before them
+     *                                                                             unless they place it themselves
      *
      * @throws UnknownCategoryException
      * @throws UnknownGroupException
      * @throws InvalidTableException    if no group or no ranking rule is given, or a group twice
      */
-    public function tableOver(Round|Category|array|null $over = null, ?array $rankingRules = null) : Table {
+    public function tableOver(Round|Category|array|int|string|null $over = null, ?array $rankingRules = null) : Table {
         return new TableBuilder($this->state)->over($over, $rankingRules);
     }
 
@@ -376,9 +381,10 @@ final readonly class Tournament
      * How long the tournament takes, one game after another, with the breaks in between. Between the last game of a
      * round and the first of the next, only the break between rounds counts. The order of games changes nothing.
      *
-     * Rounds of parallel categories that are played side by side share one list of games and count as one round here:
-     * the games of all of them one after another with the break between games, and one break between rounds before
-     * what comes after them.
+     * Rounds of parallel categories that the plan puts side by side share one list of games and count as one round
+     * here: the games of all of them one after another with the break between games, and one break between rounds
+     * before what comes after them. It stays like that when a category gets ahead of another one while they're played,
+     * so that the time of the whole event doesn't change with what has been finished.
      *
      * Only the games that exist count: an open group adds its time once it has its games.
      *

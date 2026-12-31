@@ -65,12 +65,12 @@ final readonly class Result
         $positions = self::ofEveryone($state, 'positions', $game);
         $scores = $state->isNull('scores') ? null : self::ofEveryone($state, 'scores', $game);
 
-        $results = [];
-        foreach ($entrants as $i => $entrant) {
-            $results[] = new SingleResult($entrant, $scores[$i] ?? null, $positions[$i]);
-        }
-
         try {
+            $results = [];
+            foreach ($entrants as $i => $entrant) {
+                $results[] = new SingleResult($entrant, $scores[$i] ?? null, $positions[$i]);
+            }
+
             return new self(...$results)->recordedFor($game, $entrants, $lowestScoreWins);
         } catch (InvalidResultException $e) {
             throw $state->invalid($e->getMessage(), previous: $e);

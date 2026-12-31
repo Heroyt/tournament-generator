@@ -87,11 +87,15 @@ final readonly class TableBuilder
      * @param null|array<Group|int|string>|Category|Round $over
      * @param null|array<RankingRule>                     $rankingRules
      */
-    public function over(Round|Category|array|null $over, ?array $rankingRules) : Table {
+    public function over(Round|Category|array|int|string|null $over, ?array $rankingRules) : Table {
         if ([] === $rankingRules) {
             throw new InvalidTableException('A table needs at least one ranking rule, or none to use those of the plan.');
         }
         $plan = $this->state->plan;
+        // An id is that of a category or of a single group
+        if (is_int($over) || is_string($over)) {
+            $over = $plan->hasCategory($over) ? $plan->category($over) : [$over];
+        }
         if (null === $rankingRules && (null === $over || $over instanceof Category)) {
             $rankingRules = $plan->rankingRules;
             if (!array_any($rankingRules, static fn (RankingRule $rule) : bool => $rule instanceof GotFurther)) {

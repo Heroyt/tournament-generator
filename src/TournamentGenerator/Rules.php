@@ -64,6 +64,13 @@ final readonly class Rules
     }
 
     /**
+     * @return bool whether it's a rule of the library, so what it does is known
+     */
+    public static function isBuiltIn(Rule $rule) : bool {
+        return in_array($rule::class, self::BUILT_IN, true);
+    }
+
+    /**
      * @return null|class-string<Rule>
      */
     public function class(string $type) : ?string {
@@ -109,6 +116,10 @@ final readonly class Rules
             }
 
             return $value;
+        }
+
+        if (is_string($value) && 1 !== preg_match('//u', $value)) {
+            throw new InvalidStateException("{$path}: a saved state can't hold text that isn't valid UTF-8.");
         }
 
         return null === $value || is_int($value) || is_string($value) || is_bool($value)

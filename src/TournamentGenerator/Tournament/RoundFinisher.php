@@ -5,9 +5,9 @@ declare(strict_types=1);
 namespace TournamentGenerator\Tournament;
 
 use TournamentGenerator\Category;
+use TournamentGenerator\Exception\AmbiguousRoundException;
 use TournamentGenerator\Exception\CannotFinishRoundException;
 use TournamentGenerator\Game;
-use TournamentGenerator\OrderByHand;
 use TournamentGenerator\Progression\Selection;
 
 /**
@@ -28,18 +28,13 @@ final readonly class RoundFinisher
         $this->refuseOpenGames($round);
 
         $tables = new TableBuilder($this->state);
-        $orders = array_values(
-            array_filter(
-                $this->state->orders,
-                static fn (OrderByHand $order) : bool => null === $order->group && $order->round === $round,
-            )
-        );
         $finished = new Selection(
             $plan,
             $round,
             $this->state->lineups,
-            $tables->ofGroups(...),
-            static fn (array $rows) : array => $tables->across($round, $rows, $orders),
+            static fn (array $groups, bool $byHand) : array => $tables->ofGroups($groups, $byHand),
+            static fn (array $rows, array $orders) : array => $tables->across($round, $rows, $orders),
+            new Ties($this->state)->ordersAcross($round),
             $this->state->finished,
         )->finish();
         $done = $this->state->finished;
@@ -83,7 +78,7 @@ final readonly class RoundFinisher
             return $this->roundOf($this->state->plan->category($category));
         }
         if (count($this->state->current) > 1) {
-            throw new CannotFinishRoundException(
+            throw new AmbiguousRoundException(
                 sprintf(
                     'Several rounds are being played, say which category\'s to finish: %s.',
                     $this->state->currentCategories(),

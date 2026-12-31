@@ -127,6 +127,17 @@ final class Plan
         }
         $this->groups = $groups;
         $this->roundOf = $roundOf;
+        foreach ($categories as $category) {
+            // Where either one can be given, only the id says which is meant
+            if (isset($groups[$category->id])) {
+                throw new InvalidPlanException(
+                    sprintf(
+                        'Category %s: a group of the plan has this id, categories and groups need different ids.',
+                        var_export($category->id, true),
+                    )
+                );
+            }
+        }
 
         $this->progressions = new Progressions($this->rounds, $groups, $roundOf, $this->roundsOfCategory, $this->roundNames);
 
@@ -209,10 +220,21 @@ final class Plan
      */
     public function category(Category|int|string $category) : Category {
         $id = $category instanceof Category ? $category->id : $category;
-        $place = $this->categoryPlaces[$id]
-            ?? throw new UnknownCategoryException(sprintf('The plan has no category %s.', var_export($id, true)));
+        $place = $this->categoryPlaces[$id] ?? throw new UnknownCategoryException(
+            sprintf(
+                isset($this->groups[$id]) ? '%s is a group, not a category.' : 'The plan has no category %s.',
+                var_export($id, true),
+            )
+        );
 
         return $this->categories[$place];
+    }
+
+    /**
+     * @internal
+     */
+    public function hasCategory(int|string $id) : bool {
+        return isset($this->categoryPlaces[$id]);
     }
 
     /**
@@ -309,7 +331,8 @@ final class Plan
     /**
      * @internal
      *
-     * @return int the stage of the round: rounds of one stage are played side by side, the stages one after the other
+     * @return int the stage of the round as the plan has it: rounds of one stage are side by side, the stages one after
+     *             the other, when nothing is finished yet
      */
     public function stage(int $round) : int {
         return $this->parallelCategories ? $this->progressions->waiting->depth[$round] : $round;
@@ -328,22 +351,6 @@ final class Plan
         ksort($stages);
 
         return array_values($stages);
-    }
-
-    /**
-     * @internal
-     *
-     * @return list<Group> the groups that are played side by side in the stage, in the order of the plan
-     */
-    public function groupsOfStage(int $stage) : array {
-        $groups = [];
-        foreach ($this->rounds as $number => $round) {
-            if ($this->stage($number) === $stage) {
-                array_push($groups, ...$round->groups);
-            }
-        }
-
-        return $groups;
     }
 
     /**
@@ -370,6 +377,38 @@ final class Plan
         }
 
         return $current;
+    }
+
+    /**
+     * @internal
+     *
+     * @param array<int,mixed> $finished by the index of each finished round
+     *
+     * @return array<int> for every round that isn't finished, how many unfinished rounds have to come before it, by the
+     *                    longest chain of them: 0 for those being played
+     */
+    public function depths(array $finished) : array {
+        $depths = [];
+        // Each round comes after those it waits for
+        foreach ($this->progressions->waiting->order as $round) {
+            if (isset($finished[$round])) {
+                continue;
+            }
+            if (!$this->parallelCategories) {
+                $depths[$round] = $round - count($finished);
+
+                continue;
+            }
+            $depth = 0;
+            foreach ($this->progressions->waiting->needs[$round] as $need) {
+                if (!isset($finished[$need])) {
+                    $depth = max($depth, $depths[$need] + 1);
+                }
+            }
+            $depths[$round] = $depth;
+        }
+
+        return $depths;
     }
 
     /**

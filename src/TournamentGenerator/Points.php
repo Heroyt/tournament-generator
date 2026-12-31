@@ -44,8 +44,21 @@ final readonly class Points
                 throw new InvalidPlanException("There are two lists of points for games of {$size} entrants.");
             }
             $sizes[$size] = true;
+            if ($size > Limits::ENTRANTS_PER_GAME) {
+                throw new InvalidPlanException(
+                    sprintf('A game has at most %d entrants, not %d.', Limits::ENTRANTS_PER_GAME, $size)
+                );
+            }
         }
         $this->largerGames = array_values(array_map(array_values(...), $largerGames));
+
+        foreach ([$win, $draw, $loss, $second, $third, ...array_merge(...$this->largerGames)] as $points) {
+            if (abs($points) > Limits::POINTS) {
+                throw new InvalidPlanException(
+                    sprintf('Points are at most %d, above or below zero, not %s.', Limits::POINTS, $points)
+                );
+            }
+        }
     }
 
     /**
@@ -125,7 +138,12 @@ final readonly class Points
                 $state->intLists('largerGames'),
             );
         } catch (InvalidPlanException $e) {
-            throw $state->invalid($e->getMessage(), 'largerGames', $e);
+            $key = array_find(
+                ['win', 'draw', 'loss', 'second', 'third'],
+                static fn (string $key) : bool => abs($state->int($key)) > Limits::POINTS,
+            );
+
+            throw $state->invalid($e->getMessage(), $key ?? 'largerGames', $e);
         }
     }
 }

@@ -8,8 +8,9 @@ use TournamentGenerator\Entrant;
 use TournamentGenerator\Game;
 
 /**
- * Keeps those who are in several of the groups played side by side, as in two categories, from playing two games in a
- * row. The order of games stays as it is as long as it does that already.
+ * Keeps those who are in several groups, as in two parallel categories, from playing two games in a row. The games come
+ * in blocks that are played one after the other, and a game stays in its block. The order stays as it is as long as it
+ * does that already.
  *
  * @internal
  */
@@ -19,12 +20,13 @@ final readonly class Resting
     private const int DEAD_ENDS = 10_000;
 
     /**
-     * @param list<Game> $games    in the order they'd be played
-     * @param null|Game  $previous the game before them
+     * @param list<list<Game>> $blocks   the games of each block, in the order they'd be played
+     * @param null|Game        $previous the game before them
      *
-     * @return list<Game> the same ones, moved only as far as needed
+     * @return list<list<Game>> the same ones, moved only as far as needed
      */
-    public static function apply(array $games, ?Game $previous) : array {
+    public static function apply(array $blocks, ?Game $previous) : array {
+        $games = array_merge([], ...$blocks);
         $groupOf = $shared = [];
         foreach (null === $previous ? $games : [$previous, ...$games] as $game) {
             foreach ($game->entrants as $entrant) {
@@ -39,13 +41,46 @@ final readonly class Resting
             }
         }
         if ([] === $shared) {
-            return $games;
+            return $blocks;
         }
         $players = array_map(static fn (Game $game) : array => self::players($game, $shared), $games);
         $before = null === $previous ? [] : self::players($previous, $shared);
-        $order = self::search($players, $before) ?? self::oneByOne($players, $before);
 
-        return array_map(static fn (int $i) : Game => $games[$i], $order);
+        // Where each block ends, for every game of it
+        $ends = [];
+        foreach ($blocks as $block) {
+            $end = count($ends) + count($block);
+            $ends = array_pad($ends, $end, $end);
+        }
+        $order = self::search($players, $ends, $before);
+        if (null === $order) {
+            // It can't be kept everywhere, so block by block it's kept as far as possible
+            $order = [];
+            $start = 0;
+            foreach ($blocks as $block) {
+                $own = array_slice($players, $start, count($block));
+                $places = self::search($own, array_fill(0, count($own), count($own)), $before) ?? self::oneByOne($own, $before);
+                foreach ($places as $i) {
+                    $order[] = $start + $i;
+                }
+                if ([] !== $places) {
+                    $before = $own[$places[count($places) - 1]];
+                }
+                $start += count($block);
+            }
+        }
+
+        $moved = [];
+        $next = 0;
+        foreach ($blocks as $block) {
+            $own = [];
+            for ($i = 0; $i < count($block); ++$i) {
+                $own[] = $games[$order[$next++]];
+            }
+            $moved[] = $own;
+        }
+
+        return $moved;
     }
 
     /**
@@ -65,33 +100,49 @@ final readonly class Resting
     }
 
     /**
+     * @param list<array<int,true>> $players
+     *
+     * @return array<int,int> how many of the games each one is in
+     */
+    private static function counts(array $players) : array {
+        $counts = [];
+        foreach ($players as $game) {
+            foreach ($game as $key => $in) {
+                $counts[$key] = ($counts[$key] ?? 0) + 1;
+            }
+        }
+
+        return $counts;
+    }
+
+    /**
      * The first order without anybody twice in a row, taking the games as early as they are whenever that's possible.
      *
      * @param list<array<int,true>> $players the shared entrants of each game
+     * @param list<int>             $ends    for each game, where its block ends
      * @param array<int,true>       $before  those of the game before
      *
      * @return null|list<int> null if there's none, or it wasn't found
      */
-    private static function search(array $players, array $before) : ?array {
+    private static function search(array $players, array $ends, array $before) : ?array {
         // How many of the games that aren't placed yet each one is in
-        $left = [];
-        foreach ($players as $game) {
-            foreach ($game as $key => $in) {
-                $left[$key] = ($left[$key] ?? 0) + 1;
-            }
-        }
+        $left = self::counts($players);
         $count = count($players);
         $order = $placed = [];
-        $from = $deadEnds = 0;
+        $first = $from = $deadEnds = 0;
         while (count($order) < $count) {
+            // The first game that isn't placed, which says whose block it's the turn of
+            while (isset($placed[$first])) {
+                ++$first;
+            }
             $last = [] === $order ? $before : $players[$order[count($order) - 1]];
             $after = $count - count($order) - 1;
-            for ($i = $from; $i < $count; ++$i) {
+            for ($i = max($from, $first); $i < $ends[$first]; ++$i) {
                 if (!isset($placed[$i]) && [] === array_intersect_key($players[$i], $last) && self::fits($left, $players[$i], $after)) {
                     break;
                 }
             }
-            if ($i < $count) {
+            if ($i < $ends[$first]) {
                 $order[] = $i;
                 $placed[$i] = true;
                 foreach ($players[$i] as $key => $in) {
@@ -109,6 +160,7 @@ final readonly class Resting
             foreach ($players[$undone] as $key => $in) {
                 ++$left[$key];
             }
+            $first = min($first, $undone);
             $from = $undone + 1;
         }
 
@@ -144,24 +196,28 @@ final readonly class Resting
      */
     private static function oneByOne(array $players, array $before) : array {
         $open = $players;
+        $left = self::counts($players);
         $order = [];
-        while ([] !== $open) {
-            $left = [];
-            foreach ($open as $game) {
-                foreach ($game as $key => $in) {
-                    $left[$key] = ($left[$key] ?? 0) + 1;
+        for ($remaining = count($players); $remaining > 0; --$remaining) {
+            $urgent = array_filter($left, static fn (int $games) : bool => 2 * $games > $remaining);
+            $next = $rested = null;
+            foreach ($open as $i => $game) {
+                if ([] !== array_intersect_key($game, $before)) {
+                    continue;
+                }
+                $rested ??= $i;
+                if ([] === $urgent || [] !== array_intersect_key($game, $urgent)) {
+                    $next = $i;
+
+                    break;
                 }
             }
-            $rested = array_filter($open, static fn (array $game) : bool => [] === array_intersect_key($game, $before));
-            $next = array_find_key(
-                $rested,
-                static fn (array $game) : bool => array_any(
-                    $game,
-                    static fn (bool $in, int $key) : bool => 2 * $left[$key] > count($open),
-                ),
-            ) ?? array_key_first([] === $rested ? $open : $rested);
-            $order[] = (int) $next;
+            $next ??= $rested ?? (int) array_key_first($open);
+            $order[] = $next;
             $before = $open[$next];
+            foreach ($before as $key => $in) {
+                --$left[$key];
+            }
             unset($open[$next]);
         }
 

@@ -176,7 +176,8 @@ final readonly class Ranker
         $group = $this->groupOf[$spot] ?? array_key_first($this->groups);
 
         // The one drawn in the group of the entrant, also when it's compared across groups
-        return hash('sha256', "{$this->seed} {$group} {$this->ids[$spot]}");
+        // Serialized, so that no seed, group and entrant can be read as another combination of them
+        return hash('sha256', serialize([$this->seed, (string) $group, (string) $this->ids[$spot]]));
     }
 
     /**

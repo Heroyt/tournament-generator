@@ -6,6 +6,7 @@ namespace TournamentGenerator\Progression;
 
 use TournamentGenerator\Exception\InvalidPlanException;
 use TournamentGenerator\Group;
+use TournamentGenerator\Limits;
 use TournamentGenerator\OpenSpot;
 use TournamentGenerator\SavedState;
 use TournamentGenerator\TableRow;
@@ -31,11 +32,12 @@ final readonly class Best implements ProgressionRule
                 sprintf('A rule of group %s has to move at least one entrant, not %d.', var_export($from->id, true), $count)
             );
         }
-        // The last rank has to be a number
-        if ($first < 1 || $first > PHP_INT_MAX - $count) {
-            throw new InvalidPlanException(
-                sprintf('Group %s has no rank %d, ranks start at 1.', var_export($from->id, true), $first)
-            );
+        if ($first < 1) {
+            throw self::noRank($first, $from);
+        }
+        // Checked without adding the two, which could be too large for a number
+        if ($count > Limits::RANK || $first > Limits::RANK - $count + 1) {
+            throw self::tooHigh($from);
         }
     }
 
@@ -44,7 +46,27 @@ final readonly class Best implements ProgressionRule
     }
 
     public static function ranks(int $first, int $last, Group $from) : self {
+        // Checked first, so that the number of them can be worked out
+        if ($first < 1) {
+            throw self::noRank($first, $from);
+        }
+        if ($last > Limits::RANK) {
+            throw self::tooHigh($from);
+        }
+
         return new self($last - $first + 1, $from, $first);
+    }
+
+    private static function noRank(int $rank, Group $from) : InvalidPlanException {
+        return new InvalidPlanException(
+            sprintf('Group %s has no rank %d, ranks start at 1.', var_export($from->id, true), $rank)
+        );
+    }
+
+    private static function tooHigh(Group $from) : InvalidPlanException {
+        return new InvalidPlanException(
+            sprintf('A rule of group %s: ranks go up to %d at most.', var_export($from->id, true), Limits::RANK)
+        );
     }
 
     public static function type() : string {

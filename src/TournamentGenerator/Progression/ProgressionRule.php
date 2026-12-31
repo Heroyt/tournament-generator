@@ -41,7 +41,10 @@ interface ProgressionRule extends Rule
 
     /**
      * Who moves, the strongest first. It's also asked with level entrants in another order, to see whether a tie
-     * decides anything, so it mustn't depend on anything but the tables.
+     * decides anything, so it mustn't depend on anything but the tables. With a rule of the application, every order
+     * that an organiser could give is tried if there are at most 5040 of them. With more, not every combination is, so
+     * a tie that only decides together with particular orders of several other ones can be missed, and the order of
+     * the seeding counts in it.
      *
      * @param Tables $tables those of the source groups
      *

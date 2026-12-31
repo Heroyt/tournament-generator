@@ -6,6 +6,7 @@ namespace TournamentGenerator\Progression;
 
 use TournamentGenerator\Exception\InvalidPlanException;
 use TournamentGenerator\Group;
+use TournamentGenerator\Limits;
 use TournamentGenerator\OpenSpot;
 use TournamentGenerator\SavedState;
 use TournamentGenerator\TableRow;
@@ -65,6 +66,9 @@ final readonly class BestAcross implements ProgressionRule
         }
         if ($rank < 1) {
             throw new InvalidPlanException("No group has a rank {$rank}, ranks start at 1.");
+        }
+        if ($rank > Limits::RANK) {
+            throw new InvalidPlanException(sprintf('Ranks go up to %d at most.', Limits::RANK));
         }
         $this->from = $from;
     }

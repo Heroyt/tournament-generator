@@ -74,7 +74,7 @@ final class SavingTest extends TestCase
         $table = Tournament::fromState(self::finishedExample())->table('low');
 
         // Neither has played, so only the lot is between them
-        self::assertSame([['red', 1, 0, 0], ['gold', 2, 0, 0]], self::standing($table));
+        self::assertSame([['gold', 1, 0, 0], ['red', 2, 0, 0]], self::standing($table));
         self::assertInstanceOf(DrawingByLot::class, $table->rows[1]->separatedBy);
     }
 

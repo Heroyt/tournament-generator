@@ -92,12 +92,16 @@ final readonly class State
     public function group(Group|int|string $group) : Group {
         $id = $group instanceof Group ? $group->id : $group;
 
-        return $this->plan->groups[$id]
-            ?? throw new UnknownGroupException(sprintf('The tournament has no group %s.', var_export($id, true)));
+        return $this->plan->groups[$id] ?? throw new UnknownGroupException(
+            sprintf(
+                $this->plan->hasCategory($id) ? '%s is a category, not a group.' : 'The tournament has no group %s.',
+                var_export($id, true),
+            )
+        );
     }
 
     /**
-     * @param null|Category|Group|int|string $of only the games of this group or category; an id is that of a group
+     * @param null|Category|Group|int|string $of only the games of this group or category, or with this id
      *
      * @return list<Game>
      */
@@ -106,7 +110,7 @@ final readonly class State
             return $this->games;
         }
         $groups = [];
-        if ($of instanceof Category) {
+        if ($of instanceof Category || (!$of instanceof Group && $this->plan->hasCategory($of))) {
             foreach ($this->plan->category($of)->rounds as $round) {
                 foreach ($round->groups as $group) {
                     $groups[$group->id] = true;

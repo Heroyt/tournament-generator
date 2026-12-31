@@ -12,6 +12,7 @@ use TournamentGenerator\Exception\InvalidPlanException;
 use TournamentGenerator\FinishedRound;
 use TournamentGenerator\Game;
 use TournamentGenerator\Group;
+use TournamentGenerator\Limits;
 use TournamentGenerator\OpenSpot;
 use TournamentGenerator\Order\GameOrder;
 use TournamentGenerator\Order\Resting;
@@ -34,25 +35,33 @@ final readonly class Schedule
      * @return list<Game> the games a tournament starts with: those of all groups that aren't open
      */
     public static function start(Plan $plan, int $seed, array $lineups) : array {
-        $games = [];
-        // Stage by stage, so that no order can mix them
+        $blocks = [];
+        $count = $places = 0;
+        // Stage by stage, so that no order of games can mix them
         foreach ($plan->stages() as $rounds) {
             $sides = [];
             foreach ($rounds as $round) {
                 foreach ($plan->rounds[$round]->groups as $group) {
-                    $sides[] = $plan->progressions->isOpen($group->id)
+                    $sides[] = $games = $plan->progressions->isOpen($group->id)
                         ? []
                         : self::gamesOf($plan, $group, $lineups[$group->id], $seed);
+                    // Refused at once, so that many groups of the largest size can't use up all memory
+                    foreach ($games as $game) {
+                        $places += count($game->spots);
+                    }
+                    Limits::refuseTotals($count += count($games), $places);
                 }
             }
-            array_push($games, ...self::ordered($plan->gameOrder, $sides, null));
+            $blocks[] = [$sides, []];
         }
 
-        return $games;
+        return self::arranged($plan, $blocks, null);
     }
 
     /**
-     * The games after a round was finished, with those of the open groups of the rounds that start now.
+     * The games after a round was finished, with those of the open groups of the rounds that start now. What comes
+     * after the last played game is ordered again: first the games of all current rounds together, then those of the
+     * rounds after them.
      *
      * @param int                              $finished the index of the round that was finished
      * @param array<int,FinishedRound>         $done     all finished rounds by now
@@ -60,52 +69,79 @@ final readonly class Schedule
      * @param list<Game>                       $games    those that are left, with who plays in them by now
      *
      * @return list<Game>
+     *
+     * @throws CannotFinishRoundException if the games of the open groups don't fit
      */
     public function afterRound(int $finished, array $done, array $lineups, array $games) : array {
         $plan = $this->state->plan;
-        $stages = $created = [];
+        $created = [];
         foreach (array_diff($plan->currentRounds($done), $this->state->current) as $round) {
             foreach ($plan->rounds[$round]->groups as $group) {
                 if ($plan->progressions->isOpen($group->id)) {
                     $created[$group->id] = $this->openGamesOf($group, $lineups[$group->id], $finished);
-                    $stages[$plan->stage($round)] = true;
                 }
             }
         }
-        ksort($stages);
-        foreach (array_keys($stages) as $stage) {
-            $games = $this->reordered($stage, $games, $created);
-        }
-        // Who is known only now can be in two groups that are played side by side
-        if ($plan->parallelCategories && $plan->gameOrder instanceof TakingTurns) {
-            $known = [];
-            foreach ($lineups as $group => $lineup) {
-                if ($lineup !== $this->state->lineups->byGroup[$group]) {
-                    $known[$plan->stage($plan->roundOf($group))] = true;
-                }
-            }
-            ksort($known);
-            foreach (array_keys($known) as $stage) {
-                $games = $this->rested($stage, $games);
-            }
+        // One after the other, what comes later stays as it is while nothing is new
+        if (!$plan->parallelCategories && [] === array_filter($created)) {
+            return $games;
         }
 
-        return $games;
+        $from = $this->afterLastPlayed($games);
+        $depths = $plan->depths($done);
+        $own = $deciding = $sides = [];
+        foreach (array_slice($games, $from) as $game) {
+            if ($game->deciding) {
+                $deciding[$depths[$plan->roundOf($game->group)]][] = $game;
+            } else {
+                $own[$game->group][] = $game;
+            }
+        }
+        foreach ($plan->rounds as $number => $round) {
+            if (!isset($depths[$number])) {
+                continue;
+            }
+            foreach ($round->groups as $group) {
+                $side = $created[$group->id] ?? $own[$group->id] ?? [];
+                // In the order of the pairing again, which the order of games starts from
+                usort($side, static fn (Game $a, Game $b) : int => $a->number() <=> $b->number());
+                $sides[$depths[$number]][] = $side;
+            }
+        }
+        ksort($sides);
+        $blocks = [];
+        foreach ($sides as $depth => $groups) {
+            $blocks[] = [$groups, $deciding[$depth] ?? []];
+        }
+        $before = array_slice($games, 0, $from);
+        $ordered = [...$before, ...self::arranged($plan, $blocks, [] === $before ? null : $before[$from - 1])];
+
+        try {
+            Limits::refuseTooMany($ordered);
+        } catch (InvalidPlanException $e) {
+            throw new CannotFinishRoundException(
+                sprintf("%s can't be finished. %s", ucfirst($plan->roundName($finished)), $e->getMessage())
+            );
+        }
+
+        return $ordered;
     }
 
     /**
-     * @return list<Game> the games with one more: after those of its stage, but not before a played one
+     * @return list<Game> the games with one more: after those of the current rounds, but not before a played one
+     *
+     * @throws InvalidPlanException if a tournament can't have so many games
      */
     public function adding(Game $game) : array {
         $plan = $this->state->plan;
-        $stage = $plan->stage($plan->roundOf($game->group));
         $games = $this->state->games;
         $played = $this->afterLastPlayed($games);
         $after = array_find_key(
             $games,
-            static fn (Game $other, int $i) : bool => $i >= $played && $plan->stage($plan->roundOf($other->group)) > $stage,
+            fn (Game $other, int $i) : bool => $i >= $played && !in_array($plan->roundOf($other->group), $this->state->current, true),
         );
         array_splice($games, $after ?? count($games), 0, [$game]);
+        Limits::refuseTooMany($games);
 
         return $games;
     }
@@ -152,6 +188,18 @@ final readonly class Schedule
             );
         }
 
+        if (max($perGame, $betweenGames, $betweenRounds) > Limits::MINUTES) {
+            throw new InvalidPlanException(
+                sprintf(
+                    'Minutes are at most %d: not %d per game, %d between games, %d between rounds.',
+                    Limits::MINUTES,
+                    $perGame,
+                    $betweenGames,
+                    $betweenRounds,
+                )
+            );
+        }
+
         $count = count($this->state->games);
         if (0 === $count) {
             return 0;
@@ -179,94 +227,6 @@ final readonly class Schedule
         }
 
         return 0;
-    }
-
-    /**
-     * @param list<Game> $before the games before those of the stage that are ordered
-     *
-     * @return null|Game the last of them if it's of the same stage, as only there nobody should play twice in a row
-     */
-    private function lastOfStage(int $stage, array $before) : ?Game {
-        $last = [] === $before ? null : $before[count($before) - 1];
-
-        return null !== $last && $this->state->plan->stage($this->state->plan->roundOf($last->group)) === $stage ? $last : null;
-    }
-
-    /**
-     * Orders what can still be moved of a stage anew, with the games that were just created. Deciding games stay after
-     * the others.
-     *
-     * @param list<Game>        $games
-     * @param array<list<Game>> $created the new games, by the id of the group
-     *
-     * @return list<Game>
-     */
-    private function reordered(int $stage, array $games, array $created) : array {
-        $plan = $this->state->plan;
-        $from = $this->afterLastPlayed($games);
-        $before = array_slice($games, 0, $from);
-        $rest = $own = $deciding = [];
-        $first = $later = null;
-        foreach (array_slice($games, $from) as $game) {
-            $of = $plan->stage($plan->roundOf($game->group));
-            if ($of === $stage) {
-                $first ??= count($rest);
-                if ($game->deciding) {
-                    $deciding[] = $game;
-                } else {
-                    $own[$game->group][] = $game;
-                }
-
-                continue;
-            }
-            if ($of > $stage) {
-                $later ??= count($rest);
-            }
-            $rest[] = $game;
-        }
-        $sides = [];
-        foreach ($plan->groupsOfStage($stage) as $group) {
-            $side = $created[$group->id] ?? $own[$group->id] ?? [];
-            // In the order of the pairing again, which the order of games starts from
-            usort($side, static fn (Game $a, Game $b) : int => $a->number() <=> $b->number());
-            $sides[] = $side;
-        }
-        $at = $first ?? $later ?? count($rest);
-        array_push($before, ...array_slice($rest, 0, $at));
-
-        return [
-            ...$before,
-            ...self::ordered($plan->gameOrder, $sides, $this->lastOfStage($stage, $before)),
-            ...$deciding,
-            ...array_slice($rest, $at),
-        ];
-    }
-
-    /**
-     * Moves games of a stage that can still be moved only as far as needed, so that nobody has two in a row.
-     *
-     * @param list<Game> $games
-     *
-     * @return list<Game>
-     */
-    private function rested(int $stage, array $games) : array {
-        $plan = $this->state->plan;
-        $places = $own = [];
-        for ($i = $this->afterLastPlayed($games); $i < count($games); ++$i) {
-            if (!$games[$i]->deciding && $plan->stage($plan->roundOf($games[$i]->group)) === $stage) {
-                $places[] = $i;
-                $own[] = $games[$i];
-            }
-        }
-        if ([] === $places) {
-            return $games;
-        }
-        $rested = Resting::apply($own, $this->lastOfStage($stage, array_slice($games, 0, $places[0])));
-        foreach ($places as $n => $place) {
-            $games[$place] = $rested[$n];
-        }
-
-        return array_values($games);
     }
 
     /**
@@ -309,6 +269,10 @@ final readonly class Schedule
 
         try {
             $meetings = $group->pairing->games($count, $randomizer);
+            // The pairing can be the application's own
+            if (count($meetings) > Limits::GAMES_OF_GROUP) {
+                throw new InvalidPlanException(sprintf('A group has at most %d games.', Limits::GAMES_OF_GROUP));
+            }
         } catch (InvalidPlanException $e) {
             throw new InvalidPlanException(sprintf('Group %s: %s', var_export($group->id, true), $e->getMessage()), previous: $e);
         }
@@ -330,14 +294,40 @@ final readonly class Schedule
     }
 
     /**
-     * @param list<list<Game>> $groups   the games of each group that are played side by side
-     * @param null|Game        $previous the game before them
+     * @param list<array{list<list<Game>>,list<Game>}> $blocks   those that come after each other: the games of each group
+     *                                                           that's played side by side in it, and its deciding games
+     * @param null|Game                                $previous the game before them
      *
-     * @return list<Game> all of them in the order of the plan, by the built-in one with nobody twice in a row if possible
+     * @return list<Game> all of them in the order of the plan, by the built-in one with nobody twice in a row if possible,
+     *                    also from one block to the next one
      *
      * @throws InvalidPlanException if the order doesn't give back every game exactly once
      */
-    private static function ordered(GameOrder $order, array $groups, ?Game $previous) : array {
+    private static function arranged(Plan $plan, array $blocks, ?Game $previous) : array {
+        $ordered = array_map(static fn (array $block) : array => self::ordered($plan->gameOrder, $block[0]), $blocks);
+        // An order of the application is taken as it is
+        if ($plan->gameOrder instanceof TakingTurns) {
+            // One after the other, nobody of the game before is in the next round's groups twice, so only in parallel
+            $ordered = $plan->parallelCategories
+                ? Resting::apply($ordered, $previous)
+                : array_map(static fn (array $block) : array => Resting::apply([$block], null)[0], $ordered);
+        }
+        $games = [];
+        foreach ($ordered as $i => $block) {
+            array_push($games, ...$block, ...$blocks[$i][1]);
+        }
+
+        return $games;
+    }
+
+    /**
+     * @param list<list<Game>> $groups the games of each group that are played side by side
+     *
+     * @return list<Game> all of them in the order of the plan
+     *
+     * @throws InvalidPlanException if the order doesn't give back every game exactly once
+     */
+    private static function ordered(GameOrder $order, array $groups) : array {
         $left = [];
         foreach ($groups as $games) {
             foreach ($games as $game) {
@@ -365,7 +355,6 @@ final readonly class Schedule
             throw new InvalidPlanException(sprintf('The order of games lost game %s.', var_export($game->id, true)));
         }
 
-        // An order of the application is taken as it is
-        return $order instanceof TakingTurns ? Resting::apply($ordered, $previous) : $ordered;
+        return $ordered;
     }
 }
