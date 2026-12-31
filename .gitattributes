@@ -1,0 +1,7 @@
+# The package holds only what's needed to use it. Everything in the root stays out of it unless it's named here.
+/*            export-ignore
+/src          -export-ignore
+/CHANGELOG.md -export-ignore
+/composer.json -export-ignore
+/LICENSE      -export-ignore
+/readme.md    -export-ignore

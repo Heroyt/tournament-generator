@@ -1,6 +1,6 @@
 {
 	"name": "heroyt/tournament-generator",
-	"description": "A set of classes used to create multiple kinds of tournament brackets in PHP.",
+	"description": "Plan a tournament, schedule its games and work out tables and who moves on.",
 	"homepage": "https://github.com/Heroyt/tournament-generator",
 	"keywords": [
 		"generator",
@@ -8,12 +8,12 @@
 		"tournaments",
 		"scheduler",
 		"teams",
-		"bracket"
+		"round-robin"
 	],
 	"support": {
 		"email": "vojik@wboy.cz",
-		"docs": "https://heroyt.github.io/tournament-generator/",
-		"wiki": "https://tournament-generator.readthedocs.io/en/latest/",
+		"issues": "https://github.com/Heroyt/tournament-generator/issues",
+		"docs": "https://github.com/Heroyt/tournament-generator/blob/1.x/readme.md",
 		"source": "https://github.com/Heroyt/tournament-generator"
 	},
 	"type": "library",
