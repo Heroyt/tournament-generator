@@ -46,6 +46,9 @@ interface ProgressionRule
     /** How many will move, or null if that depends on the results */
     public function count() : ?int;
 
+    /** Where the $number-th of those who move will come from, for the open spot in the games */
+    public function openSpot(int $number) : OpenSpot;
+
     /** Who moves, in order */
     public function select(Tables $tables) : array;
 }

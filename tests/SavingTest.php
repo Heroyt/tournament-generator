@@ -70,17 +70,217 @@ final class SavingTest extends TestCase
         self::assertSame(['23', 1, 7, 4], self::standing($tournament->table('A'))[0]);
     }
 
+    public function testTheSavedExampleWithAFinishedRoundLoads() : void {
+        $tournament = Tournament::fromState(self::finishedExample());
+
+        self::assertFalse($tournament->isOver());
+        self::assertSame(['low-1', 'final-2', 'final-3'], self::ids($tournament->playableGames()));
+        // Blue has won the final's first game against 22
+        self::assertSame([['blue', 1, 3, 60], [22, 2, 0, 5], ['23', 3, 0, 0]], self::standing($tournament->table('final')));
+        $tie = $tournament->tiesDecidedBySeeding()[0];
+        self::assertSame(
+            ['A', [22, '23']],
+            [$tie->group, [$tie->entrants[0]->id(), $tie->entrants[1]->id()]],
+        );
+    }
+
+    public function testTheSavedExampleWithAFinishedRoundIsSavedAgainUnchanged() : void {
+        self::assertSame(self::finishedExample(), Tournament::fromState(self::finishedExample())->toState());
+    }
+
+    public function testALoadedTournamentWithAFinishedRoundGoesOn() : void {
+        $tournament = Tournament::fromState(self::finishedExample());
+        foreach ($tournament->playableGames() as $game) {
+            self::assertTrue($game->allEntrantsKnown());
+            [$first, $second] = $game->entrants;
+            $tournament = $tournament->record($game, new Result(new SingleResult($first, 1), new SingleResult($second, 0)));
+        }
+
+        self::assertTrue($tournament->finishRound()->isOver());
+    }
+
+    #[DataProvider('damagedFinishedRounds')]
+    public function testRefusesADamagedFinishedRound(string $path, mixed $value, string $message) : void {
+        self::assertRefused(self::change(self::finishedExample(), $path, $value), $message);
+    }
+
+    /**
+     * @return iterable<string,array{string,mixed,string}> what is changed in the saved example, and the refusal
+     */
+    public static function damagedFinishedRounds() : iterable {
+        $nothing = ['moved' => [], 'ties' => []];
+
+        yield 'no finished rounds' => ['finishedRounds', self::REMOVED, 'finishedRounds: is missing.'];
+
+        yield 'a result of a round that has not started' => [
+            'finishedRounds',
+            [],
+            "results.4.game: game 'final-1' is in round 2, which hasn't started.",
+        ];
+
+        yield 'a finished round with an open game' => [
+            'results.0',
+            self::REMOVED,
+            "finishedRounds: round 1 is finished, but game 'A-1' has no result.",
+        ];
+
+        yield 'another finished round with open games' => [
+            'finishedRounds.1',
+            $nothing,
+            "finishedRounds: round 2 is finished, but game 'low-1' has no result.",
+        ];
+
+        yield 'a rule that did not move anybody' => [
+            'finishedRounds.0.moved.3',
+            self::REMOVED,
+            'finishedRounds.0.moved: 4 rules move entrants after round 1, not 3.',
+        ];
+
+        yield 'moved through another group' => [
+            'finishedRounds.0.moved.0.group',
+            'low',
+            "finishedRounds.0.moved.0: rule 0 of group 'final' has to be here.",
+        ];
+
+        yield 'moved through another rule' => [
+            'finishedRounds.0.moved.0.rule',
+            1,
+            "finishedRounds.0.moved.0: rule 0 of group 'final' has to be here.",
+        ];
+
+        yield 'fewer moved than the rule moves' => [
+            'finishedRounds.0.moved.0.entrants',
+            [22],
+            'finishedRounds.0.moved.0.entrants: the rule moves 2 entrants, not 1.',
+        ];
+
+        yield 'moved who is in no source group' => [
+            'finishedRounds.0.moved.0.entrants.1',
+            'blue',
+            "finishedRounds.0.moved.0.entrants.1: 'blue' has to be a different entrant of the source groups of the rule.",
+        ];
+
+        yield 'moved with an id of another type' => [
+            'finishedRounds.0.moved.0.entrants.1',
+            23,
+            'finishedRounds.0.moved.0.entrants.1: 23 has to be a different entrant',
+        ];
+
+        yield 'moved twice by one rule' => [
+            'finishedRounds.0.moved.0.entrants.1',
+            22,
+            'finishedRounds.0.moved.0.entrants.1: 22 has to be a different entrant',
+        ];
+
+        yield 'moved into two groups of one round' => [
+            'finishedRounds.0.moved.2.entrants.0',
+            22,
+            "finishedRounds.0.moved: the entrant 22 would be in round 2 twice, in group 'final' and in group 'low'.",
+        ];
+
+        yield 'a tie of a group that nobody moved on from' => [
+            'finishedRounds.0.ties.0.group',
+            'final',
+            "finishedRounds.0.ties.0.group: nobody moved on from a group 'final' after this round.",
+        ];
+
+        yield 'a tie of one' => [
+            'finishedRounds.0.ties.0.entrants',
+            [22],
+            'finishedRounds.0.ties.0.entrants: a tie is between two or more entrants.',
+        ];
+
+        yield 'a tie with somebody from elsewhere' => [
+            'finishedRounds.0.ties.0.entrants.1',
+            'blue',
+            "finishedRounds.0.ties.0.entrants.1: 'blue' has to be a different entrant of group 'A'.",
+        ];
+
+        yield 'an entrant in two ties' => [
+            'finishedRounds.0.ties.1',
+            ['group' => 'A', 'entrants' => ['23', 22]],
+            'finishedRounds.0.ties.1.entrants: an entrant is in one tie of a group only.',
+        ];
+
+        yield 'a source that is in no earlier round' => [
+            'rounds.1.groups.0.entrants.0.from',
+            'low',
+            "rounds.1.groups.0.entrants.0.from: there is no group 'low' in an earlier round.",
+        ];
+
+        yield 'a source with an id of another type' => [
+            'rounds.1.groups.0.entrants.1.from',
+            '7',
+            "rounds.1.groups.0.entrants.1.from: there is no group '7' in an earlier round.",
+        ];
+
+        yield 'a rule that takes more than there are' => [
+            'rounds.1.groups.0.entrants.0.count',
+            4,
+            "rounds.1.groups.0.entrants: Group 'final' takes 4 entrants from group 'A', but there are only 3 spots.",
+        ];
+
+        yield 'a rule that takes nobody' => [
+            'rounds.1.groups.0.entrants.0.count',
+            0,
+            "rounds.1.groups.0.entrants.0: A rule of group 'A' has to move at least one entrant, not 0.",
+        ];
+
+        yield 'a rank that the source does not have' => [
+            'rounds.1.groups.0.entrants.0.first',
+            3,
+            "rounds: Group 'final' takes rank 4 of group 'A', which has only 3 spots.",
+        ];
+
+        yield 'a rank taken twice' => [
+            'rounds.1.groups.1.entrants.0.first',
+            1,
+            "rounds: Group 'low' takes rank 1 of group 'A', which group 'final' of the same round already takes.",
+        ];
+
+        yield 'an unknown progression rule' => [
+            'rounds.1.groups.0.entrants.0.type',
+            'rest',
+            "rounds.1.groups.0.entrants.0.type: there is no rule of the type 'rest'.",
+        ];
+
+        yield 'a pairing among the entrants' => [
+            'rounds.1.groups.0.entrants.0',
+            ['type' => 'round-robin', 'passes' => 1, 'entrantsPerGame' => 2],
+            "rounds.1.groups.0.entrants.0.type: the rule 'round-robin' can't be used here.",
+        ];
+
+        yield 'a misspelled setting of a progression rule' => [
+            'rounds.1.groups.0.entrants.0.frist',
+            1,
+            'rounds.1.groups.0.entrants.0.frist: unknown key.',
+        ];
+    }
+
+    public function testRefusesMoreFinishedRoundsThanThePlanHas() : void {
+        $state = Tournament::start(new Plan(new Round(new Group('A', ['red', 'blue'], new RoundRobin()))))->toState();
+        $state['finishedRounds'] = [['moved' => [], 'ties' => []], ['moved' => [], 'ties' => []]];
+
+        self::assertRefused($state, 'finishedRounds.1: the plan has only 1 rounds.');
+    }
+
     #[DataProvider('plans')]
     public function testSavedAndLoadedAfterEveryResultEndsLikePlayedInOneGo(Plan $plan) : void {
         $randomizer = new Randomizer(new Mt19937(2027));
         $straight = Tournament::start($plan, seed: 2027);
         $reloaded = self::reload($straight);
 
-        // Results don't have to come in the order of the games
-        foreach ($randomizer->shuffleArray($straight->games()) as $game) {
-            $result = self::randomResult($game, $randomizer);
-            $straight = $straight->record($game, $result);
-            $reloaded = self::reload($reloaded->record($game, $result));
+        while (!$straight->isOver()) {
+            // Results don't have to come in the order of the games
+            foreach ($randomizer->shuffleArray($straight->playableGames()) as $game) {
+                $result = self::randomResult($game, $randomizer);
+                $straight = $straight->record($game, $result);
+                $reloaded = self::reload($reloaded->record($game, $result));
+
+                self::assertSame(self::everything($straight, $plan), self::everything($reloaded, $plan));
+            }
+            $straight = $straight->finishRound();
+            $reloaded = self::reload($reloaded->finishRound());
 
             self::assertSame(self::everything($straight, $plan), self::everything($reloaded, $plan));
         }
@@ -155,6 +355,7 @@ final class SavingTest extends TestCase
 
         $game = $tournament->games($group)[0];
         self::assertSame($group, $game->group);
+        self::assertTrue($game->allEntrantsKnown());
         self::assertSame([$entrant, 'other'], [$game->entrants[0]->id(), $game->entrants[1]->id()]);
         self::assertSame($entrant, $tournament->table($group)->rows[0]->entrant->id());
     }
@@ -495,8 +696,10 @@ final class SavingTest extends TestCase
     /**
      * Whatever is changed, the library answers with its own exception, or nothing of the change is lost.
      */
-    public function testEveryChangedStateIsRefusedOrKeptAsItIs() : void {
-        $example = self::example();
+    #[TestWith(['state-version-1'])]
+    #[TestWith(['state-version-1-finished-round'])]
+    public function testEveryChangedStateIsRefusedOrKeptAsItIs(string $name) : void {
+        $example = self::example($name);
         $values = [self::REMOVED, null, true, -1, 0, 1, 999, 1.5, '', 'x', '22', [], [0], [1, 1], ['x' => 1], new stdClass()];
         foreach (self::paths($example) as $path) {
             foreach ($values as $value) {
@@ -528,13 +731,22 @@ final class SavingTest extends TestCase
     /**
      * @return array<mixed>
      */
-    private static function example() : array {
-        $json = file_get_contents(__DIR__ . '/fixtures/state-version-1.json');
+    private static function example(string $name = 'state-version-1') : array {
+        $json = file_get_contents(__DIR__ . "/fixtures/{$name}.json");
         self::assertIsString($json);
         $state = json_decode($json, true, flags: JSON_THROW_ON_ERROR);
         self::assertIsArray($state);
 
         return $state;
+    }
+
+    /**
+     * After its first round was finished.
+     *
+     * @return array<mixed>
+     */
+    private static function finishedExample() : array {
+        return self::example('state-version-1-finished-round');
     }
 
     /**
@@ -566,6 +778,7 @@ final class SavingTest extends TestCase
         }
         foreach ($tournament->games() as $game) {
             $result = $tournament->result($game);
+            self::assertTrue($game->allEntrantsKnown());
             foreach ($game->entrants as $entrant) {
                 $results[] = [$game->id, $entrant->id(), $result?->position($entrant), $result?->score($entrant)];
             }
@@ -580,6 +793,7 @@ final class SavingTest extends TestCase
     private static function randomResult(Game $game, Randomizer $randomizer) : Result {
         $kind = $randomizer->getInt(0, 2);
         $results = [];
+        self::assertTrue($game->allEntrantsKnown());
         foreach ($game->entrants as $i => $entrant) {
             $results[] = match ($kind) {
                 0       => new SingleResult($entrant, $randomizer->getInt(0, 3)),

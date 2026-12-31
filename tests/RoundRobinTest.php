@@ -207,12 +207,10 @@ final class RoundRobinTest extends TestCase
         $points = new Points(largerGames: [[4, 3, 2, 1, 0]]);
         $plan = new Plan(new Round(new Group('A', $entrants, new RoundRobin($passes, $perGame), $points)));
 
-        return array_map(
-            static fn (Game $game) : array => array_map(
-                static fn (Entrant $entrant) : int|string => $entrant->id(),
-                $game->entrants,
-            ),
-            Tournament::start($plan, seed: 2027)->games(),
-        );
+        return array_map(static function (Game $game) : array {
+            self::assertTrue($game->allEntrantsKnown());
+
+            return array_map(static fn (Entrant $entrant) : int|string => $entrant->id(), $game->entrants);
+        }, Tournament::start($plan, seed: 2027)->games());
     }
 }

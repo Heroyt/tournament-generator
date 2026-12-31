@@ -17,12 +17,23 @@ final readonly class SavedState
      * @internal a tournament makes it from the array it's loaded from
      *
      * @param array<mixed> $data
+     * @param array<Group> $groups those of the rounds before, by id, which a rule can refer to
      */
     public function __construct(
         private array $data,
         private Rules $rules,
         private string $path = '',
+        private array $groups = [],
     ) {}
+
+    /**
+     * @internal
+     *
+     * @param array<Group> $groups by id
+     */
+    public function withGroups(array $groups) : self {
+        return new self($this->data, $this->rules, $this->path, $groups);
+    }
 
     /**
      * The value as it is, for what the other methods don't cover. Whoever reads it has to check it.
@@ -89,13 +100,44 @@ final readonly class SavedState
         return array_map($list->id(...), array_keys($list->data));
     }
 
+    /**
+     * The group of an earlier round whose id is saved at the key.
+     */
+    public function group(int|string $key) : Group {
+        $id = $this->id($key);
+        $group = $this->groups[$id] ?? null;
+
+        // Not the text "7" for the group 7, or the id would come back with another type
+        return $group?->id === $id
+            ? $group
+            : throw $this->invalid(sprintf('there is no group %s in an earlier round.', var_export($id, true)), $key);
+    }
+
+    /**
+     * A list in which every item is an id or the map of a rule.
+     *
+     * @template T of Rule
+     *
+     * @param class-string<T> $kind what the rules have to be
+     *
+     * @return list<int|string|T>
+     */
+    public function idsOrRules(int|string $key, string $kind) : array {
+        $list = $this->list($key);
+
+        return array_map(
+            static fn (int|string $i) : int|string|Rule => is_array($list->data[$i]) ? $list->rule($i, $kind) : $list->id($i),
+            array_keys($list->data),
+        );
+    }
+
     public function map(int|string $key) : self {
         $value = $this->value($key);
         if (!is_array($value) || !array_all($value, static fn (mixed $item, int|string $name) : bool => is_string($name))) {
             throw $this->wrong($key, 'a map', $value);
         }
 
-        return new self($value, $this->rules, $this->pathTo($key));
+        return new self($value, $this->rules, $this->pathTo($key), $this->groups);
     }
 
     /**
@@ -176,7 +218,7 @@ final readonly class SavedState
             throw $this->wrong($key, 'a list', $value);
         }
 
-        return new self($value, $this->rules, $this->pathTo($key));
+        return new self($value, $this->rules, $this->pathTo($key), $this->groups);
     }
 
     private function pathTo(int|string $key) : string {

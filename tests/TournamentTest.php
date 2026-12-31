@@ -32,6 +32,7 @@ final class TournamentTest extends TestCase
 
         $returned = [];
         foreach (Tournament::start($plan)->games() as $game) {
+            self::assertTrue($game->allEntrantsKnown());
             foreach ($game->entrants as $entrant) {
                 self::assertContains($entrant->id(), $entrants);
                 $returned[] = $entrant->id();
@@ -110,10 +111,11 @@ final class TournamentTest extends TestCase
         self::assertSame(
             [['A-1', ['gold', 'red']], ['A-2', ['blue', 'gold']]],
             array_map(
-                static fn (Game $game) : array => [
-                    $game->id,
-                    array_map(static fn (Entrant $entrant) : int|string => $entrant->id(), $game->entrants),
-                ],
+                static function (Game $game) : array {
+                    self::assertTrue($game->allEntrantsKnown());
+
+                    return [$game->id, array_map(static fn (Entrant $entrant) : int|string => $entrant->id(), $game->entrants)];
+                },
                 Tournament::start($plan)->games(),
             ),
         );

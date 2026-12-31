@@ -9,6 +9,7 @@ use TournamentGenerator\Order\GroupAfterGroup;
 use TournamentGenerator\Order\TakingTurns;
 use TournamentGenerator\Pairing\GamesPerEntrant;
 use TournamentGenerator\Pairing\RoundRobin;
+use TournamentGenerator\Progression\Best;
 
 /**
  * The rule classes by their type names, and the way rules become plain data.
@@ -18,7 +19,13 @@ use TournamentGenerator\Pairing\RoundRobin;
 final readonly class Rules
 {
     /** Every rule class of the library */
-    private const array BUILT_IN = [RoundRobin::class, GamesPerEntrant::class, TakingTurns::class, GroupAfterGroup::class];
+    private const array BUILT_IN = [
+        RoundRobin::class,
+        GamesPerEntrant::class,
+        TakingTurns::class,
+        GroupAfterGroup::class,
+        Best::class,
+    ];
 
     /** @var array<class-string<Rule>> by type name */
     private array $classes;

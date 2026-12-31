@@ -12,17 +12,20 @@ namespace TournamentGenerator;
  */
 final readonly class Table
 {
-    /** @var list<TableRow> best first, level entrants in the order of their seeding */
-    public array $rows;
-
     /**
      * @internal a tournament gives its tables
+     *
+     * @param list<TableRow> $rows best first, level entrants in the order of their seeding
+     */
+    public function __construct(public array $rows) {}
+
+    /**
+     * @internal
      *
      * @param list<Entrant>            $entrants by spot of the group
      * @param list<array{Game,Result}> $played   the results as they were recorded
      */
-    public function __construct(Group $group, array $entrants, array $played) {
-        // Everything is counted by spot, so no id is needed
+    public static function of(Group $group, array $entrants, array $played) : self {
         $games = $wins = $seconds = $thirds = $draws = $losses = $points = $score = array_fill(0, count($entrants), 0);
         foreach ($played as [$game, $result]) {
             // A recorded result has a position for everyone
@@ -84,7 +87,8 @@ final readonly class Table
                 $score[$spot],
             );
         }
-        $this->rows = $rows;
+
+        return new self($rows);
     }
 
     /**

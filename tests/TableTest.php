@@ -224,6 +224,7 @@ final class TableTest extends TestCase
         $corrected = $start;
         $right = $start;
         foreach ($start->games() as $game) {
+            self::assertTrue($game->allEntrantsKnown());
             [$first, $second] = $game->entrants;
             $wrong = new Result(
                 new SingleResult($first, score: $random->getInt(0, 3)),
@@ -371,6 +372,7 @@ final class TableTest extends TestCase
 
         $counted = [];
         foreach ($tournament->games() as $game) {
+            self::assertTrue($game->allEntrantsKnown());
             // Positions that follow from random scores, so that they're often shared
             $scores = array_map(static fn () : int => $random->getInt(0, $perGame), $game->entrants);
             $results = [];
@@ -505,6 +507,7 @@ final class TableTest extends TestCase
         int $secondScore,
     ) : Tournament {
         foreach ($tournament->games() as $game) {
+            self::assertTrue($game->allEntrantsKnown());
             if ([] === array_diff([$first, $second], self::ids($game->entrants))) {
                 return $tournament->record($game, new Result(
                     new SingleResult($first, score: $firstScore),

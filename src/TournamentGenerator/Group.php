@@ -6,24 +6,46 @@ namespace TournamentGenerator;
 
 use TournamentGenerator\Exception\InvalidPlanException;
 use TournamentGenerator\Pairing\Pairing;
+use TournamentGenerator\Progression\ProgressionRule;
 
 final readonly class Group
 {
-    /** @var list<Entrant> in the order of their seeding, strongest first */
+    /**
+     * @var list<Entrant|ProgressionRule> in the order of their seeding, strongest first; a rule stands for those who
+     *                                    move on by it
+     */
     public array $entrants;
 
     /**
-     * The ids of the entrants as they were when the group was made, in the same order.
+     * The entrant list as it's saved, with the ids of the entrants as they were when the group was made.
      *
      * @internal
      *
-     * @var list<int|string>
+     * @var list<int|ProgressionRule|string>
      */
-    public array $ids;
+    public array $entries;
 
     /**
-     * @param array<Entrant|int|string> $entrants        in the order of their seeding, strongest first
-     * @param bool                      $lowestScoreWins for races and the like
+     * Who has each spot when the tournament starts: the id of an entrant, or an open spot.
+     *
+     * @internal
+     *
+     * @var list<int|OpenSpot|string>
+     */
+    public array $spots;
+
+    /**
+     * The first spot of every rule, by its place in the entrant list.
+     *
+     * @internal
+     *
+     * @var array<int,int>
+     */
+    public array $ruleSpots;
+
+    /**
+     * @param array<Entrant|int|ProgressionRule|string> $entrants        in the order of their seeding, strongest first
+     * @param bool                                      $lowestScoreWins for races and the like
      */
     public function __construct(
         public int|string $id,
@@ -32,16 +54,16 @@ final readonly class Group
         public Points $points = new Points(),
         public bool $lowestScoreWins = false,
     ) {
-        $count = count($entrants);
-        if ($count < 2) {
-            throw new InvalidPlanException(
-                sprintf('Group %s needs at least two entrants, it has %d.', var_export($id, true), $count)
-            );
-        }
-
         // The keys only find an id again, they can't tell 22 from "22"
-        $seen = $objects = $ids = [];
+        $seen = $objects = $entries = $spots = $ruleSpots = [];
         foreach ($entrants as $given) {
+            if ($given instanceof ProgressionRule) {
+                $ruleSpots[count($entries)] = count($spots);
+                array_push($spots, ...self::openSpots($id, $given));
+                $objects[] = $entries[] = $given;
+
+                continue;
+            }
             $identified = IdentifiedEntrant::of($given);
             $entrantId = $identified->id();
             if (isset($seen[$entrantId])) {
@@ -51,33 +73,29 @@ final readonly class Group
                     )
                     : InvalidPlanException::mixedUp($id, $entrantId, $seen[$entrantId]);
             }
-            $seen[$entrantId] = $ids[] = $entrantId;
+            $seen[$entrantId] = $entries[] = $spots[] = $entrantId;
             $objects[] = $identified->entrant;
         }
+        if (count($spots) < 2) {
+            throw new InvalidPlanException(
+                sprintf('Group %s needs at least two entrants, it has %d.', var_export($id, true), count($spots))
+            );
+        }
         $this->entrants = $objects;
-        $this->ids = $ids;
+        $this->entries = $entries;
+        $this->spots = $spots;
+        $this->ruleSpots = $ruleSpots;
     }
 
     /**
      * @internal
      *
-     * @param list<int> $spots
-     *
-     * @return list<int|string> the ids of the entrants who have the spots
-     */
-    public function idsAt(array $spots) : array {
-        return array_map(fn (int $spot) : int|string => $this->ids[$spot], $spots);
-    }
-
-    /**
-     * @internal
-     *
-     * @return array<string,mixed> the pairing is still an object, Rules turns it into plain data
+     * @return array<string,mixed> the pairing and the rules are still objects, Rules turns them into plain data
      */
     public function toState() : array {
         return [
             'id'              => $this->id,
-            'entrants'        => $this->ids,
+            'entrants'        => $this->entries,
             'pairing'         => $this->pairing,
             'points'          => $this->points->toState(),
             'lowestScoreWins' => $this->lowestScoreWins,
@@ -94,10 +112,10 @@ final readonly class Group
         $id = $state->id('id');
         // An object takes the place of the saved id and keeps its type, so that saving again changes nothing
         $entrants = array_map(
-            static fn (int|string $entrant) : Entrant|int|string => isset($objects[$entrant])
-                ? new IdentifiedEntrant($entrant, $objects[$entrant])
-                : $entrant,
-            $state->ids('entrants'),
+            static fn (int|string|ProgressionRule $entry) : Entrant|int|string|ProgressionRule => !$entry instanceof ProgressionRule && isset($objects[$entry])
+                ? new IdentifiedEntrant($entry, $objects[$entry])
+                : $entry,
+            $state->idsOrRules('entrants', ProgressionRule::class),
         );
         $pairing = $state->rule('pairing', Pairing::class);
         $points = Points::fromState($state->map('points'));
@@ -109,5 +127,57 @@ final readonly class Group
             // Only the entrants can be refused here, the types of the rest are checked above
             throw $state->invalid($e->getMessage(), 'entrants', $e);
         }
+    }
+
+    /**
+     * @return list<OpenSpot> one for everybody the rule moves
+     */
+    private static function openSpots(int|string $group, ProgressionRule $rule) : array {
+        $sources = $rule->sources();
+        if ([] === $sources) {
+            throw new InvalidPlanException(
+                sprintf('Group %s: a progression rule needs a group to take entrants from.', var_export($group, true))
+            );
+        }
+        $count = $rule->count();
+        if (null === $count || $count < 1) {
+            throw new InvalidPlanException(
+                sprintf(
+                    'Group %s: a progression rule has to say how many move on, at least one, not %s.',
+                    var_export($group, true),
+                    var_export($count, true),
+                )
+            );
+        }
+        // Nobody moves twice through one rule. It's checked first, so that no huge number is ever counted through.
+        $available = array_sum(array_map(static fn (self $source) : int => count($source->spots), $sources));
+        if ($count > $available) {
+            throw new InvalidPlanException(
+                sprintf(
+                    'Group %s takes %d entrants from group %s, but there are only %d spots.',
+                    var_export($group, true),
+                    $count,
+                    implode(' and ', array_map(static fn (self $source) : string => var_export($source->id, true), $sources)),
+                    $available,
+                )
+            );
+        }
+
+        $spots = [];
+        for ($number = 1; $number <= $count; ++$number) {
+            $spot = $rule->openSpot($number);
+            if (!in_array($spot->from, $sources, true)) {
+                throw new InvalidPlanException(
+                    sprintf(
+                        'Group %s: a progression rule has an open spot from group %s, which is none of its sources.',
+                        var_export($group, true),
+                        var_export($spot->from->id, true),
+                    )
+                );
+            }
+            $spots[] = $spot;
+        }
+
+        return $spots;
     }
 }

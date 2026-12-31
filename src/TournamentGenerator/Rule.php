@@ -16,7 +16,7 @@ interface Rule
 
     /**
      * The settings of the rule, from which fromState() makes it again: whole numbers, texts, booleans, null, and
-     * lists and maps of these. Rules among them are saved like this one. The key "type" is taken.
+     * lists and maps of these. Rules among them are saved like this one, a group by its id. The key "type" is taken.
      *
      * @return array<string,mixed>
      */

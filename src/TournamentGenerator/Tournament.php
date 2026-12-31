@@ -7,7 +7,9 @@ namespace TournamentGenerator;
 use NoDiscard;
 use Random\Engine\Xoshiro256StarStar;
 use Random\Randomizer;
+use TournamentGenerator\Exception\CannotFinishRoundException;
 use TournamentGenerator\Exception\InvalidPlanException;
+use TournamentGenerator\Exception\InvalidResultException;
 use TournamentGenerator\Exception\InvalidStateException;
 use TournamentGenerator\Exception\UnknownGameException;
 use TournamentGenerator\Exception\UnknownGroupException;
@@ -15,6 +17,8 @@ use TournamentGenerator\Order\GameOrder;
 
 /**
  * A plan that has started.
+ *
+ * Its rounds are played one after the other: only the current one takes results, and finishing it moves entrants on.
  */
 final readonly class Tournament
 {
@@ -22,14 +26,18 @@ final readonly class Tournament
     private const int STATE_VERSION = 1;
 
     /**
-     * @param list<Game>           $games
-     * @param array<string,Result> $results by the id of the game, only of played games
+     * @param array<list<int|OpenSpot|string>> $lineups  who has each spot so far, by the id of the group
+     * @param list<Game>                       $games
+     * @param array<string,Result>             $results  by the id of the game, only of played games
+     * @param list<FinishedRound>              $finished the first rounds of the plan, in order
      */
     private function __construct(
         public Plan $plan,
         public int $seed,
+        private array $lineups,
         private array $games,
         private array $results = [],
+        private array $finished = [],
     ) {}
 
     /**
@@ -46,7 +54,7 @@ final readonly class Tournament
             array_push($games, ...self::ordered($plan->gameOrder, $groups));
         }
 
-        return new self($plan, $seed, $games);
+        return new self($plan, $seed, array_map(static fn (Group $group) : array => $group->spots, $plan->groups), $games);
     }
 
     /**
@@ -84,14 +92,24 @@ final readonly class Tournament
                 'version',
             );
         }
-        $saved->only('version', 'seed', 'gameOrder', 'rounds', 'games', 'results');
+        $saved->only('version', 'seed', 'gameOrder', 'rounds', 'games', 'results', 'finishedRounds');
         $seed = $saved->int('seed');
         $plan = Plan::fromState($saved, $objects);
-        $groups = self::groupsById($plan);
+
+        $lineups = array_map(static fn (Group $group) : array => $group->spots, $plan->groups);
+        $finished = [];
+        foreach ($saved->maps('finishedRounds') as $entry) {
+            $round = count($finished);
+            if ($round === count($plan->rounds)) {
+                throw $entry->invalid(sprintf('the plan has only %d rounds.', $round));
+            }
+            $finished[] = $done = FinishedRound::fromState($entry, $plan, $round, $lineups);
+            $lineups = $done->fill($plan, $round, $lineups);
+        }
 
         $games = [];
         foreach ($saved->maps('games') as $entry) {
-            $game = Game::fromState($entry, $plan, $groups);
+            $game = Game::fromState($entry, $plan, $lineups);
             if (isset($games[$game->id])) {
                 throw $entry->invalid(sprintf('the state already has a game %s.', var_export($game->id, true)), 'id');
             }
@@ -109,11 +127,32 @@ final readonly class Tournament
                     'game',
                 );
             }
-            $group = $groups[$game->group];
-            $results[$id] = Result::fromState($entry, $game, $group->idsAt($game->spots), $group->lowestScoreWins);
+            $round = $plan->roundOf($game->group);
+            if ($round > count($finished)) {
+                throw $entry->invalid(
+                    sprintf("game %s is in round %d, which hasn't started.", var_export($id, true), $round + 1),
+                    'game',
+                );
+            }
+            $results[$id] = Result::fromState(
+                $entry,
+                $game,
+                self::identified($plan, $lineups[$game->group], $game),
+                $plan->groups[$game->group]->lowestScoreWins,
+            );
         }
 
-        return new self($plan, $seed, array_values($games), $results);
+        foreach ($games as $game) {
+            $round = $plan->roundOf($game->group);
+            if ($round < count($finished) && !isset($results[$game->id])) {
+                throw $saved->invalid(
+                    sprintf('round %d is finished, but game %s has no result.', $round + 1, var_export($game->id, true)),
+                    'finishedRounds',
+                );
+            }
+        }
+
+        return new self($plan, $seed, $lineups, array_values($games), $results, $finished);
     }
 
     /**
@@ -125,25 +164,101 @@ final readonly class Tournament
      * @throws InvalidStateException if an own rule saves something that wouldn't come back
      */
     public function toState() : array {
-        $games = $results = [];
+        $games = $results = $finished = [];
         foreach ($this->games as $game) {
             $games[] = $game->toState();
             if (isset($this->results[$game->id])) {
                 $results[] = $this->results[$game->id]->toState($game);
             }
         }
+        foreach ($this->finished as $round => $done) {
+            $finished[] = $done->toState($this->plan, $round);
+        }
 
         return new Rules()->plain([
             'version' => self::STATE_VERSION,
             'seed'    => $this->seed,
             ...$this->plan->toState(),
-            'games'   => $games,
-            'results' => $results,
+            'games'          => $games,
+            'results'        => $results,
+            'finishedRounds' => $finished,
         ]);
     }
 
     /**
-     * The games in the order they should be played.
+     * The round that's being played, null when the tournament is over.
+     */
+    public function currentRound() : ?Round {
+        return $this->plan->rounds[count($this->finished)] ?? null;
+    }
+
+    /**
+     * Whether every round is finished.
+     */
+    public function isOver() : bool {
+        return count($this->finished) === count($this->plan->rounds);
+    }
+
+    /**
+     * Closes the current round: its results can't be changed anymore, and entrants move on by the rules.
+     *
+     * @return self the tournament in the next round, or over; this one stays as it is
+     *
+     * @throws CannotFinishRoundException while games of the round are open, if a tie decides who moves on or into which
+     *                                    group, if an entrant would be in a later round twice, or if the tournament
+     *                                    is over
+     */
+    #[NoDiscard]
+    public function finishRound() : self {
+        if ($this->isOver()) {
+            throw new CannotFinishRoundException('The tournament is over, every round is finished already.');
+        }
+        $round = count($this->finished);
+        $open = $this->playableGames();
+        if ([] !== $open) {
+            $more = count($open) - 5;
+
+            throw new CannotFinishRoundException(
+                sprintf(
+                    "Round %d can't be finished, these games are open: %s%s.",
+                    $round + 1,
+                    implode(', ', array_map(static fn (Game $game) : string => $game->id, array_slice($open, 0, 5))),
+                    $more > 0 ? " and {$more} more" : '',
+                )
+            );
+        }
+
+        $finished = FinishedRound::of($this->plan, $round, $this->table(...), $this->lineups);
+        $lineups = $finished->fill($this->plan, $round, $this->lineups);
+        // The same games, now with those who moved on
+        $games = array_map(
+            fn (Game $game) : Game => $lineups[$game->group] === $this->lineups[$game->group]
+                ? $game
+                : new Game($game->id, $game->group, $this->plan->entrantsAt($lineups[$game->group], $game->spots), $game->spots),
+            $this->games,
+        );
+
+        return new self($this->plan, $this->seed, $lineups, $games, $this->results, [...$this->finished, $finished]);
+    }
+
+    /**
+     * The ties of the finished rounds in which the seeding decided the order of those who moved on.
+     *
+     * @return list<Tie> in the order they were decided
+     */
+    public function tiesDecidedBySeeding() : array {
+        $ties = [];
+        foreach ($this->finished as $round) {
+            foreach ($round->ties as [$group, $ids]) {
+                $ties[] = new Tie($group, array_map($this->plan->entrant(...), $ids));
+            }
+        }
+
+        return $ties;
+    }
+
+    /**
+     * The games in the order they should be played, those of later rounds with open spots until the entrants are known.
      *
      * @param null|Group|int|string $group only the games of this group
      *
@@ -161,11 +276,11 @@ final readonly class Tournament
     /**
      * Who has fewer games in a group than others there, for example because the number of games didn't work out evenly.
      *
-     * @return list<Entrant> in the order of their seeding
+     * @return list<Entrant> in the order of their seeding; those with an open spot are listed once they're known
      */
     public function playingFewer(Group|int|string $group) : array {
         $group = $this->group($group);
-        $games = array_fill(0, count($group->ids), 0);
+        $games = array_fill(0, count($group->spots), 0);
         foreach ($this->games($group) as $game) {
             foreach ($game->spots as $spot) {
                 ++$games[$spot];
@@ -174,9 +289,9 @@ final readonly class Tournament
 
         $most = max(0, ...$games);
         $fewer = [];
-        foreach ($games as $spot => $count) {
-            if ($count < $most) {
-                $fewer[] = $this->plan->entrant($group->ids[$spot]);
+        foreach ($this->lineups[$group->id] as $spot => $id) {
+            if ($games[$spot] < $most && !$id instanceof OpenSpot) {
+                $fewer[] = $this->plan->entrant($id);
             }
         }
 
@@ -186,11 +301,26 @@ final readonly class Tournament
     /**
      * @param null|Group|int|string $group only the games of this group
      *
-     * @return list<Game> the games without a result, in the order they should be played
+     * @return list<Game> the games without a result, of all rounds, in the order they should be played
      */
     public function openGames(Group|int|string|null $group = null) : array {
         return array_values(
             array_filter($this->games($group), fn (Game $game) : bool => !isset($this->results[$game->id]))
+        );
+    }
+
+    /**
+     * The games that can be played now: the open ones of the current round. All their entrants are known.
+     *
+     * @param null|Group|int|string $group only the games of this group
+     *
+     * @return list<Game> in the order they should be played
+     */
+    public function playableGames(Group|int|string|null $group = null) : array {
+        $round = count($this->finished);
+
+        return array_values(
+            array_filter($this->openGames($group), fn (Game $game) : bool => $this->plan->roundOf($game->group) === $round)
         );
     }
 
@@ -215,7 +345,7 @@ final readonly class Tournament
     }
 
     /**
-     * Records the result of a game. It replaces an earlier one completely.
+     * Records the result of a game of the current round. It replaces an earlier one completely.
      *
      * @param Game|string $game the game or its id
      *
@@ -224,15 +354,31 @@ final readonly class Tournament
     #[NoDiscard]
     public function record(Game|string $game, Result $result) : self {
         $game = $this->game($game);
+        $round = $this->plan->roundOf($game->group);
+        if ($round > count($this->finished)) {
+            throw new InvalidResultException(
+                sprintf(
+                    "Game %s is in round %d, which hasn't started: round %d has to be finished first.",
+                    $game->id,
+                    $round + 1,
+                    count($this->finished) + 1,
+                )
+            );
+        }
+        $this->refuseFinished($game);
         $results = $this->results;
-        $group = $this->group($game->group);
-        $results[$game->id] = $result->recordedFor($game, $group->idsAt($game->spots), $group->lowestScoreWins);
+        $results[$game->id] = $result->recordedFor(
+            $game,
+            self::identified($this->plan, $this->lineups[$game->group], $game),
+            $this->plan->groups[$game->group]->lowestScoreWins,
+        );
 
-        return new self($this->plan, $this->seed, $this->games, $results);
+        return new self($this->plan, $this->seed, $this->lineups, $this->games, $results, $this->finished);
     }
 
     /**
-     * Removes the result of a game, so that it's open again. Nothing changes if it already is.
+     * Removes the result of a game, so that it's open again. Nothing changes if it already is. A finished round keeps
+     * its results.
      *
      * @param Game|string $game the game or its id
      *
@@ -240,23 +386,33 @@ final readonly class Tournament
      */
     #[NoDiscard]
     public function removeResult(Game|string $game) : self {
+        $game = $this->game($game);
+        $this->refuseFinished($game);
         $results = $this->results;
-        unset($results[$this->game($game)->id]);
+        unset($results[$game->id]);
 
-        return new self($this->plan, $this->seed, $this->games, $results);
+        return new self($this->plan, $this->seed, $this->lineups, $this->games, $results, $this->finished);
     }
 
     /**
-     * The table of a group, as the results so far make it.
+     * The table of a group, as the results so far make it. A group with open spots has rows only for those who are
+     * known already, so it's empty as long as nobody is.
      */
     public function table(Group|int|string $group) : Table {
         $group = $this->group($group);
+        $entrants = [];
+        foreach ($this->lineups[$group->id] as $id) {
+            if (!$id instanceof OpenSpot) {
+                $entrants[] = $this->plan->entrant($id);
+            }
+        }
+        // A group with an open spot has no results, so the spots of the played games fit the entrants
         $played = [];
         foreach ($this->playedGames($group) as $game) {
             $played[] = [$game, $this->results[$game->id]];
         }
 
-        return new Table($group, array_map($this->plan->entrant(...), $group->ids), $played);
+        return Table::of($group, $entrants, $played);
     }
 
     /**
@@ -319,36 +475,46 @@ final readonly class Tournament
      */
     private function group(Group|int|string $group) : Group {
         $id = $group instanceof Group ? $group->id : $group;
-        foreach ($this->plan->rounds as $round) {
-            foreach ($round->groups as $candidate) {
-                if ((string) $candidate->id === (string) $id) {
-                    return $candidate;
-                }
-            }
-        }
 
-        throw new UnknownGroupException(sprintf('The tournament has no group %s.', var_export($id, true)));
+        return $this->plan->groups[$id]
+            ?? throw new UnknownGroupException(sprintf('The tournament has no group %s.', var_export($id, true)));
+    }
+
+    private function refuseFinished(Game $game) : void {
+        $round = $this->plan->roundOf($game->group);
+        if ($round < count($this->finished)) {
+            throw new InvalidResultException(
+                sprintf(
+                    "Game %s is in round %d, which is finished: its result can't be changed anymore.",
+                    $game->id,
+                    $round + 1,
+                )
+            );
+        }
     }
 
     /**
-     * @return array<Group>
+     * @param list<int|OpenSpot|string> $lineup of the group of the game, whose round has started
+     *
+     * @return list<IdentifiedEntrant> of the game
      */
-    private static function groupsById(Plan $plan) : array {
-        $groups = [];
-        foreach ($plan->rounds as $round) {
-            foreach ($round->groups as $group) {
-                $groups[$group->id] = $group;
-            }
-        }
+    private static function identified(Plan $plan, array $lineup, Game $game) : array {
+        return array_map(
+            static function (int $spot) use ($plan, $lineup) : IdentifiedEntrant {
+                $id = $lineup[$spot];
+                assert(!$id instanceof OpenSpot);
 
-        return $groups;
+                return new IdentifiedEntrant($id, $plan->entrant($id));
+            },
+            $game->spots,
+        );
     }
 
     /**
      * @return list<Game>
      */
     private static function gamesOf(Plan $plan, Group $group, int $seed) : array {
-        $count = count($group->ids);
+        $count = count($group->spots);
         // Every group has chance of its own, so another group in the plan changes nothing here
         $randomizer = new Randomizer(new Xoshiro256StarStar(hash('sha256', "{$seed} {$group->id}", binary: true)));
 
@@ -361,7 +527,7 @@ final readonly class Tournament
         $games = [];
         foreach ($meetings as $spots) {
             // The pairing can be the application's own
-            $games[] = Game::at($plan, $group, $group->id . '-' . (count($games) + 1), $spots) ?? throw new InvalidPlanException(
+            $games[] = Game::at($plan, $group, $group->spots, $group->id . '-' . (count($games) + 1), $spots) ?? throw new InvalidPlanException(
                 sprintf(
                     'Group %s: its pairing made a game of the spots [%s], but a game needs two or more different spots from 0 to %d.',
                     var_export($group->id, true),

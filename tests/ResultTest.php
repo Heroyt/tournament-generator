@@ -266,6 +266,8 @@ final class ResultTest extends TestCase
         $b = new Group('B', ['gray', 'pink', 'cyan'], new RoundRobin());
         $start = Tournament::start(new Plan(new Round($a, $b)));
         $games = $start->games();
+        self::assertTrue($games[0]->allEntrantsKnown());
+        self::assertTrue($games[3]->allEntrantsKnown());
 
         // A game can be given as the object as well as by its id
         $tournament = $start
@@ -294,6 +296,7 @@ final class ResultTest extends TestCase
         // The stronger one wins: "22" beats 7 and "007", and 7 beats "007"
         $strength = ['22' => 3, 7 => 2, '007' => 1];
         foreach ($tournament->games() as $game) {
+            self::assertTrue($game->allEntrantsKnown());
             [$first, $second] = $game->entrants;
             $tournament = $tournament->record($game, new Result(
                 new SingleResult($first, score: $strength[$first->id()]),
@@ -307,6 +310,7 @@ final class ResultTest extends TestCase
         foreach ($tournament->games() as $game) {
             $result = $tournament->result($game);
             self::assertNotNull($result);
+            self::assertTrue($game->allEntrantsKnown());
             foreach ($game->entrants as $entrant) {
                 self::assertSame($strength[$entrant->id()], $result->score($entrant));
             }

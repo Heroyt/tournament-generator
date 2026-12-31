@@ -126,6 +126,7 @@ final class SeedingTest extends TestCase
     private static function meeting(array $games) : array {
         $ids = [];
         foreach ($games as $game) {
+            self::assertTrue($game->allEntrantsKnown());
             foreach ($game->entrants as $entrant) {
                 $ids[] = $entrant->id();
             }

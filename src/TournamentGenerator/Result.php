@@ -58,24 +58,20 @@ final readonly class Result
      *
      * @internal
      *
-     * @param list<int|string> $ids of the entrants of the game
+     * @param list<IdentifiedEntrant> $entrants of the game
      */
-    public static function fromState(SavedState $state, Game $game, array $ids, bool $lowestScoreWins) : self {
+    public static function fromState(SavedState $state, Game $game, array $entrants, bool $lowestScoreWins) : self {
         $state->only('game', 'positions', 'scores');
         $positions = self::ofEveryone($state, 'positions', $game);
         $scores = $state->isNull('scores') ? null : self::ofEveryone($state, 'scores', $game);
 
         $results = [];
-        foreach ($game->entrants as $i => $entrant) {
-            $results[] = new SingleResult(
-                new IdentifiedEntrant($ids[$i], $entrant),
-                $scores[$i] ?? null,
-                $positions[$i],
-            );
+        foreach ($entrants as $i => $entrant) {
+            $results[] = new SingleResult($entrant, $scores[$i] ?? null, $positions[$i]);
         }
 
         try {
-            return new self(...$results)->recordedFor($game, $ids, $lowestScoreWins);
+            return new self(...$results)->recordedFor($game, $entrants, $lowestScoreWins);
         } catch (InvalidResultException $e) {
             throw $state->invalid($e->getMessage(), previous: $e);
         }
@@ -87,9 +83,10 @@ final readonly class Result
      *
      * @internal
      *
-     * @param list<int|string> $ids of the entrants of the game
+     * @param list<IdentifiedEntrant> $entrants of the game
      */
-    public function recordedFor(Game $game, array $ids, bool $lowestScoreWins) : self {
+    public function recordedFor(Game $game, array $entrants, bool $lowestScoreWins) : self {
+        $ids = array_map(static fn (IdentifiedEntrant $entrant) : int|string => $entrant->id(), $entrants);
         $given = $this->bySeat($game, $ids);
         $hasScores = array_any($given, static fn (SingleResult $single) : bool => null !== $single->score);
         $hasPositions = array_any($given, static fn (SingleResult $single) : bool => null !== $single->position);
@@ -113,12 +110,8 @@ final readonly class Result
         }
 
         $results = [];
-        foreach ($game->entrants as $seat => $entrant) {
-            $results[] = new SingleResult(
-                new IdentifiedEntrant($ids[$seat], $entrant),
-                $scores[$seat] ?? null,
-                $positions[$seat],
-            );
+        foreach ($entrants as $seat => $entrant) {
+            $results[] = new SingleResult($entrant, $scores[$seat] ?? null, $positions[$seat]);
         }
 
         return new self(...$results);

@@ -42,7 +42,9 @@ final class EntrantTest extends TestCase
         $group = new Group('A', ['red', 22], new RoundRobin());
 
         self::assertEquals([new SimpleEntrant('red'), new SimpleEntrant(22)], $group->entrants);
-        self::assertSame(['red', 22], self::ids(Tournament::start(new Plan(new Round($group)))->games()[0]->entrants));
+        $game = Tournament::start(new Plan(new Round($group)))->games()[0];
+        self::assertTrue($game->allEntrantsKnown());
+        self::assertSame(['red', 22], self::ids($game->entrants));
     }
 
     public function testAResultHasEveryEntrantInTheOrderOfTheGameWithTheObjectsOfThePlan() : void {
@@ -114,10 +116,14 @@ final class EntrantTest extends TestCase
             new Round(new Group('B', [$later, 'blue'], new RoundRobin())),
         ));
 
-        $tournament = $tournament->record('B-1', new Result(
-            new SingleResult($later, position: 1),
-            new SingleResult('blue', position: 2),
-        ));
+        $tournament = $tournament
+            ->record('A-1', new Result(new SingleResult($first, position: 1), new SingleResult('blue', position: 2)))
+            ->finishRound()
+            ->record('B-1', new Result(
+                new SingleResult($later, position: 1),
+                new SingleResult('blue', position: 2),
+            ))
+        ;
 
         self::assertSame($first, $tournament->games('B')[0]->entrants[0]);
         self::assertSame($first, $tournament->table('B')->rows[0]->entrant);
@@ -262,7 +268,11 @@ final class EntrantTest extends TestCase
      * @return list<list<Entrant>> who meets in each game
      */
     private static function meetings(Tournament $tournament) : array {
-        return array_map(static fn (Game $game) : array => $game->entrants, $tournament->games());
+        return array_map(static function (Game $game) : array {
+            self::assertTrue($game->allEntrantsKnown());
+
+            return $game->entrants;
+        }, $tournament->games());
     }
 
     /**

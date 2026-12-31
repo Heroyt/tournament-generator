@@ -308,6 +308,7 @@ final class GamesPerEntrantTest extends TestCase
 
         $shortHasPlayed = false;
         foreach ($tournament->games() as $game) {
+            self::assertTrue($game->allEntrantsKnown());
             $ids = self::ids($game->entrants);
             $shortHasPlayed = $shortHasPlayed || in_array($short, $ids, true);
             $winner = in_array($short, $ids, true) ? $short : (in_array($busy, $ids, true) ? $busy : $ids[0]);
@@ -349,6 +350,8 @@ final class GamesPerEntrantTest extends TestCase
      * @param null|int|string $winner null for a draw
      */
     private static function resultWonBy(Game $game, int|string|null $winner, int $score = 1) : Result {
+        self::assertTrue($game->allEntrantsKnown());
+
         return new Result(...array_map(
             static fn (Entrant $entrant) : SingleResult => new SingleResult(
                 $entrant,
@@ -368,7 +371,11 @@ final class GamesPerEntrantTest extends TestCase
      * @return list<list<int|string>> the ids of who meets in each game
      */
     private static function meetings(Tournament $tournament) : array {
-        return array_map(static fn (Game $game) : array => self::ids($game->entrants), $tournament->games());
+        return array_map(static function (Game $game) : array {
+            self::assertTrue($game->allEntrantsKnown());
+
+            return self::ids($game->entrants);
+        }, $tournament->games());
     }
 
     /**
