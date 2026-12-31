@@ -9,6 +9,7 @@ use TournamentGenerator\Exception\InvalidPlanException;
 use TournamentGenerator\Order\GameOrder;
 use TournamentGenerator\Order\TakingTurns;
 use TournamentGenerator\Progression\ProgressionRule;
+use TournamentGenerator\Progression\Progressions;
 use TournamentGenerator\Ranking\PointsPerGame;
 use TournamentGenerator\Ranking\RankingRule;
 use TournamentGenerator\Ranking\ScorePerGame;
@@ -38,6 +39,9 @@ final class Plan
      * @var array<Group> by id
      */
     public readonly array $groups;
+
+    /** @internal */
+    public readonly Progressions $progressions;
 
     /** @var array<int> the index of the round of every group, by its id */
     private readonly array $roundOf;
@@ -69,20 +73,18 @@ final class Plan
         $this->groups = $groups;
         $this->roundOf = $roundOf;
 
+        $this->progressions = new Progressions($this->rounds, $groups, $roundOf);
+
         $ids = [];
         $entrants = [];
         // Who is certainly in a group, by its id
         $certain = [];
         foreach ($this->rounds as $number => $round) {
             $taken = [];
-            // Which group of this round takes each rank, by the id of the source group
-            $ranks = [];
             foreach ($round->groups as $group) {
                 foreach ($group->entries as $i => $id) {
                     // An entry is the id of a fixed entrant or a rule
                     if ($id instanceof ProgressionRule) {
-                        $this->checkSources($group, $id);
-
                         continue;
                     }
                     $ids[$id] ??= $id;
@@ -107,15 +109,19 @@ final class Plan
                         $entrants[$id] = $object;
                     }
                 }
-                foreach ($group->spots as $spot) {
-                    if ($spot instanceof OpenSpot && null !== $spot->rank) {
-                        self::takeRank($ranks, $group, $spot->from, $spot->rank);
-                    }
-                }
             }
-            $certain = $this->checkArrivals($number, $taken, $ranks, $certain);
+            $certain = $this->progressions->checkRound($number, $taken, $certain);
         }
         $this->entrants = $entrants;
+    }
+
+    /**
+     * The groups whose number of entrants depends on results. They have no games when a tournament starts.
+     *
+     * @return list<OpenGroup> in the order of the plan
+     */
+    public function openGroups() : array {
+        return $this->progressions->openGroups;
     }
 
     /**
@@ -183,32 +189,6 @@ final class Plan
     }
 
     /**
-     * The rules that can select once the round is finished: those whose last source group is in it.
-     *
-     * @internal
-     *
-     * @return list<array{Group,int,ProgressionRule}> the group that receives, the place of the rule in its entrant
-     *                                                list and the rule, in the order of the plan
-     */
-    public function rulesAfter(int $round) : array {
-        $rules = [];
-        foreach (array_slice($this->rounds, $round + 1) as $later) {
-            foreach ($later->groups as $group) {
-                foreach ($group->entries as $i => $rule) {
-                    if (
-                        $rule instanceof ProgressionRule
-                        && max(0, ...array_map(fn (Group $source) : int => $this->roundOf($source->id), $rule->sources())) === $round
-                    ) {
-                        $rules[] = [$group, $i, $rule];
-                    }
-                }
-            }
-        }
-
-        return $rules;
-    }
-
-    /**
      * @internal
      *
      * @return array<string,mixed> the part of the state that the plan makes up
@@ -252,104 +232,5 @@ final class Plan
         } catch (InvalidPlanException $e) {
             throw $state->invalid($e->getMessage(), 'rankingRules', $e);
         }
-    }
-
-    /**
-     * A source of a rule has to be a group of this plan, the very object, in an earlier round.
-     */
-    private function checkSources(Group $group, ProgressionRule $rule) : void {
-        foreach ($rule->sources() as $source) {
-            $problem = match (true) {
-                !isset($this->groups[$source->id])                        => 'which the plan doesn\'t have.',
-                $this->groups[$source->id] !== $source                    => 'but the plan has another group with this id. A rule needs the group object that is in the plan.',
-                $this->roundOf($source->id) >= $this->roundOf($group->id) => 'which is not in an earlier round.',
-                default                                                   => null,
-            };
-            if (null !== $problem) {
-                throw new InvalidPlanException(
-                    sprintf(
-                        'Group %s takes entrants from group %s, %s',
-                        var_export($group->id, true),
-                        var_export($source->id, true),
-                        $problem,
-                    )
-                );
-            }
-        }
-    }
-
-    /**
-     * @param array<array<int,int|string>> $ranks the taking group by source and rank, of one round
-     */
-    private static function takeRank(array &$ranks, Group $group, Group $from, int $rank) : void {
-        if ($rank < 1 || $rank > count($from->spots)) {
-            throw new InvalidPlanException(
-                sprintf(
-                    'Group %s takes rank %d of group %s, which has only %d spots.',
-                    var_export($group->id, true),
-                    $rank,
-                    var_export($from->id, true),
-                    count($from->spots),
-                )
-            );
-        }
-        if (isset($ranks[$from->id][$rank])) {
-            throw new InvalidPlanException(
-                sprintf(
-                    'Group %s takes rank %d of group %s, which group %s of the same round already takes.',
-                    var_export($group->id, true),
-                    $rank,
-                    var_export($from->id, true),
-                    var_export($ranks[$from->id][$rank], true),
-                )
-            );
-        }
-        $ranks[$from->id][$rank] = $group->id;
-    }
-
-    /**
-     * Refuses an entrant who would certainly be in a round twice. It's certain for those who are in a group of which
-     * the round takes every rank, everything else only shows when the round before is finished.
-     *
-     * @param array<int|string>            $taken   the group of every fixed entrant of the round, by entrant
-     * @param array<array<int,int|string>> $ranks   the taking group by source and rank, of the round
-     * @param array<array<int|string>>     $certain who is certainly in a group, by the id of the group
-     *
-     * @return array<array<int|string>> the same, with those who certainly move into a group of this round
-     */
-    private function checkArrivals(int $number, array $taken, array $ranks, array $certain) : array {
-        $seats = array_map(static fn (int|string $group) : string => 'group ' . var_export($group, true), $taken);
-        foreach ($ranks as $from => $byRank) {
-            $source = $this->groups[$from];
-            if (count($byRank) < count($source->spots)) {
-                continue;
-            }
-            $takers = array_values(array_unique($byRank));
-            $seat = sprintf(
-                'group %s from group %s',
-                implode(' or ', array_map(static fn (int|string $group) : string => var_export($group, true), $takers)),
-                var_export($source->id, true),
-            );
-            foreach ($certain[$from] ?? [] as $id) {
-                if (isset($seats[$id])) {
-                    throw new InvalidPlanException(
-                        sprintf(
-                            'Round %d would have the entrant %s twice: in %s and in %s.',
-                            $number + 1,
-                            var_export($id, true),
-                            $seats[$id],
-                            $seat,
-                        )
-                    );
-                }
-                $seats[$id] = $seat;
-                // With more than one group taking them, it's not known which one gets whom
-                if (1 === count($takers)) {
-                    $certain[$takers[0]][$id] = $id;
-                }
-            }
-        }
-
-        return $certain;
     }
 }

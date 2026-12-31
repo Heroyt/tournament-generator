@@ -5,18 +5,20 @@ declare(strict_types=1);
 namespace TournamentGenerator;
 
 /**
- * Entrants of a group whom no ranking rule could separate.
+ * Entrants whom no ranking rule could separate: in the table of a group, or among those of different groups whom a
+ * progression rule compares.
  */
 final readonly class Tie
 {
     /**
      * @internal a tournament gives its ties
      *
-     * @param int|string    $group    id of the group
-     * @param list<Entrant> $entrants in the order of their seeding
+     * @param null|int|string $group    id of the group, null if they're of different groups: only an order by hand
+     *                                  or a ranking rule can separate those
+     * @param list<Entrant>   $entrants in the order of their seeding, across groups in that of the groups in the rule
      */
     public function __construct(
-        public int|string $group,
+        public int|string|null $group,
         public array $entrants,
     ) {}
 }

@@ -1,0 +1,159 @@
+{
+    "version": 1,
+    "seed": 2027,
+    "gameOrder": {"type": "taking-turns"},
+    "rankingRules": [{"type": "points-per-game"}, {"type": "score-per-game"}],
+    "rounds": [
+        {
+            "groups": [
+                {
+                    "id": "A",
+                    "entrants": ["a1", "a2", "a3", "a4"],
+                    "pairing": {"type": "round-robin", "passes": 1, "entrantsPerGame": 2},
+                    "points": {"win": 3, "draw": 1, "loss": 0, "second": 2, "third": 1, "largerGames": []},
+                    "lowestScoreWins": false,
+                    "rankingRules": null
+                },
+                {
+                    "id": "B",
+                    "entrants": ["b1", "b2", "b3", "b4"],
+                    "pairing": {"type": "round-robin", "passes": 1, "entrantsPerGame": 2},
+                    "points": {"win": 3, "draw": 1, "loss": 0, "second": 2, "third": 1, "largerGames": []},
+                    "lowestScoreWins": false,
+                    "rankingRules": null
+                }
+            ]
+        },
+        {
+            "groups": [
+                {
+                    "id": "best",
+                    "entrants": [
+                        {"type": "best", "count": 1, "from": "A", "first": 1},
+                        {"type": "best", "count": 1, "from": "B", "first": 1}
+                    ],
+                    "pairing": {"type": "round-robin", "passes": 1, "entrantsPerGame": 2},
+                    "points": {"win": 3, "draw": 1, "loss": 0, "second": 2, "third": 1, "largerGames": []},
+                    "lowestScoreWins": false,
+                    "rankingRules": null
+                },
+                {
+                    "id": "second",
+                    "entrants": [{"type": "best-across", "count": 1, "rank": 2, "from": ["A", "B"]}, "gold"],
+                    "pairing": {"type": "round-robin", "passes": 1, "entrantsPerGame": 2},
+                    "points": {"win": 3, "draw": 1, "loss": 0, "second": 2, "third": 1, "largerGames": []},
+                    "lowestScoreWins": false,
+                    "rankingRules": null
+                },
+                {
+                    "id": "third",
+                    "entrants": [{"type": "best-across", "count": 2, "rank": 3, "from": ["A", "B"]}],
+                    "pairing": {"type": "round-robin", "passes": 1, "entrantsPerGame": 2},
+                    "points": {"win": 3, "draw": 1, "loss": 0, "second": 2, "third": 1, "largerGames": []},
+                    "lowestScoreWins": false,
+                    "rankingRules": null
+                },
+                {
+                    "id": "rest",
+                    "entrants": [{"type": "rest", "from": ["A", "B"]}],
+                    "pairing": {"type": "round-robin", "passes": 1, "entrantsPerGame": 2},
+                    "points": {"win": 3, "draw": 1, "loss": 0, "second": 2, "third": 1, "largerGames": []},
+                    "lowestScoreWins": false,
+                    "rankingRules": null
+                }
+            ]
+        },
+        {
+            "groups": [
+                {
+                    "id": "late",
+                    "entrants": [
+                        {
+                            "type": "matching",
+                            "from": "rest",
+                            "any": true,
+                            "conditions": [
+                                {"column": "wins", "comparison": "at-least", "value": 2},
+                                {"column": "points", "comparison": "is", "value": 9}
+                            ]
+                        },
+                        "silver"
+                    ],
+                    "pairing": {"type": "round-robin", "passes": 1, "entrantsPerGame": 2},
+                    "points": {"win": 3, "draw": 1, "loss": 0, "second": 2, "third": 1, "largerGames": []},
+                    "lowestScoreWins": false,
+                    "rankingRules": null
+                }
+            ]
+        },
+        {
+            "groups": [
+                {
+                    "id": "end",
+                    "entrants": [{"type": "best", "count": 2, "from": "late", "first": 1}, "bronze"],
+                    "pairing": {"type": "round-robin", "passes": 1, "entrantsPerGame": 2},
+                    "points": {"win": 3, "draw": 1, "loss": 0, "second": 2, "third": 1, "largerGames": []},
+                    "lowestScoreWins": false,
+                    "rankingRules": null
+                }
+            ]
+        }
+    ],
+    "games": [
+        {"id": "A-1", "group": "A", "spots": [0, 3], "deciding": false},
+        {"id": "B-1", "group": "B", "spots": [0, 3], "deciding": false},
+        {"id": "A-2", "group": "A", "spots": [1, 2], "deciding": false},
+        {"id": "B-2", "group": "B", "spots": [1, 2], "deciding": false},
+        {"id": "A-3", "group": "A", "spots": [1, 3], "deciding": false},
+        {"id": "B-3", "group": "B", "spots": [1, 3], "deciding": false},
+        {"id": "A-4", "group": "A", "spots": [0, 2], "deciding": false},
+        {"id": "B-4", "group": "B", "spots": [0, 2], "deciding": false},
+        {"id": "A-5", "group": "A", "spots": [2, 3], "deciding": false},
+        {"id": "B-5", "group": "B", "spots": [2, 3], "deciding": false},
+        {"id": "A-6", "group": "A", "spots": [0, 1], "deciding": false},
+        {"id": "B-6", "group": "B", "spots": [0, 1], "deciding": false},
+        {"id": "best-1", "group": "best", "spots": [0, 1], "deciding": false},
+        {"id": "second-1", "group": "second", "spots": [0, 1], "deciding": false},
+        {"id": "third-1", "group": "third", "spots": [0, 1], "deciding": false},
+        {"id": "rest-1", "group": "rest", "spots": [0, 2], "deciding": false},
+        {"id": "rest-2", "group": "rest", "spots": [1, 2], "deciding": false},
+        {"id": "rest-3", "group": "rest", "spots": [0, 1], "deciding": false},
+        {"id": "late-1", "group": "late", "spots": [0, 1], "deciding": false}
+    ],
+    "gameNumbers": [],
+    "results": [
+        {"game": "A-1", "positions": [1, 2], "scores": [4, 1]},
+        {"game": "B-1", "positions": [1, 2], "scores": [4, 1]},
+        {"game": "A-2", "positions": [1, 2], "scores": [3, 2]},
+        {"game": "B-2", "positions": [1, 2], "scores": [3, 2]},
+        {"game": "A-3", "positions": [1, 2], "scores": [3, 1]},
+        {"game": "B-3", "positions": [1, 2], "scores": [3, 1]},
+        {"game": "A-4", "positions": [1, 2], "scores": [4, 2]},
+        {"game": "B-4", "positions": [1, 2], "scores": [4, 2]},
+        {"game": "A-5", "positions": [1, 2], "scores": [2, 1]},
+        {"game": "B-5", "positions": [1, 2], "scores": [2, 1]},
+        {"game": "A-6", "positions": [1, 2], "scores": [4, 3]},
+        {"game": "B-6", "positions": [1, 2], "scores": [4, 3]},
+        {"game": "best-1", "positions": [1, 1], "scores": [4, 4]},
+        {"game": "second-1", "positions": [2, 1], "scores": [3, 9]},
+        {"game": "third-1", "positions": [1, 1], "scores": [2, 2]},
+        {"game": "rest-1", "positions": [1, 2], "scores": [3, 1]},
+        {"game": "rest-2", "positions": [1, 1], "scores": [1, 1]},
+        {"game": "rest-3", "positions": [1, 2], "scores": [3, 1]},
+        {"game": "late-1", "positions": [1, 2], "scores": [3, 1]}
+    ],
+    "ordersByHand": [{"group": null, "round": 0, "entrants": ["b2", "a2"], "reason": "Drawn by the referee."}],
+    "finishedRounds": [
+        {
+            "moved": [
+                {"group": "best", "rule": 0, "entrants": ["a1"]},
+                {"group": "best", "rule": 1, "entrants": ["b1"]},
+                {"group": "second", "rule": 0, "entrants": ["b2"]},
+                {"group": "third", "rule": 0, "entrants": ["a3", "b3"]},
+                {"group": "rest", "rule": 0, "entrants": ["a2", "a4", "b4"]}
+            ],
+            "ties": [{"group": null, "entrants": ["a3", "b3"]}]
+        },
+        {"moved": [{"group": "late", "rule": 0, "entrants": ["a2"]}], "ties": []}
+    ]
+}

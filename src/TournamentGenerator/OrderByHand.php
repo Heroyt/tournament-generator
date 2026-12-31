@@ -5,9 +5,11 @@ declare(strict_types=1);
 namespace TournamentGenerator;
 
 use Closure;
+use TournamentGenerator\Progression\BestAcross;
 
 /**
- * An order of level entrants of a group that the organiser set, and why.
+ * An order of level entrants that the organiser set, and why: of a group, or of entrants of different groups whom a
+ * progression rule compares.
  *
  * It counts whenever exactly these entrants are level after the ranking rules and the deciding games. So it doesn't
  * count while one of them isn't level with the others or somebody else is level with them, and it counts again once
@@ -18,15 +20,17 @@ final readonly class OrderByHand
     /**
      * @internal a tournament makes it
      *
-     * @param int|string       $group    id of the group
+     * @param null|int|string  $group    id of the group, null for entrants of different groups
      * @param list<Entrant>    $entrants best first
      * @param list<int|string> $ids      their ids as they were when the tournament started
+     * @param null|int         $round    only across groups: the index of the round of their groups
      */
     public function __construct(
-        public int|string $group,
+        public int|string|null $group,
         public array $entrants,
         public string $reason,
         private array $ids,
+        public ?int $round = null,
     ) {}
 
     /**
@@ -44,6 +48,7 @@ final readonly class OrderByHand
      */
     public function isOfSameEntrants(self $other) : bool {
         return $this->group === $other->group
+            && $this->round === $other->round
             && count($this->ids) === count($other->ids)
             && [] === array_diff($this->ids, $other->ids);
     }
@@ -72,7 +77,9 @@ final readonly class OrderByHand
      * @return array<string,mixed>
      */
     public function toState() : array {
-        return ['group' => $this->group, 'entrants' => $this->ids, 'reason' => $this->reason];
+        $round = null === $this->group ? ['round' => $this->round] : [];
+
+        return ['group' => $this->group, ...$round, 'entrants' => $this->ids, 'reason' => $this->reason];
     }
 
     /**
@@ -84,18 +91,51 @@ final readonly class OrderByHand
      * @param int                              $current the index of the current round
      */
     public static function fromState(SavedState $state, Plan $plan, array $lineups, int $current) : self {
-        $state->only('group', 'entrants', 'reason');
-        $group = $state->startedGroup('group', $plan, $current);
+        $across = $state->isNull('group');
+        $state->only('group', 'entrants', 'reason', ...($across ? ['round'] : []));
+        $group = $across ? null : $state->startedGroup('group', $plan, $current);
+        $round = $across ? self::comparingRound($state, $plan, $current) : null;
         $ids = $state->ids('entrants');
         if (count($ids) < 2) {
             throw $state->invalid('an order is of two or more entrants.', 'entrants');
         }
-        $state->checkMembers($ids, $lineups[$group->id], 'group ' . var_export($group->id, true), 'entrants');
+        if (null === $group) {
+            $groupOf = $allowed = [];
+            foreach ($plan->rounds[(int) $round]->groups as $other) {
+                foreach ($lineups[$other->id] as $id) {
+                    if (!$id instanceof OpenSpot) {
+                        $allowed[] = $id;
+                        $groupOf[$id] = $other->id;
+                    }
+                }
+            }
+            $state->checkMembers($ids, $allowed, 'the groups of round ' . ((int) $round + 1), 'entrants');
+            if (count(array_unique(array_map(static fn (int|string $id) : int|string => $groupOf[$id], $ids))) !== count($ids)) {
+                throw $state->invalid('an order across groups is of entrants of different groups.', 'entrants');
+            }
+        } else {
+            $state->checkMembers($ids, $lineups[$group->id], 'group ' . var_export($group->id, true), 'entrants');
+        }
         $reason = $state->string('reason');
         if ('' === trim($reason)) {
             throw $state->invalid('an order by hand needs a reason.', 'reason');
         }
 
-        return new self($group->id, array_map($plan->entrant(...), $ids), $reason, $ids);
+        return new self($group?->id, array_map($plan->entrant(...), $ids), $reason, $ids, $round);
+    }
+
+    /**
+     * The round of an order across groups: one that has started and has a rule that compares across.
+     */
+    private static function comparingRound(SavedState $state, Plan $plan, int $current) : int {
+        $round = $state->int('round');
+        if ($round < 0 || $round > $current || $round >= count($plan->rounds)) {
+            throw $state->invalid(sprintf('there is no started round with the index %d.', $round), 'round');
+        }
+        if (!array_any($plan->progressions->rulesAfter($round), static fn (array $rule) : bool => $rule[2] instanceof BestAcross)) {
+            throw $state->invalid(sprintf('no rule compares across the groups of round %d.', $round + 1), 'round');
+        }
+
+        return $round;
     }
 }

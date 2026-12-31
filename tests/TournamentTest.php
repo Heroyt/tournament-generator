@@ -196,6 +196,10 @@ final class TournamentTest extends TestCase
              */
             public function __construct(private array $games) {}
 
+            public function fewestEntrants() : int {
+                return 2;
+            }
+
             public function games(int $spots, Randomizer $randomizer) : array {
                 return $this->games;
             }

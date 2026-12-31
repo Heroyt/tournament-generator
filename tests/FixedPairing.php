@@ -30,6 +30,10 @@ final readonly class FixedPairing implements Pairing
         return new self($state->intLists('spots'));
     }
 
+    public function fewestEntrants() : int {
+        return 2;
+    }
+
     public function games(int $spots, Randomizer $randomizer) : array {
         return $this->spots;
     }

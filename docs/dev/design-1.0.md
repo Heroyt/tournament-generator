@@ -40,7 +40,7 @@ A progression rule stands in the entrant list of the group that receives the ent
 ```php
 interface ProgressionRule
 {
-    /** The groups it needs */
+    /** The groups it needs, all of one round */
     public function sources() : array;
 
     /** How many will move, or null if that depends on the results */

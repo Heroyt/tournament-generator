@@ -10,6 +10,9 @@ use TournamentGenerator\Order\TakingTurns;
 use TournamentGenerator\Pairing\GamesPerEntrant;
 use TournamentGenerator\Pairing\RoundRobin;
 use TournamentGenerator\Progression\Best;
+use TournamentGenerator\Progression\BestAcross;
+use TournamentGenerator\Progression\Matching;
+use TournamentGenerator\Progression\Rest;
 use TournamentGenerator\Ranking\DirectEncounter;
 use TournamentGenerator\Ranking\DrawingByLot;
 use TournamentGenerator\Ranking\PointsPerGame;
@@ -32,6 +35,9 @@ final readonly class Rules
         TakingTurns::class,
         GroupAfterGroup::class,
         Best::class,
+        BestAcross::class,
+        Matching::class,
+        Rest::class,
         TotalPoints::class,
         PointsPerGame::class,
         TotalScore::class,

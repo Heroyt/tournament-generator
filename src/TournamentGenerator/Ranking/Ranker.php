@@ -16,18 +16,23 @@ use TournamentGenerator\TableRow;
 
 /**
  * Makes the rows of a table of a group: counts the results, ranks the entrants by ranking rules and then applies what
- * settles the ties that are left.
+ * settles the ties that are left. It also ranks rows that entrants of different groups have in their own tables.
  *
  * @internal
  */
 final readonly class Ranker
 {
+    /** Whether the entrants are of different groups, and so have no games among each other */
+    public bool $acrossGroups;
+
     /**
      * @param list<Entrant>        $entrants by spot of the group, which is the order of their seeding
      * @param list<int|string>     $ids      their ids as they were when the tournament started
      * @param list<Game>           $games    the played games of the group, without the deciding ones
      * @param array<string,Result> $results  by the id of the game, at least those of the played games
      * @param list<Game>           $deciding the played deciding games of the group
+     * @param list<int|string>     $groups   only for entrants of different groups: the id of the group of each, by spot;
+     *                                       $group is then one of them
      */
     public function __construct(
         public Group $group,
@@ -37,7 +42,10 @@ final readonly class Ranker
         public array $games,
         public array $results,
         private array $deciding = [],
-    ) {}
+        private array $groups = [],
+    ) {
+        $this->acrossGroups = [] !== $groups;
+    }
 
     /**
      * @param list<RankingRule> $rules
@@ -46,7 +54,17 @@ final readonly class Ranker
      * @return list<TableRow> best first, level entrants in the order of their seeding
      */
     public function rows(array $rules, array $orders = []) : array {
-        $rows = $this->count($this->games);
+        return $this->ranked($this->count($this->games), $rules, $orders);
+    }
+
+    /**
+     * @param list<TableRow>    $rows   of all the entrants, not ranked yet
+     * @param list<RankingRule> $rules
+     * @param list<OrderByHand> $orders
+     *
+     * @return list<TableRow> best first, level entrants in the order they came in
+     */
+    public function ranked(array $rows, array $rules, array $orders = []) : array {
         foreach ($rules as $rule) {
             $rows = $this->separateAll(
                 $rows,
@@ -123,7 +141,10 @@ final readonly class Ranker
     public function lot(Entrant $entrant) : string {
         $spot = (int) array_search($entrant, $this->entrants, true);
 
-        return hash('sha256', "{$this->seed} {$this->group->id} {$this->ids[$spot]}");
+        $group = $this->groups[$spot] ?? $this->group->id;
+
+        // The one drawn in the group of the entrant, also when it's compared across groups
+        return hash('sha256', "{$this->seed} {$group} {$this->ids[$spot]}");
     }
 
     /**

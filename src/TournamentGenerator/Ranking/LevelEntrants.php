@@ -22,6 +22,12 @@ final readonly class LevelEntrants
     public bool $lowestScoreWins;
 
     /**
+     * Whether they're of different groups, and compared by what each has in the own group. Groups can differ in size,
+     * so only numbers per game are fair then. They have no games among them.
+     */
+    public bool $acrossGroups;
+
+    /**
      * @internal the ranking makes it
      *
      * @param list<TableRow> $rows their rows, counted from all games of the table, in the order of their seeding; the
@@ -30,6 +36,7 @@ final readonly class LevelEntrants
     public function __construct(public array $rows, private Ranker $ranker) {
         $this->seed = $ranker->seed;
         $this->lowestScoreWins = $ranker->group->lowestScoreWins;
+        $this->acrossGroups = $ranker->acrossGroups;
     }
 
     /**
@@ -81,7 +88,7 @@ final readonly class LevelEntrants
     }
 
     /**
-     * What each of them has drawn by lot, to be compared with strcmp(). It depends on the seed, the group and the
+     * What each of them has drawn by lot, to be compared with strcmp(). It depends on the seed, their group and the
      * entrant alone: not on the results, on who else is level or on how often it's asked for.
      *
      * @return list<string> in the order of $rows

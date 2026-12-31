@@ -22,6 +22,22 @@ final readonly class Table
     public function __construct(public array $rows) {}
 
     /**
+     * @internal to see whether a tie decides anything
+     *
+     * @return list<TableRow> the rows with two level ones the other way round
+     */
+    public function exchanged(int $a, int $b) : array {
+        $rows = $this->rows;
+        // What separated a row from the one above belongs to its place
+        [$rows[$a], $rows[$b]] = [
+            $this->rows[$b]->ranked($this->rows[$b]->rank, $this->rows[$a]->separatedBy),
+            $this->rows[$a]->ranked($this->rows[$a]->rank, $this->rows[$b]->separatedBy),
+        ];
+
+        return array_values($rows);
+    }
+
+    /**
      * Who is level with whom: nothing has decided between the entrants of one tie, although one row comes first.
      *
      * @return list<list<Entrant>> the entrants of each tie, best tie first

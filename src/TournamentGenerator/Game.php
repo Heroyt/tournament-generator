@@ -101,8 +101,9 @@ final readonly class Game
      * @internal
      *
      * @param array<list<int|OpenSpot|string>> $lineups who has each spot, by the id of the group
+     * @param int                              $current the index of the current round
      */
-    public static function fromState(SavedState $state, Plan $plan, array $lineups) : self {
+    public static function fromState(SavedState $state, Plan $plan, array $lineups, int $current) : self {
         $state->only('id', 'group', 'spots', 'deciding');
         $id = $state->string('id');
         $groupId = $state->id('group');
@@ -110,6 +111,13 @@ final readonly class Game
         // Not the text "7" for the group 7, or the id would come back with another type
         if ($group?->id !== $groupId) {
             throw $state->invalid(sprintf('the plan has no group %s.', var_export($groupId, true)), 'group');
+        }
+        $round = $plan->roundOf($groupId);
+        if ($round > $current && $plan->progressions->isOpen($groupId)) {
+            throw $state->invalid(
+                sprintf('group %s is open, it has no games before round %d is finished.', var_export($groupId, true), $round),
+                'group',
+            );
         }
         // New games are numbered after the others, so the number has to be readable
         $prefix = "{$groupId}-";
@@ -130,7 +138,10 @@ final readonly class Game
         }
 
         return $game ?? throw $state->invalid(
-            sprintf('a game needs two or more different spots from 0 to %d.', count($group->spots) - 1),
+            sprintf(
+                'a game needs two or more different spots from 0 to %d.',
+                count($lineups[$groupId]) - 1,
+            ),
             'spots',
         );
     }

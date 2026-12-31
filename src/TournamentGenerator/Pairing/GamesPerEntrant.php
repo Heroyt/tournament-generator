@@ -53,6 +53,10 @@ final readonly class GamesPerEntrant implements Pairing
         return new self($state->int('games'), $state->int('entrantsPerGame'), $state->bool('strict'));
     }
 
+    public function fewestEntrants() : int {
+        return $this->entrantsPerGame;
+    }
+
     public function games(int $spots, Randomizer $randomizer) : array {
         if ($spots < $this->entrantsPerGame) {
             throw new InvalidPlanException(

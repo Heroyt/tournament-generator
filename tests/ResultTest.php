@@ -354,6 +354,10 @@ final class ResultTest extends TestCase
      */
     private static function trio() : Tournament {
         $pairing = new readonly class () implements Pairing {
+            public function fewestEntrants() : int {
+                return 2;
+            }
+
             public function games(int $spots, Randomizer $randomizer) : array {
                 return [[0, 1, 2]];
             }

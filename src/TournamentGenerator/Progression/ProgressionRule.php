@@ -14,24 +14,28 @@ use TournamentGenerator\Tables;
  * What decides who moves on into a group. It stands in the entrant list of that group, and its place there is the
  * seeding of those who move.
  *
- * An own rule saves the ids of its source groups and reads them back with SavedState::group().
+ * An own rule saves the ids of its source groups and reads them back with SavedState::group() or groups().
  */
 interface ProgressionRule extends Rule
 {
     /**
-     * @return list<Group> the groups it takes entrants from, all of earlier rounds; the objects that are in the plan
+     * @return list<Group> the groups it takes entrants from, all of one earlier round; the objects that are in the plan
      */
     public function sources() : array;
 
     /**
-     * @return null|int how many will move, or null if that depends on the results, which isn't supported yet
+     * How many will move, or null if that depends on the results. A rule that takes from a group whose size depends on
+     * results moves as many as are there, at most this many.
+     *
+     * @return null|int at least one
      */
     public function count() : ?int;
 
     /**
-     * Where one of those who move will come from. It's asked when the plan is made, before anybody is known.
+     * Where one of those who move will come from. It's asked when the plan is made, before anybody is known, and only
+     * if the number of those who move is certain then.
      *
-     * @param int $number which of them, from 1 to count()
+     * @param int $number which of them, from 1 to that number
      */
     public function openSpot(int $number) : OpenSpot;
 

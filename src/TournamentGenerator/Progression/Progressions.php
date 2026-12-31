@@ -1,0 +1,613 @@
+<?php
+
+declare(strict_types=1);
+
+namespace TournamentGenerator\Progression;
+
+use TournamentGenerator\Exception\InvalidPlanException;
+use TournamentGenerator\FinishedRound;
+use TournamentGenerator\Group;
+use TournamentGenerator\OpenGroup;
+use TournamentGenerator\OpenSpot;
+use TournamentGenerator\Round;
+
+/**
+ * What the progression rules of a plan mean for its groups: how many move by each rule, who has which spot, and what's
+ * certain to be impossible. A plan makes it and refuses what it refuses.
+ *
+ * A rule, a group or a number of entrants is open if only the results say how many there are.
+ *
+ * @internal
+ */
+final readonly class Progressions
+{
+    /**
+     * The rules that select once each round is finished, those with their sources in it: the group that receives, the
+     * place of the rule in its entrant list and the rule, in the order of the plan.
+     *
+     * @var list<list<array{Group,int,ProgressionRule}>>
+     */
+    private array $rules;
+
+    /** @var array<array<int,null|int>> how many move, null if that's open, by receiving group and place in its list */
+    private array $counts;
+
+    /** @var array<array<int,list<OpenSpot>>> by receiving group and place in its list, none for an open rule */
+    private array $openSpots;
+
+    /** @var array<null|int> how many entrants a group has, null if that's open, by its id */
+    private array $sizes;
+
+    /** @var list<OpenGroup> in the order of the plan */
+    public array $openGroups;
+
+    /**
+     * @param list<Round>  $rounds
+     * @param array<Group> $groups  all of them, by id
+     * @param array<int>   $roundOf the index of the round of each group, by its id
+     */
+    public function __construct(private array $rounds, private array $groups, private array $roundOf) {
+        $rules = array_fill(0, count($rounds), []);
+        // Which group takes the rest of a group, by its id
+        $rests = [];
+        foreach ($rounds as $round) {
+            foreach ($round->groups as $group) {
+                foreach ($group->entries as $i => $rule) {
+                    if (!$rule instanceof ProgressionRule) {
+                        continue;
+                    }
+                    $rules[$this->sourceRound($group, $rule)][] = [$group, $i, $rule];
+                    if (!$rule instanceof Rest) {
+                        continue;
+                    }
+                    foreach ($rule->from as $source) {
+                        if (isset($rests[$source->id])) {
+                            throw new InvalidPlanException(
+                                sprintf(
+                                    'Group %s takes the rest of group %s, which group %s already takes. A group has '
+                                    . 'only one rest.',
+                                    var_export($group->id, true),
+                                    var_export($source->id, true),
+                                    var_export($rests[$source->id], true),
+                                )
+                            );
+                        }
+                        $rests[$source->id] = $group->id;
+                    }
+                }
+            }
+        }
+        $this->rules = $rules;
+
+        $counts = $openSpots = $sizes = $open = [];
+        foreach ($rounds as $number => $round) {
+            // The rules of its groups have their sources in earlier rounds, so they're counted by now
+            foreach ($round->groups as $group) {
+                [$size, $waitsFor] = self::sizeOf($group, $counts);
+                if ([] !== $waitsFor) {
+                    $sizes[$group->id] = null;
+                    $open[] = new OpenGroup($group, $waitsFor);
+
+                    continue;
+                }
+                if ($size < 2) {
+                    throw new InvalidPlanException(
+                        sprintf('Group %s needs at least two entrants, it has %d.', var_export($group->id, true), $size)
+                    );
+                }
+                $sizes[$group->id] = $size;
+            }
+
+            // The rest depends on what the others take, so it comes last
+            foreach ($rules[$number] as [$group, $i, $rule]) {
+                if (!$rule instanceof Rest) {
+                    $count = self::countOf($group, $rule, $sizes);
+                    $counts[$group->id][$i] = $count;
+                    $openSpots[$group->id][$i] = null === $count ? [] : self::openSpots($group, $rule, $count);
+                }
+            }
+            foreach ($rules[$number] as [$group, $i, $rule]) {
+                if ($rule instanceof Rest) {
+                    $count = $this->restCount($group, $rule, $rules[$number], $counts, $openSpots, $sizes);
+                    $counts[$group->id][$i] = $count;
+                    $openSpots[$group->id][$i] = null === $count ? [] : self::openSpots($group, $rule, $count);
+                }
+            }
+        }
+        $this->counts = $counts;
+        $this->openSpots = $openSpots;
+        $this->sizes = $sizes;
+        $this->openGroups = $open;
+    }
+
+    /**
+     * @return list<array{Group,int,ProgressionRule}> the rules that select once the round is finished
+     */
+    public function rulesAfter(int $round) : array {
+        return $this->rules[$round];
+    }
+
+    /**
+     * @return null|int how many move by the rule at this place of the group's entrant list, null if that's open
+     */
+    public function count(Group $group, int $entry) : ?int {
+        return $this->counts[$group->id][$entry];
+    }
+
+    public function isOpen(int|string $group) : bool {
+        return null === $this->sizes[$group];
+    }
+
+    /**
+     * @param list<FinishedRound> $finished the first rounds of the plan
+     *
+     * @return array<list<int|OpenSpot|string>> who has each spot of each group after them, by the id of the group; an
+     *                                          open rule that hasn't selected yet has no spot
+     */
+    public function lineups(array $finished) : array {
+        $moved = [];
+        foreach ($finished as $round => $done) {
+            foreach ($this->rules[$round] as $n => [$group, $entry]) {
+                $moved[$group->id][$entry] = $done->moved[$n];
+            }
+        }
+
+        $lineups = [];
+        foreach ($this->groups as $id => $group) {
+            $lineup = [];
+            foreach ($group->entries as $i => $entry) {
+                if ($entry instanceof ProgressionRule) {
+                    array_push($lineup, ...($moved[$id][$i] ?? $this->openSpots[$id][$i]));
+                } else {
+                    $lineup[] = $entry;
+                }
+            }
+            $lineups[$id] = $lineup;
+        }
+
+        return $lineups;
+    }
+
+    /**
+     * Refuses what's certain to go wrong when the rules fill a round: a rank taken twice, more entrants than there
+     * are, and an entrant who would certainly be in the round twice. Everything else only shows when the round before
+     * is finished.
+     *
+     * @param array<int|string>        $taken   the group of every fixed entrant of the round, by entrant
+     * @param array<array<int|string>> $certain who is certainly in a group, by the id of the group
+     *
+     * @return array<array<int|string>> the same, with those who certainly move into a group of this round
+     */
+    public function checkRound(int $number, array $taken, array $certain) : array {
+        // Which group of the round takes each rank, by the id of the source group
+        $ranks = [];
+        // The rules whose number is known, but not from which group and rank
+        $unranked = [];
+        // The group of the round that takes the rest of a source, and those that take others from it
+        $rests = $others = [];
+        foreach ($this->rounds[$number]->groups as $group) {
+            foreach ($group->entries as $i => $rule) {
+                if (!$rule instanceof ProgressionRule) {
+                    continue;
+                }
+                if ($rule instanceof Rest) {
+                    foreach ($rule->from as $source) {
+                        $rests[$source->id] = $group->id;
+                    }
+
+                    continue;
+                }
+                $count = $this->counts[$group->id][$i];
+                $claims = null === $count ? null : $this->claims($this->openSpots[$group->id][$i]);
+                if (null !== $claims) {
+                    foreach ($claims as [$from, $rank]) {
+                        self::takeRank($ranks, $group, $from, $rank, $this->sizes[$from->id]);
+                    }
+
+                    continue;
+                }
+                foreach ($rule->sources() as $source) {
+                    $others[$source->id][$group->id] = $group->id;
+                }
+                if (null !== $count) {
+                    $unranked[] = [$group, $rule->sources(), $count, self::sharedRank($this->openSpots[$group->id][$i])];
+                }
+            }
+        }
+        $this->checkNumbers($unranked, $ranks);
+
+        $seats = array_map(static fn (int|string $group) : string => 'group ' . var_export($group, true), $taken);
+        foreach (array_keys($ranks + $rests) as $from) {
+            $source = $this->groups[$from];
+            $byRank = $ranks[$from] ?? [];
+            // The round takes everyone: every rank, or the rest and no other round takes anybody
+            $rest = isset($rests[$from]) && $this->isTakenOnlyBy($source, $number);
+            if (!$rest && count($byRank) !== $this->sizes[$from]) {
+                continue;
+            }
+            $takers = array_values(array_unique($byRank));
+            if ($rest) {
+                $takers = array_values(array_unique([...$takers, $rests[$from], ...array_values($others[$from] ?? [])]));
+            }
+            $seat = sprintf(
+                'group %s from group %s',
+                implode(' or ', array_map(static fn (int|string $group) : string => var_export($group, true), $takers)),
+                var_export($source->id, true),
+            );
+            foreach ($certain[$from] ?? [] as $id) {
+                if (isset($seats[$id])) {
+                    throw new InvalidPlanException(
+                        sprintf(
+                            'Round %d would have the entrant %s twice: in %s and in %s.',
+                            $number + 1,
+                            var_export($id, true),
+                            $seats[$id],
+                            $seat,
+                        )
+                    );
+                }
+                $seats[$id] = $seat;
+                // With more than one group taking them, it's not known which one gets whom
+                if (1 === count($takers)) {
+                    $certain[$takers[0]][$id] = $id;
+                }
+            }
+        }
+
+        return $certain;
+    }
+
+    /**
+     * The one round of the sources of a rule. They have to be groups of this plan, the very objects, of an earlier
+     * round, or a tie in a finished round could block the rule for good.
+     */
+    private function sourceRound(Group $group, ProgressionRule $rule) : int {
+        $first = null;
+        foreach ($rule->sources() as $source) {
+            $problem = match (true) {
+                !isset($this->groups[$source->id])                        => 'which the plan doesn\'t have.',
+                $this->groups[$source->id] !== $source                    => 'but the plan has another group with this id. A rule needs the group object that is in the plan.',
+                $this->roundOf[$source->id] >= $this->roundOf[$group->id] => 'which is not in an earlier round.',
+                default                                                   => null,
+            };
+            if (null !== $problem) {
+                throw new InvalidPlanException(
+                    sprintf(
+                        'Group %s takes entrants from group %s, %s',
+                        var_export($group->id, true),
+                        var_export($source->id, true),
+                        $problem,
+                    )
+                );
+            }
+            $first ??= $source;
+            if ($this->roundOf[$source->id] !== $this->roundOf[$first->id]) {
+                throw new InvalidPlanException(
+                    sprintf(
+                        'Group %s: a progression rule takes from groups %s and %s of different rounds. Use one rule '
+                        . 'per round.',
+                        var_export($group->id, true),
+                        var_export($first->id, true),
+                        var_export($source->id, true),
+                    )
+                );
+            }
+        }
+        assert(null !== $first, 'A group refuses a rule without sources.');
+
+        return $this->roundOf[$first->id];
+    }
+
+    /**
+     * @param array<array<int,null|int>> $counts of the rules of the group, and of others
+     *
+     * @return array{int,list<Group>} how many the group has for certain, and the sources of its open rules
+     */
+    private static function sizeOf(Group $group, array $counts) : array {
+        $size = 0;
+        $waitsFor = [];
+        foreach ($group->entries as $i => $entry) {
+            if (!$entry instanceof ProgressionRule) {
+                ++$size;
+
+                continue;
+            }
+            $count = $counts[$group->id][$i];
+            if (null !== $count) {
+                $size += $count;
+
+                continue;
+            }
+            foreach ($entry->sources() as $source) {
+                $waitsFor[$source->id] = $source;
+            }
+        }
+
+        return [$size, array_values($waitsFor)];
+    }
+
+    /**
+     * @param array<null|int> $sizes of the groups, by id
+     *
+     * @return null|int how many move by a rule, null if that's open
+     */
+    private static function countOf(Group $group, ProgressionRule $rule, array $sizes) : ?int {
+        $count = $rule->count();
+        if (null !== $count && $count < 1) {
+            throw new InvalidPlanException(
+                sprintf(
+                    'Group %s: a progression rule moves at least one entrant, or says null if that depends on the '
+                    . 'results, not %d.',
+                    var_export($group->id, true),
+                    $count,
+                )
+            );
+        }
+        $available = 0;
+        foreach ($rule->sources() as $source) {
+            // Ranks of an open group may not exist, so nothing taken from it can be promised
+            if (null === $sizes[$source->id]) {
+                return null;
+            }
+            $available += $sizes[$source->id];
+        }
+        // Nobody moves twice through one rule. It's checked first, so that no huge number is ever counted through.
+        if (null !== $count && $count > $available) {
+            throw new InvalidPlanException(
+                sprintf(
+                    'Group %s takes %d entrants from group %s, but there are only %d spots.',
+                    var_export($group->id, true),
+                    $count,
+                    self::named($rule->sources()),
+                    $available,
+                )
+            );
+        }
+
+        return $count;
+    }
+
+    /**
+     * The rest is known if it's certain how many the other rules take from its groups: all of them are of a known
+     * number, take from these groups only, and can't take the same entrant unless their ranks say so.
+     *
+     * @param list<array{Group,int,ProgressionRule}> $rules     of the round of the sources
+     * @param array<array<int,null|int>>             $counts    of the rules but the rests
+     * @param array<array<int,list<OpenSpot>>>       $openSpots of the rules but the rests
+     * @param array<null|int>                        $sizes     of the groups, by id
+     */
+    private function restCount(Group $group, Rest $rest, array $rules, array $counts, array $openSpots, array $sizes) : ?int {
+        $left = 0;
+        foreach ($rest->from as $source) {
+            if (null === $sizes[$source->id]) {
+                return null;
+            }
+            $left += $sizes[$source->id];
+        }
+
+        // Every rule that takes from the groups of the rest: its number, its spots and the round it takes into
+        $takers = [];
+        foreach ($rules as [$into, $i, $rule]) {
+            if ($rule instanceof Rest || [] === array_filter($rule->sources(), $rest->takesFrom(...))) {
+                continue;
+            }
+            $count = $counts[$into->id][$i];
+            if (null === $count || !array_all($rule->sources(), $rest->takesFrom(...))) {
+                return null;
+            }
+            $takers[] = [$count, $openSpots[$into->id][$i], $this->roundOf[$into->id]];
+        }
+
+        // Ranks taken from one group can be counted, however many rules take them
+        $ranks = [];
+        foreach ($takers as $n => [$count, $spots, $round]) {
+            if (array_all($spots, static fn (OpenSpot $spot) : bool => 1 === count($spot->from) && null !== $spot->rank)) {
+                foreach ($spots as $spot) {
+                    $ranks["{$spot->rank} {$spot->from[0]->id}"] = true;
+                }
+
+                continue;
+            }
+            foreach ($takers as $m => [, $otherSpots, $otherRound]) {
+                // Nobody is in a round twice, so rules that take into one round take different entrants
+                if ($m !== $n && $round !== $otherRound && !self::areApart($spots, $otherSpots)) {
+                    return null;
+                }
+            }
+            $left -= $count;
+        }
+        $left -= count($ranks);
+        if ($left < 1) {
+            throw new InvalidPlanException(
+                sprintf(
+                    'Group %s takes the rest of group %s, but the other rules take everybody.',
+                    var_export($group->id, true),
+                    self::named($rest->from),
+                )
+            );
+        }
+
+        return $left;
+    }
+
+    /**
+     * Refuses rules that together take more than there are, also if only their ranks say so.
+     *
+     * @param list<array{Group,list<Group>,int,null|int}> $unranked the group, the sources, the number and the rank of
+     *                                                              each rule of a round without a fixed place for
+     *                                                              those it takes
+     * @param array<array<int,int|string>>                $ranks    the ranks of the round that are taken
+     */
+    private function checkNumbers(array $unranked, array $ranks) : void {
+        foreach ($unranked as $n => [$group, $sources, $count, $rank]) {
+            $all = $ofRank = $count;
+            $available = $eligible = 0;
+            foreach ($sources as $source) {
+                // A rule of a known number takes from groups of known sizes only
+                $size = (int) $this->sizes[$source->id];
+                $available += $size;
+                $all += count($ranks[$source->id] ?? []);
+                if (null !== $rank && $rank <= $size) {
+                    ++$eligible;
+                    $ofRank += isset($ranks[$source->id][$rank]) ? 1 : 0;
+                }
+            }
+            foreach ($unranked as $m => [, $otherSources, $otherCount, $otherRank]) {
+                if ($m !== $n && array_all($otherSources, static fn (Group $source) : bool => in_array($source, $sources, true))) {
+                    $all += $otherCount;
+                    $ofRank += $rank === $otherRank ? $otherCount : 0;
+                }
+            }
+            if ($all > $available) {
+                throw new InvalidPlanException(
+                    sprintf(
+                        'Group %s: its round takes %d entrants from group %s, but there are only %d spots.',
+                        var_export($group->id, true),
+                        $all,
+                        self::named($sources),
+                        $available,
+                    )
+                );
+            }
+            if (null !== $rank && $ofRank > $eligible) {
+                throw new InvalidPlanException(
+                    sprintf(
+                        'Group %s: its round takes %d entrants of rank %d from groups %s, but only %d have one.',
+                        var_export($group->id, true),
+                        $ofRank,
+                        $rank,
+                        self::named($sources),
+                        $eligible,
+                    )
+                );
+            }
+        }
+    }
+
+    /**
+     * @param list<OpenSpot> $spots of a rule
+     *
+     * @return null|list<array{Group,int}> the ranks the rule certainly takes, null if it isn't certain: every spot has
+     *                                     a group and a rank, or it takes a rank of all groups that have it
+     */
+    private function claims(array $spots) : ?array {
+        if (array_all($spots, static fn (OpenSpot $spot) : bool => 1 === count($spot->from) && null !== $spot->rank)) {
+            return array_map(static fn (OpenSpot $spot) : array => [$spot->from[0], (int) $spot->rank], $spots);
+        }
+        $rank = self::sharedRank($spots);
+        if (null === $rank) {
+            return null;
+        }
+        $claims = [];
+        foreach ($spots[0]->from as $source) {
+            if ($rank <= $this->sizes[$source->id]) {
+                $claims[] = [$source, $rank];
+            }
+        }
+
+        return count($claims) === count($spots) ? $claims : null;
+    }
+
+    /**
+     * Whether every rule that takes from a group takes into the given round.
+     */
+    private function isTakenOnlyBy(Group $source, int $round) : bool {
+        return array_all(
+            $this->rules[$this->roundOf[$source->id]],
+            fn (array $rule) : bool => $this->roundOf[$rule[0]->id] === $round || !in_array($source, $rule[2]->sources(), true),
+        );
+    }
+
+    /**
+     * @param list<OpenSpot> $spots
+     *
+     * @return null|int the one rank that all of them have among the same groups, null if there's none
+     */
+    private static function sharedRank(array $spots) : ?int {
+        $first = $spots[0];
+
+        return array_all($spots, static fn (OpenSpot $spot) : bool => $spot->rank === $first->rank && $spot->from === $first->from)
+            ? $first->rank
+            : null;
+    }
+
+    /**
+     * @param list<OpenSpot> $a
+     * @param list<OpenSpot> $b
+     *
+     * @return bool whether the two can't be the same entrant, as their ranks or groups differ
+     */
+    private static function areApart(array $a, array $b) : bool {
+        return array_all(
+            $a,
+            static fn (OpenSpot $one) : bool => array_all(
+                $b,
+                static fn (OpenSpot $other) : bool => null !== $one->rank && null !== $other->rank && (
+                    $one->rank !== $other->rank
+                    || !array_any($one->from, static fn (Group $group) : bool => in_array($group, $other->from, true))
+                ),
+            ),
+        );
+    }
+
+    /**
+     * @return list<OpenSpot> one for everybody the rule moves
+     */
+    private static function openSpots(Group $group, ProgressionRule $rule, int $count) : array {
+        $sources = $rule->sources();
+        $spots = [];
+        for ($number = 1; $number <= $count; ++$number) {
+            $spot = $rule->openSpot($number);
+            foreach ($spot->from as $from) {
+                if (!in_array($from, $sources, true)) {
+                    throw new InvalidPlanException(
+                        sprintf(
+                            'Group %s: a progression rule has an open spot from group %s, which is none of its sources.',
+                            var_export($group->id, true),
+                            var_export($from->id, true),
+                        )
+                    );
+                }
+            }
+            $spots[] = $spot;
+        }
+
+        return $spots;
+    }
+
+    /**
+     * @param array<array<int,int|string>> $ranks the taking group by source and rank, of one round
+     */
+    private static function takeRank(array &$ranks, Group $group, Group $from, int $rank, ?int $size) : void {
+        if ($rank < 1 || $rank > (int) $size) {
+            throw new InvalidPlanException(
+                sprintf(
+                    'Group %s takes rank %d of group %s, which has only %d spots.',
+                    var_export($group->id, true),
+                    $rank,
+                    var_export($from->id, true),
+                    (int) $size,
+                )
+            );
+        }
+        if (isset($ranks[$from->id][$rank])) {
+            throw new InvalidPlanException(
+                sprintf(
+                    'Group %s takes rank %d of group %s, which group %s of the same round already takes.',
+                    var_export($group->id, true),
+                    $rank,
+                    var_export($from->id, true),
+                    var_export($ranks[$from->id][$rank], true),
+                )
+            );
+        }
+        $ranks[$from->id][$rank] = $group->id;
+    }
+
+    /**
+     * @param list<Group> $groups
+     */
+    private static function named(array $groups) : string {
+        return implode(' and ', array_map(static fn (Group $group) : string => var_export($group->id, true), $groups));
+    }
+}

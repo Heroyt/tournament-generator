@@ -9,7 +9,7 @@ use TournamentGenerator\SavedState;
 use TournamentGenerator\TableRow;
 
 /**
- * The higher score ranks higher, or the lower one where the lowest score wins.
+ * The higher score ranks higher, or the lower one where the lowest score wins. Across groups it's the score per game.
  */
 final readonly class TotalScore implements RankingRule
 {
@@ -26,6 +26,9 @@ final readonly class TotalScore implements RankingRule
     }
 
     public function comparison(LevelEntrants $level) : Closure {
+        if ($level->acrossGroups) {
+            return new ScorePerGame()->comparison($level);
+        }
         $direction = $level->lowestScoreWins ? -1 : 1;
 
         return static fn (TableRow $a, TableRow $b) : int => $direction * ($b->score <=> $a->score);

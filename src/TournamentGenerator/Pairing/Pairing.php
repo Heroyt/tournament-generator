@@ -14,6 +14,12 @@ use TournamentGenerator\Rule;
 interface Pairing extends Rule
 {
     /**
+     * How many entrants one game needs. A group whose number of entrants depends on results and comes out smaller has
+     * no games.
+     */
+    public function fewestEntrants() : int;
+
+    /**
      * The games of a group, in the order they should be played.
      *
      * A spot is a position in the entrant list of the group, counted from 0 in the order of the seeding.

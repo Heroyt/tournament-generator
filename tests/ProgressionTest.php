@@ -69,7 +69,7 @@ final class ProgressionTest extends TestCase
         }
         $spot = $tournament->games('final')[0]->entrants[0];
         self::assertInstanceOf(OpenSpot::class, $spot);
-        self::assertSame($plan->rounds[0]->groups[0], $spot->from);
+        self::assertSame([$plan->rounds[0]->groups[0]], $spot->from);
         self::assertSame(1, $spot->rank);
         self::assertSame(16 * 10 + 13 * 2 + 2 * 5, $tournament->totalMinutes(10, 2, 5));
     }
@@ -445,9 +445,9 @@ final class ProgressionTest extends TestCase
             "Group 'A' has no rank 0, ranks start at 1.",
         ];
 
-        yield 'a rule that does not say how many move' => [
-            static fn () : Plan => new Plan(new Round($a), new Round(self::group('F', self::odd($a, count: null), 'gray'))),
-            "Group 'F': a progression rule has to say how many move on, at least one, not NULL.",
+        yield 'a rule that moves nobody' => [
+            static fn () : Plan => new Plan(new Round($a), new Round(self::group('F', self::odd($a, count: 0), 'gray'))),
+            "Group 'F': a progression rule moves at least one entrant, or says null if that depends on the results, not 0.",
         ];
     }
 
@@ -758,7 +758,7 @@ final class ProgressionTest extends TestCase
                 ...array_map(
                     static fn (Entrant|OpenSpot $entrant) : int|string => $entrant instanceof Entrant
                         ? $entrant->id()
-                        : "{$entrant->from->id} {$entrant->rank}",
+                        : implode('', array_column($entrant->from, 'id')) . " {$entrant->rank}",
                     $game->entrants,
                 ),
             ],
@@ -787,7 +787,7 @@ final class ProgressionTest extends TestCase
     /**
      * @param list<Tie> $ties
      *
-     * @return list<array{int|string,list<int|string>}>
+     * @return list<array{null|int|string,list<int|string>}>
      */
     private static function ties(array $ties) : array {
         return array_map(

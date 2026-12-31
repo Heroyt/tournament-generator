@@ -357,7 +357,7 @@ final class SavingTest extends TestCase
         yield 'a rule that takes more than there are' => [
             'rounds.1.groups.0.entrants.0.count',
             4,
-            "rounds.1.groups.0.entrants: Group 'final' takes 4 entrants from group 'A', but there are only 3 spots.",
+            "rounds: Group 'final' takes 4 entrants from group 'A', but there are only 3 spots.",
         ];
 
         yield 'a rule that takes nobody' => [
@@ -380,8 +380,8 @@ final class SavingTest extends TestCase
 
         yield 'an unknown progression rule' => [
             'rounds.1.groups.0.entrants.0.type',
-            'rest',
-            "rounds.1.groups.0.entrants.0.type: there is no rule of the type 'rest'.",
+            'nobody',
+            "rounds.1.groups.0.entrants.0.type: there is no rule of the type 'nobody'.",
         ];
 
         yield 'a pairing among the entrants' => [
@@ -394,6 +394,140 @@ final class SavingTest extends TestCase
             'rounds.1.groups.0.entrants.0.frist',
             1,
             'rounds.1.groups.0.entrants.0.frist: unknown key.',
+        ];
+    }
+
+    public function testTheSavedExampleWithOpenGroupsLoadsAndGoesOn() : void {
+        $state = self::openExample();
+        $tournament = Tournament::fromState($state);
+
+        self::assertSame($state, $tournament->toState());
+        self::assertSame(['end'], array_column(array_column($tournament->openGroups(), 'group'), 'id'));
+        self::assertSame([['a2', 1, 3, 3], ['silver', 2, 0, 1]], self::standing($tournament->table('late')));
+        self::assertSame([], $tournament->ordersByHandNotCounting());
+        self::assertNull($tournament->tiesDecidedBySeeding()[0]->group);
+
+        $finished = $tournament->finishRound();
+
+        self::assertSame([], $finished->openGroups());
+        self::assertSame(['end-1', 'end-2', 'end-3'], self::ids($finished->playableGames()));
+    }
+
+    #[DataProvider('damagedOpenStates')]
+    public function testRefusesADamagedStateWithOpenGroups(string $path, mixed $value, string $message) : void {
+        self::assertRefused(self::change(self::openExample(), $path, $value), $message);
+    }
+
+    /**
+     * @return iterable<string,array{string,mixed,string}> what is changed in the saved example, and the refusal
+     */
+    public static function damagedOpenStates() : iterable {
+        yield 'a game of a group that is still open' => [
+            'games.19',
+            ['id' => 'end-1', 'group' => 'end', 'spots' => [0, 1], 'deciding' => false],
+            "games.19.group: group 'end' is open, it has no games before round 3 is finished.",
+        ];
+
+        yield 'a spot that nobody of an open group has' => [
+            'games.18.spots.1',
+            2,
+            'games.18.spots: a game needs two or more different spots from 0 to 1.',
+        ];
+
+        yield 'somebody missing in the rest' => [
+            'finishedRounds.0.moved.4.entrants',
+            ['a2', 'a4'],
+            'finishedRounds.0.moved.4.entrants: the rule moves 3 entrants, not 2.',
+        ];
+
+        yield 'another rule has somebody of the rest' => [
+            'finishedRounds.0.moved.4.entrants.0',
+            'a1',
+            'finishedRounds.0.moved.4.entrants: the rest is everyone whom no other rule took.',
+        ];
+
+        yield 'too few best across' => [
+            'finishedRounds.0.moved.3.entrants',
+            ['a3'],
+            'finishedRounds.0.moved.3.entrants: the rule moves 2 entrants, not 1.',
+        ];
+
+        yield 'a tie across groups within one group' => [
+            'finishedRounds.0.ties.0.entrants.1',
+            'a4',
+            'finishedRounds.0.ties.0.entrants: a tie across groups is between entrants of different groups.',
+        ];
+
+        yield 'a tie across groups with somebody unknown' => [
+            'finishedRounds.0.ties.0.entrants.1',
+            'gold',
+            "finishedRounds.0.ties.0.entrants.1: 'gold' has to be a different entrant of the groups that are compared.",
+        ];
+
+        yield 'an order across groups without its round' => [
+            'ordersByHand.0.round',
+            self::REMOVED,
+            'ordersByHand.0.round: is missing.',
+        ];
+
+        yield 'an order across groups of a round that has not started' => [
+            'ordersByHand.0.round',
+            3,
+            'ordersByHand.0.round: there is no started round with the index 3.',
+        ];
+
+        yield 'an order across groups of a round that compares nothing' => [
+            'ordersByHand.0.round',
+            1,
+            'ordersByHand.0.round: no rule compares across the groups of round 2.',
+        ];
+
+        yield 'an order across groups within one group' => [
+            'ordersByHand.0.entrants.1',
+            'b3',
+            'ordersByHand.0.entrants: an order across groups is of entrants of different groups.',
+        ];
+
+        yield 'an order across groups with somebody of another round' => [
+            'ordersByHand.0.entrants.1',
+            'silver',
+            "ordersByHand.0.entrants.1: 'silver' has to be a different entrant of the groups of round 1.",
+        ];
+
+        yield 'an order of a group that names a round' => [
+            'ordersByHand.0.group',
+            'A',
+            'ordersByHand.0.round: unknown key.',
+        ];
+
+        yield 'a column that no table has' => [
+            'rounds.2.groups.0.entrants.0.conditions.0.column',
+            'win',
+            "rounds.2.groups.0.entrants.0.conditions.0.column: a table has no column 'win'.",
+        ];
+
+        yield 'an unknown comparison' => [
+            'rounds.2.groups.0.entrants.0.conditions.0.comparison',
+            '>=',
+            "rounds.2.groups.0.entrants.0.conditions.0.comparison: there is no comparison '>='.",
+        ];
+
+        yield 'a condition with a typo' => [
+            'rounds.2.groups.0.entrants.0.conditions.0.vale',
+            2,
+            'rounds.2.groups.0.entrants.0.conditions.0.vale: unknown key.',
+        ];
+
+        yield 'no conditions' => [
+            'rounds.2.groups.0.entrants.0.conditions',
+            [],
+            "rounds.2.groups.0.entrants.0: A rule of group 'rest' needs at least one condition.",
+        ];
+
+        yield 'a rest of an unknown group' => [
+            'rounds.1.groups.3.entrants.0.from.1',
+            'C',
+            "rounds.1.groups.3.entrants.0.from.1: there is no group 'C' in an earlier round.",
         ];
     }
 
@@ -922,6 +1056,15 @@ final class SavingTest extends TestCase
     }
 
     /**
+     * In its third round, with a group that got its game from a condition and one that's still open.
+     *
+     * @return array<mixed>
+     */
+    private static function openExample() : array {
+        return self::example('state-version-1-open');
+    }
+
+    /**
      * After its first round was finished.
      *
      * @return array<mixed>
@@ -1067,6 +1210,10 @@ final class SavingTest extends TestCase
                 return new self($state->int('first'));
             }
 
+            public function fewestEntrants() : int {
+                return 2;
+            }
+
             public function games(int $spots, Randomizer $randomizer) : array {
                 $games = [];
                 for ($spot = $this->first; $spot < $spots - 1; ++$spot) {
@@ -1119,6 +1266,10 @@ final class SavingTest extends TestCase
                 return new self();
             }
 
+            public function fewestEntrants() : int {
+                return 2;
+            }
+
             public function games(int $spots, Randomizer $randomizer) : array {
                 return [[0, 1]];
             }
@@ -1140,6 +1291,10 @@ final class SavingTest extends TestCase
 
             public static function fromState(SavedState $state) : static {
                 return new self();
+            }
+
+            public function fewestEntrants() : int {
+                return 2;
             }
 
             public function games(int $spots, Randomizer $randomizer) : array {
@@ -1176,6 +1331,10 @@ final class SavingTest extends TestCase
                 ]);
             }
 
+            public function fewestEntrants() : int {
+                return 2;
+            }
+
             public function games(int $spots, Randomizer $randomizer) : array {
                 return [[0, 1]];
             }
@@ -1206,6 +1365,10 @@ final class SavingTest extends TestCase
                 return new self(
                     array_map(static fn (SavedState $game) : array => $game->ints('spots'), $state->maps('games'))
                 );
+            }
+
+            public function fewestEntrants() : int {
+                return 2;
             }
 
             public function games(int $spots, Randomizer $randomizer) : array {

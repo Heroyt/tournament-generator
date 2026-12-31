@@ -114,6 +114,15 @@ final readonly class SavedState
     }
 
     /**
+     * @return list<Group> the groups of earlier rounds whose ids are saved in the list at the key
+     */
+    public function groups(int|string $key) : array {
+        $list = $this->list($key);
+
+        return array_map($list->group(...), array_keys($list->data));
+    }
+
+    /**
      * The group whose id is saved at the key, in a round that has started.
      *
      * @internal

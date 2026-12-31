@@ -9,7 +9,7 @@ use TournamentGenerator\SavedState;
 use TournamentGenerator\TableRow;
 
 /**
- * More points rank higher.
+ * More points rank higher. Across groups it's more points per game.
  */
 final readonly class TotalPoints implements RankingRule
 {
@@ -26,6 +26,10 @@ final readonly class TotalPoints implements RankingRule
     }
 
     public function comparison(LevelEntrants $level) : Closure {
+        if ($level->acrossGroups) {
+            return new PointsPerGame()->comparison($level);
+        }
+
         return static fn (TableRow $a, TableRow $b) : int => $b->points <=> $a->points;
     }
 }

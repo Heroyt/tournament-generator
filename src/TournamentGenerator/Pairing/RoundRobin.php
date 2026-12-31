@@ -48,6 +48,10 @@ final readonly class RoundRobin implements Pairing
         return new self($state->int('passes'), $state->int('entrantsPerGame'));
     }
 
+    public function fewestEntrants() : int {
+        return $this->entrantsPerGame;
+    }
+
     public function games(int $spots, Randomizer $randomizer) : array {
         if ($spots < $this->entrantsPerGame) {
             throw new InvalidPlanException(

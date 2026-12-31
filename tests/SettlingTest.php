@@ -613,7 +613,7 @@ final class SettlingTest extends TestCase
     /**
      * @param list<OrderByHand> $orders
      *
-     * @return list<array{int|string,list<int|string>,string}>
+     * @return list<array{null|int|string,list<int|string>,string}>
      */
     private static function orders(array $orders) : array {
         return array_map(

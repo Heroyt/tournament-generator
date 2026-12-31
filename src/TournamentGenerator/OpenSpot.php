@@ -10,12 +10,17 @@ namespace TournamentGenerator;
  */
 final readonly class OpenSpot
 {
+    /** @var non-empty-list<Group> the groups the entrant can come from */
+    public array $from;
+
     /**
-     * @param Group    $from the group the entrant will come from
-     * @param null|int $rank the rank the entrant will have there, null if the rule doesn't go by rank
+     * @param Group|non-empty-list<Group> $from the group or groups the entrant can come from
+     * @param null|int                    $rank the rank the entrant will have there, null if the rule doesn't go by rank
      */
     public function __construct(
-        public Group $from,
+        Group|array $from,
         public ?int $rank = null,
-    ) {}
+    ) {
+        $this->from = $from instanceof Group ? [$from] : $from;
+    }
 }
