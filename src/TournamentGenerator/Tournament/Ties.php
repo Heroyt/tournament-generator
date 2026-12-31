@@ -1,0 +1,391 @@
+<?php
+
+declare(strict_types=1);
+
+namespace TournamentGenerator\Tournament;
+
+use TournamentGenerator\Category;
+use TournamentGenerator\Entrant;
+use TournamentGenerator\Exception\InvalidSettlementException;
+use TournamentGenerator\Game;
+use TournamentGenerator\Group;
+use TournamentGenerator\OpenSpot;
+use TournamentGenerator\OrderByHand;
+use TournamentGenerator\Progression\BestAcross;
+use TournamentGenerator\Table;
+use TournamentGenerator\Tables;
+
+/**
+ * Settling the ties of a tournament that no ranking rule could break: who is level, orders by hand and deciding games.
+ *
+ * @internal
+ */
+final readonly class Ties
+{
+    private TableBuilder $tables;
+
+    public function __construct(private State $state) {
+        $this->tables = new TableBuilder($state);
+    }
+
+    /**
+     * See Tournament::orderByHand().
+     *
+     * @param array<Entrant|int|string> $entrants
+     */
+    public function orderByHand(Group|Category|int|string|null $group, array $entrants, string $reason) : State {
+        $category = null;
+        if (null === $group || $group instanceof Category) {
+            if ($this->state->isOver()) {
+                throw new InvalidSettlementException("The tournament is over, its ties can't be settled anymore.");
+            }
+            $category = null === $group ? null : $this->state->plan->category($group);
+            $group = null;
+            $subject = 'Across groups';
+        } else {
+            $group = $this->state->group($group);
+            $this->refuseSettling($group);
+            $subject = sprintf('Group %s', var_export($group->id, true));
+        }
+        if ('' === trim($reason)) {
+            throw new InvalidSettlementException("{$subject}: an order by hand needs a reason.");
+        }
+        $round = null === $group ? $this->roundAcross($category, $entrants) : $this->state->plan->roundOf($group->id);
+        $ids = null === $group ? $this->membersOfRound($round, $entrants) : $this->membersOf($group, $entrants);
+        $chosen = array_map($this->state->plan->entrant(...), $ids);
+        $tie = null === $group ? $this->tieAcrossToSettle($round, $chosen) : $this->tieToSettle($group, $chosen);
+        $missing = array_values(
+            array_filter($tie, static fn (Entrant $entrant) : bool => !in_array($entrant, $chosen, true))
+        );
+        if ([] !== $missing) {
+            throw new InvalidSettlementException(
+                sprintf(
+                    '%s: an order by hand needs all who are level, also %s, not only %s.',
+                    $subject,
+                    self::named($missing),
+                    self::named($chosen),
+                )
+            );
+        }
+
+        $order = new OrderByHand($group?->id, $chosen, $reason, $ids, null === $group ? $round : null);
+        $orders = array_values(
+            array_filter($this->state->orders, static fn (OrderByHand $other) : bool => !$order->isOfSameEntrants($other))
+        );
+
+        return $this->state->with(orders: [...$orders, $order]);
+    }
+
+    /**
+     * @return list<OrderByHand> those that change nothing, as the results are now
+     */
+    public function ordersNotCounting() : array {
+        return array_values(
+            array_filter(
+                $this->state->orders,
+                function (OrderByHand $order) : bool {
+                    $ties = null === $order->group
+                        ? $this->tiesAcross((int) $order->round)
+                        : $this->tiesOf($this->state->group($order->group));
+
+                    return !array_any($ties, $order->isFor(...));
+                },
+            )
+        );
+    }
+
+    /**
+     * See Tournament::addDecidingGame().
+     *
+     * @param array<Entrant|int|string> $entrants
+     */
+    public function addDecidingGame(Group|int|string $group, array $entrants) : State {
+        $group = $this->state->group($group);
+        $this->refuseSettling($group);
+        $ids = $this->membersOf($group, $entrants);
+        $this->tieToSettle($group, array_map($this->state->plan->entrant(...), $ids));
+
+        $lineup = $this->state->lineups->byGroup[$group->id];
+        // Without a number that was kept, no game of the group was ever removed
+        $number = 1 + ($this->state->gameNumbers[$group->id] ?? max(
+            [0, ...array_map(static fn (Game $game) : int => $game->number(), $this->state->games($group))],
+        ));
+        $spots = array_map(static fn (int|string $id) : int => (int) array_search($id, $lineup, true), $ids);
+        $game = Game::at($this->state->plan, $group, $lineup, "{$group->id}-{$number}", $spots, deciding: true);
+        assert(null !== $game);
+
+        $gameNumbers = $this->state->gameNumbers;
+        $gameNumbers[$group->id] = $number;
+
+        return $this->state->with(games: new Schedule($this->state)->adding($game), gameNumbers: $gameNumbers);
+    }
+
+    /**
+     * See Tournament::removeDecidingGame().
+     */
+    public function removeDecidingGame(Game|string $game) : State {
+        $game = $this->state->game($game);
+        if (!$game->deciding) {
+            throw new InvalidSettlementException(
+                sprintf("Game %s isn't a deciding game, only those can be removed.", $game->id)
+            );
+        }
+        $this->refuseSettling($this->state->group($game->group));
+        if (isset($this->state->results[$game->id])) {
+            throw new InvalidSettlementException(
+                sprintf('Game %s has a result, which has to be removed first.', $game->id)
+            );
+        }
+
+        return $this->state->with(
+            games: array_values(array_filter($this->state->games, static fn (Game $other) : bool => $other !== $game)),
+        );
+    }
+
+    /**
+     * @return list<Game> the deciding games that change nothing
+     */
+    public function decidingGamesNotCounting() : array {
+        return array_values(
+            array_filter(
+                $this->state->games,
+                fn (Game $game) : bool => $game->deciding && !$this->isLevel($game, deciding: false),
+            )
+        );
+    }
+
+    /**
+     * Whether those who play in a deciding game are level, so that it can decide between them.
+     *
+     * @param bool $deciding whether other deciding games count for that
+     */
+    public function isLevel(Game $game, bool $deciding = true) : bool {
+        return null !== self::tieOf($this->tiesOf($this->state->group($game->group), $deciding), $game->entrants);
+    }
+
+    /**
+     * @return list<list<Entrant>> who is level in the group when it comes to settling, so without the orders by hand
+     */
+    private function tiesOf(Group $group, bool $deciding = true) : array {
+        return $this->tables->ofGroups([$group], byHand: false, deciding: $deciding)[$group->id]->ties();
+    }
+
+    /**
+     * Who is level across groups when it comes to settling, so without the orders by hand for them.
+     *
+     * @return list<list<Entrant>> the ties of everything the rules after the round compare across its groups
+     */
+    private function tiesAcross(int $round) : array {
+        $ties = [];
+        foreach ($this->state->plan->progressions->rulesAfter($round) as [, , $rule]) {
+            if (!$rule instanceof BestAcross) {
+                continue;
+            }
+            $rows = $rule->compared(
+                new Tables($this->tables->ofGroups($rule->from), fn (array $rows) : array => $this->tables->across($round, $rows, [])),
+            );
+            array_push($ties, ...new Table($rows)->ties());
+        }
+
+        return $ties;
+    }
+
+    /**
+     * @param list<list<Entrant>>     $ties
+     * @param array<Entrant|OpenSpot> $entrants
+     *
+     * @return null|list<Entrant> the tie that all of them are in, null if they aren't level
+     */
+    private static function tieOf(array $ties, array $entrants) : ?array {
+        return array_find(
+            $ties,
+            static fn (array $tie) : bool => array_all(
+                $entrants,
+                static fn (Entrant|OpenSpot $entrant) : bool => in_array($entrant, $tie, true),
+            ),
+        );
+    }
+
+    /**
+     * @param non-empty-list<Entrant> $entrants of the group
+     *
+     * @return list<Entrant> everyone who is level with them
+     */
+    private function tieToSettle(Group $group, array $entrants) : array {
+        return self::tieOf($this->tiesOf($group), $entrants) ?? throw new InvalidSettlementException(
+            sprintf("Group %s: %s aren't level.", var_export($group->id, true), self::named($entrants))
+        );
+    }
+
+    /**
+     * @param non-empty-list<Entrant> $entrants of different groups of the round
+     *
+     * @return list<Entrant> everyone who is level with them
+     */
+    private function tieAcrossToSettle(int $round, array $entrants) : array {
+        return self::tieOf($this->tiesAcross($round), $entrants) ?? throw new InvalidSettlementException(
+            sprintf("Across groups: %s aren't level.", self::named($entrants))
+        );
+    }
+
+    /**
+     * @param array<Entrant|int|string> $entrants two or more of the group, whose round has started
+     *
+     * @return non-empty-list<int|string> their ids as they were when the tournament started
+     */
+    private function membersOf(Group $group, array $entrants) : array {
+        return self::members(
+            $this->state->lineups->known($group->id),
+            $entrants,
+            sprintf('Group %s', var_export($group->id, true)),
+        );
+    }
+
+    /**
+     * @param array<Entrant|int|string> $entrants two or more of different groups of the round
+     *
+     * @return non-empty-list<int|string> their ids as they were when the tournament started
+     */
+    private function membersOfRound(int $round, array $entrants) : array {
+        return self::members($this->knownInRound($round), $entrants, ucfirst($this->state->plan->roundName($round)));
+    }
+
+    /**
+     * @return list<int|string> the ids of those who are known in the groups of the round
+     */
+    private function knownInRound(int $round) : array {
+        $known = [];
+        foreach ($this->state->plan->rounds[$round]->groups as $group) {
+            array_push($known, ...$this->state->lineups->known($group->id));
+        }
+
+        return $known;
+    }
+
+    /**
+     * The current round that an order across groups is for: the one of the category, the only one there is, or the one
+     * in which these entrants are level across groups.
+     *
+     * @param array<Entrant|int|string> $entrants
+     */
+    private function roundAcross(?Category $category, array $entrants) : int {
+        if (null !== $category) {
+            return $this->state->currentOf($category) ?? throw new InvalidSettlementException(
+                sprintf("Across groups: category %s has no round that's being played.", var_export($category->id, true))
+            );
+        }
+        if (1 === count($this->state->current)) {
+            return $this->state->current[0];
+        }
+        $level = array_values(
+            array_filter($this->state->current, fn (int $round) : bool => $this->isLevelAcross($round, $entrants))
+        );
+        if (1 === count($level)) {
+            return $level[0];
+        }
+        $names = self::named($entrants);
+
+        throw new InvalidSettlementException(
+            [] === $level
+                ? "Across groups: {$names} aren't level in any round that's being played."
+                : sprintf(
+                    'Across groups: %s are level in several categories, name one of them in place of the group: %s.',
+                    $names,
+                    implode(' or ', array_map(
+                        fn (int $round) : string => var_export($this->state->plan->categoryOfRound($round)?->id, true),
+                        $level,
+                    )),
+                )
+        );
+    }
+
+    /**
+     * @param array<Entrant|int|string> $entrants
+     */
+    private function isLevelAcross(int $round, array $entrants) : bool {
+        $known = $this->knownInRound($round);
+        $chosen = [];
+        foreach ($entrants as $entrant) {
+            $id = self::idAmong($known, $entrant);
+            if (null === $id) {
+                return false;
+            }
+            $chosen[] = $this->state->plan->entrant($id);
+        }
+
+        return null !== self::tieOf($this->tiesAcross($round), $chosen);
+    }
+
+    /**
+     * @param list<int|string> $known
+     *
+     * @return null|int|string the id among the known ones of the given entrant, null if it isn't there
+     */
+    private static function idAmong(array $known, Entrant|int|string $entrant) : int|string|null {
+        // As in the whole library, 7 and "7" are the same id
+        $given = (string) ($entrant instanceof Entrant ? $entrant->id() : $entrant);
+
+        return array_find($known, static fn (int|string $id) : bool => (string) $id === $given);
+    }
+
+    /**
+     * @param list<int|string>          $known    those who can be named
+     * @param array<Entrant|int|string> $entrants two or more of them
+     * @param string                    $where    what has them, for the messages
+     *
+     * @return non-empty-list<int|string> their ids as they were when the tournament started
+     */
+    private static function members(array $known, array $entrants, string $where) : array {
+        $ids = [];
+        foreach ($entrants as $entrant) {
+            $id = self::idAmong($known, $entrant) ?? throw new InvalidSettlementException(
+                sprintf(
+                    '%s has no entrant %s.',
+                    $where,
+                    var_export((string) ($entrant instanceof Entrant ? $entrant->id() : $entrant), true),
+                )
+            );
+            if (in_array($id, $ids, true)) {
+                throw new InvalidSettlementException(
+                    sprintf('%s: the entrant %s is named twice.', $where, var_export($id, true))
+                );
+            }
+            $ids[] = $id;
+        }
+        if (count($ids) < 2) {
+            throw new InvalidSettlementException(
+                sprintf('%s: it takes two or more entrants, not %d.', $where, count($ids))
+            );
+        }
+
+        return $ids;
+    }
+
+    /**
+     * @param array<Entrant|int|string> $entrants
+     */
+    private static function named(array $entrants) : string {
+        return implode(' and ', array_map(
+            static fn (Entrant|int|string $entrant) : string => var_export($entrant instanceof Entrant ? $entrant->id() : $entrant, true),
+            $entrants,
+        ));
+    }
+
+    private function refuseSettling(Group $group) : void {
+        $round = $this->state->plan->roundOf($group->id);
+        if (in_array($round, $this->state->current, true)) {
+            return;
+        }
+        $name = var_export($group->id, true);
+
+        throw new InvalidSettlementException(
+            isset($this->state->finished[$round])
+                ? sprintf(
+                    "Group %s is in %s, which is finished: its ties can't be settled anymore.",
+                    $name,
+                    $this->state->plan->roundName($round),
+                )
+                : "Group {$name} is in {$this->state->notStarted($round)}"
+        );
+    }
+}

@@ -23,6 +23,9 @@ use TournamentGenerator\TableRow;
  */
 final readonly class Ranker
 {
+    /** @var array<int,int> the spot of every entrant, by its object */
+    private array $spotOf;
+
     /** Whether the entrants are of several groups, which can differ in size */
     public bool $acrossGroups;
 
@@ -54,6 +57,11 @@ final readonly class Ranker
         private ?Closure $progress = null,
         private array $standings = [],
     ) {
+        $spotOf = [];
+        foreach ($entrants as $spot => $entrant) {
+            $spotOf[spl_object_id($entrant)] = $spot;
+        }
+        $this->spotOf = $spotOf;
         $this->acrossGroups = [] !== $groupOf;
         $lowest = array_filter($groups, static fn (Group $group) : bool => $group->lowestScoreWins);
         $this->lowestScoreWins = match (count($lowest)) {
@@ -112,10 +120,6 @@ final readonly class Ranker
      */
     public function count(array $games) : array {
         $played = $wins = $seconds = $thirds = $draws = $losses = $points = $score = array_fill(0, count($this->entrants), 0);
-        $indexOf = [];
-        foreach ($this->entrants as $i => $entrant) {
-            $indexOf[spl_object_id($entrant)] = $i;
-        }
         foreach ($games as $game) {
             $result = $this->results[$game->id];
             // A recorded result has a position for everyone
@@ -125,7 +129,7 @@ final readonly class Ranker
             $size = count($game->spots);
             foreach ($game->entrants as $i => $entrant) {
                 // A played game has no open spot
-                $spot = $indexOf[spl_object_id($entrant)];
+                $spot = $this->spotOf[spl_object_id($entrant)];
                 $single = $result->results[$i];
                 $position = (int) $single->position;
                 ++$played[$spot];
@@ -166,7 +170,7 @@ final readonly class Ranker
     }
 
     public function lot(Entrant $entrant) : string {
-        $spot = (int) array_search($entrant, $this->entrants, true);
+        $spot = $this->spotOf[spl_object_id($entrant)];
 
         // In the table of a group there is only that one, by whose id it's kept
         $group = $this->groupOf[$spot] ?? array_key_first($this->groups);
@@ -184,7 +188,7 @@ final readonly class Ranker
         $progress = null === $this->progress ? [] : ($this->progress)();
 
         return array_map(
-            fn (TableRow $row) : int => $progress[(int) array_search($row->entrant, $this->entrants, true)] ?? 0,
+            fn (TableRow $row) : int => $progress[$this->spotOf[spl_object_id($row->entrant)]] ?? 0,
             $rows,
         );
     }

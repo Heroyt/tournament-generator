@@ -1,0 +1,280 @@
+<?php
+
+declare(strict_types=1);
+
+namespace TournamentGenerator\Tournament;
+
+use TournamentGenerator\Category;
+use TournamentGenerator\Entrant;
+use TournamentGenerator\Exception\InvalidStateException;
+use TournamentGenerator\FinishedRound;
+use TournamentGenerator\Game;
+use TournamentGenerator\OrderByHand;
+use TournamentGenerator\Plan;
+use TournamentGenerator\Result;
+use TournamentGenerator\Rule;
+use TournamentGenerator\Rules;
+use TournamentGenerator\SavedState;
+
+/**
+ * The saved state of a tournament: what it looks like and what makes it damaged.
+ *
+ * @internal
+ */
+final readonly class SavedTournament
+{
+    /** The version of the saved state */
+    private const int VERSION = 1;
+
+    /**
+     * @return array<string,mixed> see Tournament::toState()
+     */
+    public static function write(State $state) : array {
+        $games = $results = $finished = [];
+        foreach ($state->games as $game) {
+            $games[] = $game->toState();
+            if (isset($state->results[$game->id])) {
+                $results[] = $state->results[$game->id]->toState($game);
+            }
+        }
+        foreach ($state->finished as $round => $done) {
+            $finished[] = $done->toState($state->plan, $round);
+        }
+        $gameNumbers = [];
+        foreach ($state->gameNumbers as $group => $last) {
+            $gameNumbers[] = ['group' => $state->plan->groups[$group]->id, 'last' => $last];
+        }
+
+        return new Rules()->plain([
+            'version' => self::VERSION,
+            'seed'    => $state->seed,
+            ...$state->plan->toState(),
+            'games'          => $games,
+            'gameNumbers'    => $gameNumbers,
+            'results'        => $results,
+            'ordersByHand'   => array_map(static fn (OrderByHand $order) : array => $order->toState(), $state->orders),
+            'finishedRounds' => $finished,
+        ]);
+    }
+
+    /**
+     * See Tournament::fromState().
+     *
+     * @param array<mixed>              $data
+     * @param array<class-string<Rule>> $rules
+     * @param array<Entrant>            $entrants
+     */
+    public static function read(array $data, array $rules, array $entrants) : State {
+        $objects = [];
+        foreach ($entrants as $entrant) {
+            $id = $entrant->id();
+            if (isset($objects[$id])) {
+                throw new InvalidStateException(
+                    sprintf('Two of the passed entrants have the id %s.', var_export($id, true))
+                );
+            }
+            $objects[$id] = $entrant;
+        }
+
+        $saved = new SavedState($data, new Rules($rules));
+        $version = $saved->value('version');
+        if (self::VERSION !== $version) {
+            throw $saved->invalid(
+                sprintf(
+                    'the state has version %s, but this library only reads version %d.',
+                    is_scalar($version) ? var_export($version, true) : get_debug_type($version),
+                    self::VERSION,
+                ),
+                'version',
+            );
+        }
+        $saved->only(
+            'version',
+            'seed',
+            'gameOrder',
+            'rankingRules',
+            ...($saved->has('categories') ? ['parallelCategories', 'categories'] : ['rounds']),
+            ...['games',
+                'gameNumbers',
+                'results',
+                'ordersByHand',
+                'finishedRounds'],
+        );
+        $seed = $saved->int('seed');
+        $plan = Plan::fromState($saved, $objects);
+
+        $finished = [];
+        foreach ($saved->maps('finishedRounds') as $entry) {
+            $round = self::finishedRound($entry, $plan, $finished);
+            $finished[$round] = FinishedRound::fromState($entry, $plan, $round, $finished);
+        }
+        $lineups = new Lineups($plan, $plan->progressions->lineups($finished));
+
+        $games = self::games($saved, $plan, $lineups, $finished);
+        $gameNumbers = self::gameNumbers($saved, $plan, $games, $finished);
+        $results = self::results($saved, $plan, $lineups, $games, $finished);
+
+        $orders = [];
+        foreach ($saved->maps('ordersByHand') as $entry) {
+            $order = OrderByHand::fromState($entry, $plan, $lineups->byGroup, $finished);
+            if (array_any($orders, $order->isOfSameEntrants(...))) {
+                throw $entry->invalid('the state already has an order of these entrants.', 'entrants');
+            }
+            $orders[] = $order;
+        }
+
+        return new State($plan, $seed, $lineups, array_values($games), $results, $finished, $orders, $gameNumbers);
+    }
+
+    /**
+     * The round that the next saved one of the finished rounds belongs to.
+     *
+     * @param array<int,FinishedRound> $finished those before it
+     */
+    private static function finishedRound(SavedState $state, Plan $plan, array $finished) : int {
+        if ([] === $plan->categories) {
+            return count($finished) < count($plan->rounds)
+                ? count($finished)
+                : throw $state->invalid(sprintf('the plan has only %d rounds.', count($finished)));
+        }
+        $id = $state->id('category');
+        $category = array_find($plan->categories, static fn (Category $category) : bool => $category->id === $id)
+            ?? throw $state->invalid(sprintf('the plan has no category %s.', var_export($id, true)), 'category');
+        $rounds = $plan->roundsOf($category);
+        $round = array_find($rounds, static fn (int $round) : bool => !isset($finished[$round]))
+            ?? throw $state->invalid(
+                sprintf('category %s has only %d rounds.', var_export($id, true), count($rounds)),
+                'category',
+            );
+        if (!$plan->hasStarted($round, $finished)) {
+            throw $state->invalid(
+                sprintf(
+                    "%s can't be finished before %s.",
+                    $plan->roundName($round),
+                    $plan->roundName($plan->blockingRound($round, $finished)),
+                ),
+                'category',
+            );
+        }
+
+        return $round;
+    }
+
+    /**
+     * @param array<int,FinishedRound> $finished
+     *
+     * @return array<Game> by id, in their order
+     */
+    private static function games(SavedState $saved, Plan $plan, Lineups $lineups, array $finished) : array {
+        $games = [];
+        foreach ($saved->maps('games') as $entry) {
+            $game = Game::fromState($entry, $plan, $lineups->byGroup, $finished);
+            if (isset($games[$game->id])) {
+                throw $entry->invalid(sprintf('the state already has a game %s.', var_export($game->id, true)), 'id');
+            }
+            if ($game->deciding) {
+                $entry->startedGroup('group', $plan, $finished);
+            }
+            $games[$game->id] = $game;
+        }
+
+        return $games;
+    }
+
+    /**
+     * @param array<Game>              $games    the saved ones, by id
+     * @param array<int,FinishedRound> $finished
+     *
+     * @return array<int> the highest number a game ever had, by the id of the group
+     */
+    private static function gameNumbers(SavedState $saved, Plan $plan, array $games, array $finished) : array {
+        $highest = [];
+        foreach ($games as $game) {
+            $highest[$game->group] = max($highest[$game->group] ?? 1, $game->number());
+        }
+        $numbers = [];
+        foreach ($saved->maps('gameNumbers') as $entry) {
+            $entry->only('group', 'last');
+            $group = $entry->startedGroup('group', $plan, $finished);
+            if (isset($numbers[$group->id])) {
+                throw $entry->invalid(
+                    sprintf('the state already has a number of group %s.', var_export($group->id, true)),
+                    'group',
+                );
+            }
+            $least = $highest[$group->id] ?? 1;
+            $last = $entry->int('last');
+            if ($last < $least || $last > 999_999_999) {
+                throw $entry->invalid(
+                    sprintf(
+                        'the last number of a game of group %s is from %d to 999999999, not %d.',
+                        var_export($group->id, true),
+                        $least,
+                        $last,
+                    ),
+                    'last',
+                );
+            }
+            $numbers[$group->id] = $last;
+        }
+
+        foreach ($games as $game) {
+            if ($game->deciding && !isset($numbers[$game->group])) {
+                throw $saved->invalid(
+                    sprintf('game %s is a deciding one, but the number of its group is missing.', $game->id),
+                    'gameNumbers',
+                );
+            }
+        }
+
+        return $numbers;
+    }
+
+    /**
+     * The saved results. Every game of a finished round has to have one.
+     *
+     * @param array<Game>              $games    the saved ones, by id
+     * @param array<int,FinishedRound> $finished
+     *
+     * @return array<string,Result> by the id of the game
+     */
+    private static function results(SavedState $saved, Plan $plan, Lineups $lineups, array $games, array $finished) : array {
+        $results = [];
+        foreach ($saved->maps('results') as $entry) {
+            $id = $entry->string('game');
+            $game = $games[$id]
+                ?? throw $entry->invalid(sprintf('the state has no game %s.', var_export($id, true)), 'game');
+            if (isset($results[$id])) {
+                throw $entry->invalid(
+                    sprintf('the state already has a result of game %s.', var_export($id, true)),
+                    'game',
+                );
+            }
+            $round = $plan->roundOf($game->group);
+            if (!$plan->hasStarted($round, $finished)) {
+                throw $entry->invalid(
+                    sprintf("game %s is in %s, which hasn't started.", var_export($id, true), $plan->roundName($round)),
+                    'game',
+                );
+            }
+            $results[$id] = Result::fromState(
+                $entry,
+                $game,
+                $lineups->identified($game),
+                $plan->groups[$game->group]->lowestScoreWins,
+            );
+        }
+
+        foreach ($games as $game) {
+            $round = $plan->roundOf($game->group);
+            if (isset($finished[$round]) && !isset($results[$game->id])) {
+                throw $saved->invalid(
+                    sprintf('%s is finished, but game %s has no result.', $plan->roundName($round), var_export($game->id, true)),
+                    'finishedRounds',
+                );
+            }
+        }
+
+        return $results;
+    }
+}

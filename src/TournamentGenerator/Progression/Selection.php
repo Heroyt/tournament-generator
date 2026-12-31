@@ -9,12 +9,12 @@ use TournamentGenerator\Entrant;
 use TournamentGenerator\Exception\CannotFinishRoundException;
 use TournamentGenerator\FinishedRound;
 use TournamentGenerator\Group;
-use TournamentGenerator\OpenSpot;
 use TournamentGenerator\Plan;
 use TournamentGenerator\Table;
 use TournamentGenerator\TableRow;
 use TournamentGenerator\Tables;
 use TournamentGenerator\Tie;
+use TournamentGenerator\Tournament\Lineups;
 
 /**
  * Lets the rules of a round select, its games must all be played.
@@ -33,9 +33,6 @@ final readonly class Selection
     /** @var array<int,FinishedRound> */
     private array $previous;
 
-    /** @var array<list<int|OpenSpot|string>> who has each spot, by the id of the group */
-    private array $lineups;
-
     /** @var array<Group> the source groups of all rules, by id */
     private array $sources;
 
@@ -50,37 +47,35 @@ final readonly class Selection
     private array $idOf;
 
     /**
-     * @param Closure(Group):Table                   $table    of a group
+     * @param Lineups                                $lineups  who has each spot before the round is finished
+     * @param Closure(array<Group>):array<Table>     $tables   of groups, by id
      * @param Closure(list<TableRow>):list<TableRow> $across   ranks rows of different groups of the round
      * @param array<int,FinishedRound>               $previous the rounds finished before, by their index
      */
     public function __construct(
         private Plan $plan,
         private int $round,
-        Closure $table,
+        private Lineups $lineups,
+        Closure $tables,
         private Closure $across,
         array $previous,
     ) {
         $this->previous = $previous;
-        $this->lineups = $plan->progressions->lineups($previous);
         $this->rules = $plan->progressions->rulesAfter($round);
-        $sources = $tables = $idOf = [];
+        $sources = $idOf = [];
         foreach ($this->rules as [, , $rule]) {
             foreach ($rule->sources() as $source) {
                 if (isset($sources[$source->id])) {
                     continue;
                 }
                 $sources[$source->id] = $source;
-                $tables[$source->id] = $table($source);
-                foreach ($this->lineups[$source->id] as $id) {
-                    if (!$id instanceof OpenSpot) {
-                        $idOf[spl_object_id($plan->entrant($id))] = $id;
-                    }
+                foreach ($lineups->known($source->id) as $id) {
+                    $idOf[spl_object_id($plan->entrant($id))] = $id;
                 }
             }
         }
         $this->sources = $sources;
-        $this->tables = $tables;
+        $this->tables = $tables($sources);
         $this->idOf = $idOf;
     }
 
@@ -188,10 +183,8 @@ final readonly class Selection
         [$group, $entry, $rule] = $this->rules[$n];
         $allowed = [];
         foreach ($rule->sources() as $source) {
-            foreach ($this->lineups[$source->id] as $id) {
-                if (!$id instanceof OpenSpot) {
-                    $allowed[$id] = $id;
-                }
+            foreach ($this->lineups->known($source->id) as $id) {
+                $allowed[$id] = $id;
             }
         }
 
