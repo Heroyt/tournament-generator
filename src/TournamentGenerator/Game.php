@@ -15,13 +15,25 @@ final readonly class Game
      * @param int|string             $group    id of the group
      * @param list<Entrant|OpenSpot> $entrants who meet, with an open spot where nobody is known yet
      * @param list<int>              $spots    the spots of the group that meet, in the order of the entrants
+     * @param bool                   $deciding whether it was added to settle a tie: it only orders those who are level,
+     *                                         and counts for nothing else
      */
     public function __construct(
         public string $id,
         public int|string $group,
         public array $entrants,
         public array $spots,
+        public bool $deciding = false,
     ) {}
+
+    /**
+     * @internal
+     *
+     * @return int the number of the game in its group, the end of its id
+     */
+    public function number() : int {
+        return (int) substr($this->id, (int) strrpos($this->id, '-') + 1);
+    }
 
     /**
      * Whether there's no open spot in the game anymore.
@@ -44,7 +56,14 @@ final readonly class Game
      *
      * @throws InvalidPlanException if the group has no points for a game of so many entrants
      */
-    public static function at(Plan $plan, Group $group, array $lineup, string $id, array $spots) : ?self {
+    public static function at(
+        Plan $plan,
+        Group $group,
+        array $lineup,
+        string $id,
+        array $spots,
+        bool $deciding = false,
+    ) : ?self {
         if (count($spots) < 2 || count(array_unique($spots)) < count($spots)) {
             return null;
         }
@@ -64,7 +83,7 @@ final readonly class Game
             );
         }
 
-        return new self($id, $group->id, $plan->entrantsAt($lineup, $spots), $spots);
+        return new self($id, $group->id, $plan->entrantsAt($lineup, $spots), $spots, $deciding);
     }
 
     /**
@@ -75,7 +94,7 @@ final readonly class Game
      * @return array<string,mixed>
      */
     public function toState() : array {
-        return ['id' => $this->id, 'group' => $this->group, 'spots' => $this->spots];
+        return ['id' => $this->id, 'group' => $this->group, 'spots' => $this->spots, 'deciding' => $this->deciding];
     }
 
     /**
@@ -84,7 +103,7 @@ final readonly class Game
      * @param array<list<int|OpenSpot|string>> $lineups who has each spot, by the id of the group
      */
     public static function fromState(SavedState $state, Plan $plan, array $lineups) : self {
-        $state->only('id', 'group', 'spots');
+        $state->only('id', 'group', 'spots', 'deciding');
         $id = $state->string('id');
         $groupId = $state->id('group');
         $group = $plan->groups[$groupId] ?? null;
@@ -92,11 +111,20 @@ final readonly class Game
         if ($group?->id !== $groupId) {
             throw $state->invalid(sprintf('the plan has no group %s.', var_export($groupId, true)), 'group');
         }
+        // New games are numbered after the others, so the number has to be readable
+        $prefix = "{$groupId}-";
+        if (!str_starts_with($id, $prefix) || 1 !== preg_match('/^[1-9][0-9]{0,8}$/D', substr($id, strlen($prefix)))) {
+            throw $state->invalid(
+                sprintf('a game of group %s has an id like %s.', var_export($groupId, true), var_export("{$prefix}1", true)),
+                'id',
+            );
+        }
 
         $spots = $state->ints('spots');
+        $deciding = $state->bool('deciding');
 
         try {
-            $game = self::at($plan, $group, $lineups[$groupId], $id, $spots);
+            $game = self::at($plan, $group, $lineups[$groupId], $id, $spots, $deciding);
         } catch (InvalidPlanException $e) {
             throw $state->invalid($e->getMessage(), 'spots', $e);
         }

@@ -13,11 +13,15 @@ final readonly class TableRow
      * draw, a position held alone is a win if it's first, a loss if it's last or below third, and otherwise a second
      * or third.
      *
-     * @param int              $rank        level entrants share it, the ranks they fill after that are left out
-     * @param int              $games       how many games the entrant has played
-     * @param int              $score       sum of the scores, games without scores add nothing
-     * @param null|RankingRule $separatedBy the ranking rule that put this row below the one above, null for the first
-     *                                      row and for one that's level with the row above
+     * @param int                                        $rank        level entrants share it, the ranks they fill after
+     *                                                                that are left out
+     * @param int                                        $games       how many games the entrant has played, without the
+     *                                                                deciding ones
+     * @param int                                        $score       sum of the scores, games without scores add nothing
+     * @param null|DecidingGames|OrderByHand|RankingRule $separatedBy what put this row below the one above: a ranking
+     *                                                                rule, deciding games or an order by hand; null for
+     *                                                                the first row and for one that's level with the
+     *                                                                row above
      */
     public function __construct(
         public Entrant $entrant,
@@ -30,7 +34,7 @@ final readonly class TableRow
         public int $losses,
         public int $points,
         public int $score,
-        public ?RankingRule $separatedBy = null,
+        public DecidingGames|OrderByHand|RankingRule|null $separatedBy = null,
     ) {}
 
     /**
@@ -38,7 +42,7 @@ final readonly class TableRow
      *
      * @return self the same counts at this place of a table
      */
-    public function ranked(int $rank, ?RankingRule $separatedBy) : self {
+    public function ranked(int $rank, DecidingGames|OrderByHand|RankingRule|null $separatedBy) : self {
         return new self(
             $this->entrant,
             $rank,

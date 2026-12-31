@@ -10,9 +10,11 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Random\Engine\Mt19937;
 use Random\Randomizer;
+use TournamentGenerator\DecidingGames;
 use TournamentGenerator\Entrant;
 use TournamentGenerator\Exception\TournamentException;
 use TournamentGenerator\Group;
+use TournamentGenerator\OrderByHand;
 use TournamentGenerator\Pairing\RoundRobin;
 use TournamentGenerator\Plan;
 use TournamentGenerator\Points;
@@ -473,14 +475,14 @@ final class RankingTest extends TestCase
     }
 
     /**
-     * @return list<null|class-string<RankingRule>>
+     * @return list<null|class-string<DecidingGames|OrderByHand|RankingRule>>
      */
     private static function separators(Table $table) : array {
         return array_map(self::separator(...), $table->rows);
     }
 
     /**
-     * @return null|class-string<RankingRule>
+     * @return null|class-string<DecidingGames|OrderByHand|RankingRule>
      */
     private static function separator(TableRow $row) : ?string {
         return null === $row->separatedBy ? null : $row->separatedBy::class;

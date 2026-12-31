@@ -4,15 +4,19 @@ declare(strict_types=1);
 
 namespace TournamentGenerator\Ranking;
 
+use Closure;
+use TournamentGenerator\DecidingGames;
 use TournamentGenerator\Entrant;
 use TournamentGenerator\Game;
 use TournamentGenerator\Group;
+use TournamentGenerator\OrderByHand;
 use TournamentGenerator\Result;
 use TournamentGenerator\SingleResult;
 use TournamentGenerator\TableRow;
 
 /**
- * Makes the rows of a table of a group: counts the results and ranks the entrants by ranking rules.
+ * Makes the rows of a table of a group: counts the results, ranks the entrants by ranking rules and then applies what
+ * settles the ties that are left.
  *
  * @internal
  */
@@ -21,8 +25,9 @@ final readonly class Ranker
     /**
      * @param list<Entrant>        $entrants by spot of the group, which is the order of their seeding
      * @param list<int|string>     $ids      their ids as they were when the tournament started
-     * @param list<Game>           $games    the played games of the group
+     * @param list<Game>           $games    the played games of the group, without the deciding ones
      * @param array<string,Result> $results  by the id of the game, at least those of the played games
+     * @param list<Game>           $deciding the played deciding games of the group
      */
     public function __construct(
         public Group $group,
@@ -31,24 +36,31 @@ final readonly class Ranker
         private array $ids,
         public array $games,
         public array $results,
+        private array $deciding = [],
     ) {}
 
     /**
      * @param list<RankingRule> $rules
+     * @param list<OrderByHand> $orders of the group
      *
      * @return list<TableRow> best first, level entrants in the order of their seeding
      */
-    public function rows(array $rules) : array {
+    public function rows(array $rules, array $orders = []) : array {
         $rows = $this->count($this->games);
         foreach ($rules as $rule) {
-            $levels = [];
-            foreach ($rows as $row) {
-                $levels[$row->rank][] = $row;
-            }
-            $rows = [];
-            foreach ($levels as $level) {
-                array_push($rows, ...$this->separate($level, $rule));
-            }
+            $rows = $this->separateAll(
+                $rows,
+                fn (array $level) : Closure => $rule->comparison(new LevelEntrants($level, $this)),
+                $rule,
+            );
+        }
+        if ([] !== $this->deciding) {
+            // A ranker of its own, so that no ranking rule ever sees a deciding game
+            $decider = new self($this->group, $this->seed, $this->entrants, $this->ids, $this->deciding, $this->results);
+            $rows = $this->separateAll($rows, $decider->byDecidingGames(...), new DecidingGames());
+        }
+        foreach ($orders as $order) {
+            $rows = $this->separateAll($rows, $order->comparison(...), $order);
         }
 
         return $rows;
@@ -115,15 +127,57 @@ final readonly class Ranker
     }
 
     /**
-     * @param non-empty-list<TableRow> $level rows that share a rank, in the order of their seeding
+     * The direct encounter in the deciding games, once everyone who is level has played in one of them: until then
+     * nothing is decided between those who have and those who haven't.
      *
-     * @return list<TableRow> the same, those whom the rule separates with ranks of their own
+     * @param non-empty-list<TableRow> $level
+     *
+     * @return Closure(TableRow,TableRow):int
      */
-    private function separate(array $level, RankingRule $rule) : array {
+    private function byDecidingGames(array $level) : Closure {
+        $among = new LevelEntrants($level, $this);
+        $played = [];
+        foreach ($among->games() as $game) {
+            foreach ($game->spots as $spot) {
+                $played[$spot] = true;
+            }
+        }
+
+        return count($played) < count($level) ? static fn () : int => 0 : new DirectEncounter()->comparison($among);
+    }
+
+    /**
+     * @param list<TableRow>                                                     $rows
+     * @param Closure(non-empty-list<TableRow>):(Closure(TableRow,TableRow):int) $comparisonOf
+     *
+     * @return list<TableRow> with everyone separated who can be, rank by rank
+     */
+    private function separateAll(array $rows, Closure $comparisonOf, DecidingGames|OrderByHand|RankingRule $by) : array {
+        $levels = [];
+        foreach ($rows as $row) {
+            $levels[$row->rank][] = $row;
+        }
+        $rows = [];
+        foreach ($levels as $level) {
+            array_push($rows, ...$this->separate($level, $comparisonOf, $by));
+        }
+
+        return $rows;
+    }
+
+    /**
+     * @param non-empty-list<TableRow>                                           $level        rows that share a rank, in
+     *                                                                                         the order of their seeding
+     * @param Closure(non-empty-list<TableRow>):(Closure(TableRow,TableRow):int) $comparisonOf how to compare them
+     * @param DecidingGames|OrderByHand|RankingRule                              $by           what the comparison is of
+     *
+     * @return list<TableRow> the same, those who are separated with ranks of their own
+     */
+    private function separate(array $level, Closure $comparisonOf, DecidingGames|OrderByHand|RankingRule $by) : array {
         if (1 === count($level)) {
             return $level;
         }
-        $compare = $rule->comparison(new LevelEntrants($level, $this));
+        $compare = $comparisonOf($level);
         $sorted = $level;
         // The sort is stable, so those who stay level keep the order of their seeding
         usort($sorted, $compare);
@@ -144,11 +198,11 @@ final readonly class Ranker
         foreach ($parts as $part) {
             $rank = $level[0]->rank + count($rows);
             // The first part keeps what separated the whole level from the row above
-            $part[0] = $part[0]->ranked($rank, [] === $rows ? $level[0]->separatedBy : $rule);
+            $part[0] = $part[0]->ranked($rank, [] === $rows ? $level[0]->separatedBy : $by);
             for ($i = 1; $i < count($part); ++$i) {
                 $part[$i] = $part[$i]->ranked($rank, null);
             }
-            array_push($rows, ...$this->separate($part, $rule));
+            array_push($rows, ...$this->separate($part, $comparisonOf, $by));
         }
 
         return $rows;

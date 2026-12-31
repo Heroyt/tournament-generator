@@ -17,6 +17,7 @@ use TournamentGenerator\Game;
 use TournamentGenerator\Group;
 use TournamentGenerator\Order\GameOrder;
 use TournamentGenerator\Order\GroupAfterGroup;
+use TournamentGenerator\OrderByHand;
 use TournamentGenerator\Pairing\GamesPerEntrant;
 use TournamentGenerator\Pairing\Pairing;
 use TournamentGenerator\Pairing\RoundRobin;
@@ -120,6 +121,122 @@ final class SavingTest extends TestCase
         }
 
         self::assertTrue($tournament->finishRound()->isOver());
+    }
+
+    public function testTheSavedExampleWithSettledTiesLoads() : void {
+        $tournament = Tournament::fromState(self::settledExample());
+
+        $table = $tournament->table('A');
+        self::assertSame([['blue', 1, 4, 7], ['red', 2, 4, 7], ['gold', 3, 0, 2]], self::standing($table));
+        self::assertInstanceOf(OrderByHand::class, $table->rows[1]->separatedBy);
+        self::assertSame('Blue had the longer way.', $table->rows[1]->separatedBy->reason);
+        // The one of group 7 is kept although the two aren't level anymore
+        self::assertSame([[22, 1, 3, 3], ['23', 2, 0, 1]], self::standing($tournament->table(7)));
+        self::assertSame(
+            ['Decided by a coin.'],
+            array_column($tournament->ordersByHandNotCounting(), 'reason'),
+        );
+        self::assertSame(['7-3'], self::ids($tournament->decidingGamesNotCounting()));
+        self::assertSame(['A-6', '7-3'], self::ids($tournament->playableGames()));
+    }
+
+    public function testTheSavedExampleWithSettledTiesIsSavedAgainUnchanged() : void {
+        self::assertSame(self::settledExample(), Tournament::fromState(self::settledExample())->toState());
+    }
+
+    public function testALoadedTournamentWithSettledTiesGoesOn() : void {
+        $tournament = Tournament::fromState(self::settledExample());
+
+        // The removed number 5 stays free, and so does the last one
+        self::assertSame(
+            ['A-1', '7-1', 'A-2', 'A-3', 'A-4', 'A-6', '7-3', 'A-7'],
+            self::ids($tournament->addDecidingGame('A', ['red', 'blue'])->games()),
+        );
+        $finished = $tournament->removeDecidingGame('A-6')->finishRound();
+        self::assertTrue($finished->isOver());
+        self::assertSame(['A-1', '7-1', 'A-2', 'A-3', 'A-4'], self::ids($finished->games()));
+        self::assertSame([], $finished->tiesDecidedBySeeding());
+    }
+
+    #[DataProvider('damagedSettlements')]
+    public function testRefusesADamagedSettlement(string $path, mixed $value, string $message) : void {
+        self::assertRefused(self::change(self::settledExample(), $path, $value), $message);
+    }
+
+    /**
+     * @return iterable<string,array{string,mixed,string}> what is changed in the saved example, and the refusal
+     */
+    public static function damagedSettlements() : iterable {
+        yield 'no orders by hand' => ['ordersByHand', self::REMOVED, 'ordersByHand: is missing.'];
+
+        yield 'no game numbers' => ['gameNumbers', self::REMOVED, 'gameNumbers: is missing.'];
+
+        yield 'a game that does not say whether it decides' => ['games.0.deciding', self::REMOVED, 'games.0.deciding: is missing.'];
+
+        yield 'a game id of another group' => ['games.4.id', '7-4', "games.4.id: a game of group 'A' has an id like 'A-1'."];
+
+        yield 'a game id without a number' => ['games.4.id', 'A-x', "games.4.id: a game of group 'A' has an id like 'A-1'."];
+
+        yield 'a deciding game of a group without a number' => [
+            'gameNumbers.1',
+            self::REMOVED,
+            'gameNumbers: game 7-3 is a deciding one, but the number of its group is missing.',
+        ];
+
+        yield 'a number below that of a game' => [
+            'gameNumbers.0.last',
+            5,
+            "gameNumbers.0.last: the last number of a game of group 'A' is from 6 to 999999999, not 5.",
+        ];
+
+        yield 'a number for no group' => ['gameNumbers.0.group', 'B', "gameNumbers.0.group: the plan has no group 'B'."];
+
+        yield 'two numbers of one group' => [
+            'gameNumbers.1.group',
+            'A',
+            "gameNumbers.1.group: the state already has a number of group 'A'.",
+        ];
+
+        yield 'an order for no group' => ['ordersByHand.1.group', '7', "ordersByHand.1.group: the plan has no group '7'."];
+
+        yield 'an order of one' => [
+            'ordersByHand.0.entrants',
+            ['blue'],
+            'ordersByHand.0.entrants: an order is of two or more entrants.',
+        ];
+
+        yield 'an order with somebody from another group' => [
+            'ordersByHand.0.entrants.1',
+            22,
+            "ordersByHand.0.entrants.1: 22 has to be a different entrant of group 'A'.",
+        ];
+
+        yield 'an order with an entrant twice' => [
+            'ordersByHand.0.entrants.1',
+            'blue',
+            "ordersByHand.0.entrants.1: 'blue' has to be a different entrant of group 'A'.",
+        ];
+
+        yield 'an order without a reason' => ['ordersByHand.0.reason', ' ', 'ordersByHand.0.reason: an order by hand needs a reason.'];
+
+        yield 'two orders of the same entrants' => [
+            'ordersByHand.1',
+            ['group' => 'A', 'entrants' => ['red', 'blue'], 'reason' => 'Again.'],
+            'ordersByHand.1.entrants: the state already has an order of these entrants.',
+        ];
+    }
+
+    public function testRefusesASettlementOfARoundThatHasNotStarted() : void {
+        $a = new Group('A', ['red', 'blue'], new RoundRobin());
+        $b = new Group('B', ['gold', 'gray'], new RoundRobin());
+        $state = Tournament::start(new Plan(new Round($a), new Round($b)))->toState();
+
+        $ordered = $state;
+        $ordered['ordersByHand'] = [['group' => 'B', 'entrants' => ['gold', 'gray'], 'reason' => 'Early.']];
+        self::assertRefused($ordered, "ordersByHand.0.group: group 'B' is in round 2, which hasn't started.");
+
+        $decided = self::change($state, 'games.1.deciding', true);
+        self::assertRefused($decided, "games.1.group: group 'B' is in round 2, which hasn't started.");
     }
 
     #[DataProvider('damagedFinishedRounds')]
@@ -710,7 +827,7 @@ final class SavingTest extends TestCase
 
         yield 'a game id that is no text' => ['games.0.id', 1, 'games.0.id: has to be a text, not 1.'];
 
-        yield 'two games with one id' => ['games.1.id', 'A-1', "games.1.id: the state already has a game 'A-1'."];
+        yield 'two games with one id' => ['games.3.id', 'A-1', "games.3.id: the state already has a game 'A-1'."];
 
         yield 'a game of an unknown group' => ['games.0.group', 'B', "games.0.group: the plan has no group 'B'."];
 
@@ -752,6 +869,7 @@ final class SavingTest extends TestCase
      */
     #[TestWith(['state-version-1'])]
     #[TestWith(['state-version-1-finished-round'])]
+    #[TestWith(['state-version-1-settled'])]
     public function testEveryChangedStateIsRefusedOrKeptAsItIs(string $name) : void {
         $example = self::example($name);
         $values = [self::REMOVED, null, true, -1, 0, 1, 999, 1.5, '', 'x', '22', [], [0], [1, 1], ['x' => 1], new stdClass()];
@@ -792,6 +910,15 @@ final class SavingTest extends TestCase
         self::assertIsArray($state);
 
         return $state;
+    }
+
+    /**
+     * With deciding games and orders by hand, some of which count.
+     *
+     * @return array<mixed>
+     */
+    private static function settledExample() : array {
+        return self::example('state-version-1-settled');
     }
 
     /**

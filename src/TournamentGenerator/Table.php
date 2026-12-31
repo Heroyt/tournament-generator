@@ -9,7 +9,8 @@ namespace TournamentGenerator;
  *
  * Entrants are ordered by the ranking rules of the group, or of the plan if the group has none. Without a choice these
  * are points and then score, both per game. So it makes no difference to those who have played equally often, and it's
- * fair to those who haven't.
+ * fair to those who haven't. Those whom the rules leave level can be separated by deciding games, and after those by
+ * an order by hand. Deciding games count for nothing else.
  */
 final readonly class Table
 {

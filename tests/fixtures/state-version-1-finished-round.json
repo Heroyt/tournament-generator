@@ -52,15 +52,16 @@
         }
     ],
     "games": [
-        {"id": "A-1", "group": "A", "spots": [0, 2]},
-        {"id": "7-1", "group": 7, "spots": [0, 1]},
-        {"id": "A-2", "group": "A", "spots": [1, 2]},
-        {"id": "A-3", "group": "A", "spots": [0, 1]},
-        {"id": "final-1", "group": "final", "spots": [0, 2]},
-        {"id": "low-1", "group": "low", "spots": [0, 1]},
-        {"id": "final-2", "group": "final", "spots": [1, 2]},
-        {"id": "final-3", "group": "final", "spots": [0, 1]}
+        {"id": "A-1", "group": "A", "spots": [0, 2], "deciding": false},
+        {"id": "7-1", "group": 7, "spots": [0, 1], "deciding": false},
+        {"id": "A-2", "group": "A", "spots": [1, 2], "deciding": false},
+        {"id": "A-3", "group": "A", "spots": [0, 1], "deciding": false},
+        {"id": "final-1", "group": "final", "spots": [0, 2], "deciding": false},
+        {"id": "low-1", "group": "low", "spots": [0, 1], "deciding": false},
+        {"id": "final-2", "group": "final", "spots": [1, 2], "deciding": false},
+        {"id": "final-3", "group": "final", "spots": [0, 1], "deciding": false}
     ],
+    "gameNumbers": [],
     "results": [
         {"game": "A-1", "positions": [1, 2], "scores": [5, 1]},
         {"game": "7-1", "positions": [1, 2], "scores": [60, 70]},
@@ -68,6 +69,7 @@
         {"game": "A-3", "positions": [1, 1], "scores": [5, 5]},
         {"game": "final-1", "positions": [2, 1], "scores": [5, 60]}
     ],
+    "ordersByHand": [],
     "finishedRounds": [
         {
             "moved": [

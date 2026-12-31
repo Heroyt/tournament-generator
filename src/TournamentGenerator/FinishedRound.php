@@ -102,6 +102,7 @@ final readonly class FinishedRound
                             implode(' and ', array_map(static fn (int|string $id) : string => var_export($id, true), $ids)),
                             var_export($source->id, true),
                         ),
+                        new Tie($source->id, array_column($level, 'entrant')),
                     );
                 }
                 if ($reordered && $reported !== $rank) {
@@ -209,7 +210,7 @@ final readonly class FinishedRound
             if (count($ids) !== $rule->count()) {
                 throw $entry->invalid(sprintf('the rule moves %d entrants, not %d.', $rule->count(), count($ids)), 'entrants');
             }
-            self::checkIds($entry, $ids, $allowed, 'the source groups of the rule');
+            $entry->checkMembers($ids, $allowed, 'the source groups of the rule', 'entrants');
             $moved[] = $ids;
         }
 
@@ -228,7 +229,7 @@ final readonly class FinishedRound
             if (count($ids) < 2) {
                 throw $tie->invalid('a tie is between two or more entrants.', 'entrants');
             }
-            self::checkIds($tie, $ids, $lineups[$id], 'group ' . var_export($id, true));
+            $tie->checkMembers($ids, $lineups[$id], 'group ' . var_export($id, true), 'entrants');
             if ([] !== array_intersect($ids, $tied[$id] ?? [])) {
                 throw $tie->invalid('an entrant is in one tie of a group only.', 'entrants');
             }
@@ -243,21 +244,6 @@ final readonly class FinishedRound
         }
 
         return $finished;
-    }
-
-    /**
-     * @param list<int|string>           $ids     saved ones
-     * @param array<int|OpenSpot|string> $allowed who they can be
-     */
-    private static function checkIds(SavedState $state, array $ids, array $allowed, string $where) : void {
-        foreach ($ids as $i => $id) {
-            if (!in_array($id, $allowed, true) || array_search($id, $ids, true) !== $i) {
-                throw $state->invalid(
-                    sprintf('%s has to be a different entrant of %s.', var_export($id, true), $where),
-                    "entrants.{$i}",
-                );
-            }
-        }
     }
 
     /**
@@ -307,7 +293,7 @@ final readonly class FinishedRound
         );
     }
 
-    private static function refused(int $round, string $problem) : CannotFinishRoundException {
-        return new CannotFinishRoundException(sprintf("Round %d can't be finished: %s", $round + 1, $problem));
+    private static function refused(int $round, string $problem, ?Tie $tie = null) : CannotFinishRoundException {
+        return new CannotFinishRoundException(sprintf("Round %d can't be finished: %s", $round + 1, $problem), tie: $tie);
     }
 }

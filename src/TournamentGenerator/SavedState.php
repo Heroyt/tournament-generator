@@ -114,6 +114,50 @@ final readonly class SavedState
     }
 
     /**
+     * The group whose id is saved at the key, in a round that has started.
+     *
+     * @internal
+     *
+     * @param int $current the index of the current round
+     */
+    public function startedGroup(int|string $key, Plan $plan, int $current) : Group {
+        $id = $this->id($key);
+        $group = $plan->groups[$id] ?? null;
+        // Not the text "7" for the group 7, or the id would come back with another type
+        if ($group?->id !== $id) {
+            throw $this->invalid(sprintf('the plan has no group %s.', var_export($id, true)), $key);
+        }
+        $round = $plan->roundOf($id);
+        if ($round > $current) {
+            throw $this->invalid(
+                sprintf("group %s is in round %d, which hasn't started.", var_export($id, true), $round + 1),
+                $key,
+            );
+        }
+
+        return $group;
+    }
+
+    /**
+     * Refuses saved ids of which one isn't allowed or is there twice.
+     *
+     * @internal
+     *
+     * @param list<int|string>           $ids     read from the list at the key
+     * @param array<int|OpenSpot|string> $allowed who they can be
+     */
+    public function checkMembers(array $ids, array $allowed, string $where, int|string $key) : void {
+        foreach ($ids as $i => $id) {
+            if (!in_array($id, $allowed, true) || array_search($id, $ids, true) !== $i) {
+                throw $this->invalid(
+                    sprintf('%s has to be a different entrant of %s.', var_export($id, true), $where),
+                    "{$key}.{$i}",
+                );
+            }
+        }
+    }
+
+    /**
      * A list in which every item is an id or the map of a rule.
      *
      * @template T of Rule
