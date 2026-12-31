@@ -280,8 +280,14 @@ final readonly class Tournament
     private static function gamesOf(Plan $plan, Group $group) : array {
         $count = count($group->ids);
 
+        try {
+            $meetings = $group->pairing->games($count);
+        } catch (InvalidPlanException $e) {
+            throw new InvalidPlanException(sprintf('Group %s: %s', var_export($group->id, true), $e->getMessage()), previous: $e);
+        }
+
         $games = [];
-        foreach ($group->pairing->games($count) as $spots) {
+        foreach ($meetings as $spots) {
             // The pairing can be the application's own
             $games[] = Game::at($plan, $group, $group->id . '-' . (count($games) + 1), $spots) ?? throw new InvalidPlanException(
                 sprintf(

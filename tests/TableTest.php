@@ -6,6 +6,7 @@ namespace TournamentGenerator\Tests;
 
 use PHPUnit\Framework\Attributes\CoversNothing;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use Random\Engine\Mt19937;
 use Random\Randomizer;
@@ -243,6 +244,221 @@ final class TableTest extends TestCase
         for ($entrants = 2; $entrants <= 16; ++$entrants) {
             yield $entrants => [$entrants];
         }
+    }
+
+    /**
+     * @param non-empty-list<int> $positions
+     * @param list<int>           $points    what the entrant of each position earns
+     */
+    #[TestWith([[1, 2, 3], [3, 2, 0]])]
+    #[TestWith([[1, 1, 3], [3, 3, 0]])]
+    #[TestWith([[1, 2, 2], [3, 1, 1]])]
+    #[TestWith([[1, 1, 1], [2, 2, 2]])]
+    #[TestWith([[1, 2, 3, 4], [3, 2, 1, 0]])]
+    #[TestWith([[1, 1, 3, 4], [3, 3, 1, 0]])]
+    #[TestWith([[1, 2, 2, 4], [3, 2, 2, 0]])]
+    #[TestWith([[1, 2, 3, 3], [3, 2, 1, 1]])]
+    #[TestWith([[1, 1, 3, 3], [3, 3, 1, 1]])]
+    #[TestWith([[1, 1, 1, 4], [2, 2, 2, 0]])]
+    #[TestWith([[1, 2, 2, 2], [3, 1, 1, 1]])]
+    #[TestWith([[1, 1, 1, 1], [2, 2, 2, 2]])]
+    public function testThoseWhoShareAPositionEarnTheAverageOfThePositionsTheyFillRoundedUp(
+        array $positions,
+        array $points,
+    ) : void {
+        self::assertSame($points, self::pointsOfOneGame($positions, new Points()));
+    }
+
+    /**
+     * @param non-empty-list<int> $positions
+     * @param list<int>           $points
+     */
+    // Fourths and halves below zero are rounded up too, towards zero
+    #[TestWith([[1, 2, 3], [-1, -2, -4]])]
+    #[TestWith([[1, 1, 3], [-1, -1, -4]])]
+    #[TestWith([[1, 2, 2], [-1, -3, -3]])]
+    #[TestWith([[1, 1, 1], [-2, -2, -2]])]
+    public function testRoundsUpNegativePointsToo(array $positions, array $points) : void {
+        self::assertSame($points, self::pointsOfOneGame($positions, new Points(win: -1, second: -2, loss: -4)));
+    }
+
+    /**
+     * @param non-empty-list<int> $positions
+     * @param list<int>           $points
+     */
+    #[TestWith([[1, 2, 3], [7, 4, 1]])]
+    #[TestWith([[1, 2, 3, 4], [7, 4, 2, 1]])]
+    #[TestWith([[1, 1, 3, 4], [6, 6, 2, 1]])]
+    #[TestWith([[1, 2, 3, 4, 5], [10, 7, 5, 2, -3]])]
+    #[TestWith([[1, 1, 1, 4, 4], [8, 8, 8, 0, 0]])]
+    #[TestWith([[1, 2, 3, 4, 5, 6], [8, 6, 4, 3, 2, 1]])]
+    public function testAGroupCanSetThePointsOfEveryPosition(array $positions, array $points) : void {
+        $own = new Points(
+            win: 7,
+            second: 4,
+            third: 2,
+            loss: 1,
+            largerGames: [[10, 7, 5, 2, -3], [8, 6, 4, 3, 2, 1]],
+        );
+
+        self::assertSame($points, self::pointsOfOneGame($positions, $own));
+    }
+
+    public function testAnOwnPairingCanMixGamesOfDifferentSizes() : void {
+        $pairing = new FixedPairing([[0, 1], [2, 3, 4], [0, 1, 2, 3], [0, 1, 2, 3, 4]]);
+        $group = new Group(
+            'A',
+            ['red', 'blue', 'gold', 'gray', 'pink'],
+            $pairing,
+            new Points(largerGames: [[9, 6, 4, 2, 0]]),
+        );
+        $tournament = Tournament::start(new Plan(new Round($group)));
+
+        // A draw of two, then a shared position in every other game
+        $tournament = $tournament
+            ->record('A-1', self::positions(['red' => 1, 'blue' => 1]))
+            ->record('A-2', self::positions(['gold' => 1, 'gray' => 1, 'pink' => 3]))
+            ->record('A-3', self::positions(['red' => 1, 'blue' => 2, 'gold' => 2, 'gray' => 4]))
+            ->record('A-4', self::positions(['red' => 1, 'blue' => 2, 'gold' => 3, 'gray' => 4, 'pink' => 4]))
+        ;
+
+        $points = [];
+        foreach ($tournament->table('A')->rows as $row) {
+            $points[$row->entrant->id()] = $row->points;
+        }
+        self::assertEquals(
+            ['red' => 1 + 3 + 9, 'blue' => 1 + 2 + 6, 'gold' => 3 + 2 + 4, 'gray' => 3 + 0 + 1, 'pink' => 0 + 1],
+            $points,
+        );
+    }
+
+    #[DataProvider('gameSizes')]
+    public function testEveryGameCountsOnceInTheRowOfAnEntrant(int $entrants, int $perGame) : void {
+        $random = new Randomizer(new Mt19937(2027 + 100 * $perGame + $entrants));
+        $group = new Group(
+            'A',
+            range(1, $entrants),
+            new RoundRobin(entrantsPerGame: $perGame),
+            new Points(largerGames: [[5, 4, 3, 2, 0], [6, 5, 4, 3, 2, 0]]),
+        );
+        $tournament = Tournament::start(new Plan(new Round($group)));
+
+        $counted = [];
+        foreach ($tournament->games() as $game) {
+            // Positions that follow from random scores, so that they're often shared
+            $scores = array_map(static fn () : int => $random->getInt(0, $perGame), $game->entrants);
+            $results = [];
+            foreach ($game->entrants as $i => $entrant) {
+                $results[] = new SingleResult($entrant, score: $scores[$i]);
+                $better = count(array_filter($scores, static fn (int $score) : bool => $score > $scores[$i]));
+                $counter = match (true) {
+                    count(array_keys($scores, $scores[$i], true)) > 1 => 'draws',
+                    0 === $better                                     => 'wins',
+                    $better === $perGame - 1                          => 'losses',
+                    1 === $better                                     => 'seconds',
+                    2 === $better                                     => 'thirds',
+                    default                                           => 'losses',
+                };
+                $counted[$entrant->id()][] = $counter;
+            }
+            $tournament = $tournament->record($game, new Result(...$results));
+        }
+
+        foreach ($tournament->table('A')->rows as $row) {
+            $counters = [
+                'wins'    => $row->wins,
+                'seconds' => $row->seconds,
+                'thirds'  => $row->thirds,
+                'draws'   => $row->draws,
+                'losses'  => $row->losses,
+            ];
+            $none = ['wins' => 0, 'seconds' => 0, 'thirds' => 0, 'draws' => 0, 'losses' => 0];
+            self::assertSame([...$none, ...array_count_values($counted[$row->entrant->id()])], $counters);
+            self::assertSame($row->games, array_sum($counters));
+        }
+    }
+
+    /**
+     * @return iterable<string,array{int,int}>
+     */
+    public static function gameSizes() : iterable {
+        foreach (range(2, 6) as $perGame) {
+            foreach (range($perGame, 8) as $entrants) {
+                yield "{$entrants} entrants, {$perGame} per game" => [$entrants, $perGame];
+            }
+        }
+    }
+
+    public function testCountsSecondAndThirdPositions() : void {
+        $group = new Group('A', ['red', 'blue', 'gold', 'gray'], new RoundRobin(entrantsPerGame: 4));
+        $tournament = Tournament::start(new Plan(new Round($group)))
+            ->record('A-1', self::positions(['red' => 1, 'blue' => 2, 'gold' => 3, 'gray' => 4]))
+        ;
+
+        $counters = [];
+        foreach ($tournament->table('A')->rows as $row) {
+            $counters[$row->entrant->id()] = [$row->wins, $row->seconds, $row->thirds, $row->losses];
+        }
+        self::assertSame(
+            ['red' => [1, 0, 0, 0], 'blue' => [0, 1, 0, 0], 'gold' => [0, 0, 1, 0], 'gray' => [0, 0, 0, 1]],
+            $counters,
+        );
+    }
+
+    public function testRanksPointsPerGameInLargerGames() : void {
+        $tournament = Tournament::start(new Plan(new Round(
+            new Group('A', ['red', 'blue', 'gold', 'gray'], new RoundRobin(entrantsPerGame: 3)),
+        )));
+        // red, blue, gold, then red, blue, gray
+        $tournament = $tournament
+            ->record('A-1', self::positions(['red' => 2, 'blue' => 1, 'gold' => 3]))
+            ->record('A-2', self::positions(['red' => 2, 'blue' => 3, 'gray' => 1]))
+        ;
+
+        $rows = [];
+        foreach ($tournament->table('A')->rows as $row) {
+            $rows[] = [$row->entrant->id(), $row->rank, $row->games, $row->points];
+        }
+
+        // gray has 3 per game, red 2 although it has more points, blue 1.5
+        self::assertSame([['gray', 1, 1, 3], ['red', 2, 2, 4], ['blue', 3, 2, 3], ['gold', 4, 1, 0]], $rows);
+    }
+
+    /**
+     * @param non-empty-list<int> $positions
+     *
+     * @return list<int> what each earns in a group that plays one game, in the order of the positions given
+     */
+    private static function pointsOfOneGame(array $positions, Points $points) : array {
+        $entrants = range(1, count($positions));
+        $group = new Group('A', $entrants, new RoundRobin(entrantsPerGame: count($positions)), $points);
+        $results = array_map(
+            static fn (int $entrant, int $position) : SingleResult => new SingleResult($entrant, position: $position),
+            $entrants,
+            $positions,
+        );
+
+        $table = Tournament::start(new Plan(new Round($group)))->record('A-1', new Result(...$results))->table('A');
+
+        $earned = [];
+        foreach ($table->rows as $row) {
+            $earned[$row->entrant->id()] = $row->points;
+        }
+        ksort($earned);
+
+        return array_values($earned);
+    }
+
+    /**
+     * @param array<string,int> $positions by entrant
+     */
+    private static function positions(array $positions) : Result {
+        $results = [];
+        foreach ($positions as $entrant => $position) {
+            $results[] = new SingleResult($entrant, position: $position);
+        }
+
+        return new Result(...$results);
     }
 
     /**

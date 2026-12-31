@@ -72,6 +72,15 @@ final readonly class SavedState
     }
 
     /**
+     * @return list<list<int>> a list of lists of whole numbers
+     */
+    public function intLists(int|string $key) : array {
+        $list = $this->list($key);
+
+        return array_map($list->ints(...), array_keys($list->data));
+    }
+
+    /**
      * @return list<int|string>
      */
     public function ids(int|string $key) : array {

@@ -23,32 +23,32 @@ final readonly class Table
      */
     public function __construct(Group $group, array $entrants, array $played) {
         // Everything is counted by spot, so no id is needed
-        $games = $wins = $draws = $losses = $score = array_fill(0, count($entrants), 0);
+        $games = $wins = $seconds = $thirds = $draws = $losses = $points = $score = array_fill(0, count($entrants), 0);
         foreach ($played as [$game, $result]) {
             // A recorded result has a position for everyone
             $sharers = array_count_values(
                 array_map(static fn (SingleResult $single) : int => (int) $single->position, $result->results)
             );
+            $size = count($game->spots);
             foreach ($game->spots as $i => $spot) {
                 $single = $result->results[$i];
                 $position = (int) $single->position;
                 ++$games[$spot];
+                // Every game counts once, the first that applies. Nobody below the last one means a loss.
                 if ($sharers[$position] > 1) {
                     ++$draws[$spot];
                 } elseif (1 === $position) {
                     ++$wins[$spot];
+                } elseif (2 === $position && $size > 2) {
+                    ++$seconds[$spot];
+                } elseif (3 === $position && $size > 3) {
+                    ++$thirds[$spot];
                 } else {
                     ++$losses[$spot];
                 }
+                $points[$spot] += $group->points->earned($size, $position, $sharers[$position]);
                 $score[$spot] += $single->score ?? 0;
             }
-        }
-
-        $points = [];
-        foreach (array_keys($entrants) as $spot) {
-            $points[$spot] = $wins[$spot] * $group->points->win
-                + $draws[$spot] * $group->points->draw
-                + $losses[$spot] * $group->points->loss;
         }
 
         // Below zero if a ranks above b, zero if they're level. Averages are compared by cross multiplication,
@@ -76,6 +76,8 @@ final readonly class Table
                 $rank,
                 $games[$spot],
                 $wins[$spot],
+                $seconds[$spot],
+                $thirds[$spot],
                 $draws[$spot],
                 $losses[$spot],
                 $points[$spot],

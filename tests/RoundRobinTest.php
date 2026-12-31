@@ -6,12 +6,14 @@ namespace TournamentGenerator\Tests;
 
 use PHPUnit\Framework\Attributes\CoversNothing;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use TournamentGenerator\Entrant;
 use TournamentGenerator\Game;
 use TournamentGenerator\Group;
 use TournamentGenerator\Pairing\RoundRobin;
 use TournamentGenerator\Plan;
+use TournamentGenerator\Points;
 use TournamentGenerator\Round;
 use TournamentGenerator\Tournament;
 
@@ -73,6 +75,109 @@ final class RoundRobinTest extends TestCase
         }
     }
 
+    #[DataProvider('largerSizes')]
+    public function testEveryCombinationPlaysOnceInEveryPass(int $entrants, int $perGame, int $passes) : void {
+        $games = self::games(range(1, $entrants), $passes, $perGame);
+        // n choose k
+        $combinations = 1;
+        for ($i = 1; $i <= $perGame; ++$i) {
+            $combinations = intdiv($combinations * ($entrants - $perGame + $i), $i);
+        }
+
+        self::assertCount($passes * $combinations, $games);
+        foreach (array_chunk($games, max(1, $combinations)) as $pass) {
+            $met = [];
+            foreach ($pass as $game) {
+                self::assertCount($perGame, array_unique($game));
+                sort($game);
+                $met[implode(' ', $game)] = true;
+            }
+            self::assertCount($combinations, $met);
+        }
+    }
+
+    /**
+     * What the order of larger games guarantees: whoever plays twice in a row couldn't be spared, because every
+     * game that was left in the pass had one of those who had just played.
+     */
+    #[DataProvider('largerSizes')]
+    public function testSomebodyPlaysTwiceInARowOnlyIfEveryGameLeftWouldDoTheSame(
+        int $entrants,
+        int $perGame,
+        int $passes,
+    ) : void {
+        $games = self::games(range(1, $entrants), $passes, $perGame);
+        $inPass = intdiv(count($games), $passes);
+
+        $avoidable = [];
+        for ($number = 1; $number < count($games); ++$number) {
+            if ([] === array_intersect($games[$number - 1], $games[$number])) {
+                continue;
+            }
+            $leftInPass = array_slice($games, $number, $inPass - $number % $inPass);
+            if (array_any($leftInPass, static fn (array $game) : bool => [] === array_intersect($games[$number - 1], $game))) {
+                $avoidable[] = 'Game ' . ($number + 1) . ' could have been another one.';
+            }
+        }
+
+        self::assertSame([], $avoidable);
+    }
+
+    /**
+     * @param positive-int $entrants
+     */
+    #[DataProvider('largerSizes')]
+    public function testNobodyFallsFarBehindInTheOrderOfLargerGames(int $entrants, int $perGame, int $passes) : void {
+        $played = array_fill(1, $entrants, 0);
+        $furthest = 0;
+        foreach (self::games(range(1, $entrants), $passes, $perGame) as $game) {
+            foreach ($game as $entrant) {
+                ++$played[$entrant];
+            }
+            $furthest = max($furthest, max($played) - min($played));
+        }
+
+        self::assertLessThanOrEqual(3, $furthest);
+    }
+
+    /**
+     * @return iterable<string,array{int,int,int}>
+     */
+    public static function largerSizes() : iterable {
+        foreach ([3, 4] as $perGame) {
+            foreach (range($perGame, 12) as $entrants) {
+                foreach ([1, 2, 3] as $passes) {
+                    yield "{$entrants} entrants, {$perGame} per game, {$passes} passes" => [$entrants, $perGame, $passes];
+                }
+            }
+        }
+        foreach (range(5, 8) as $entrants) {
+            yield "{$entrants} entrants, 5 per game" => [$entrants, 5, 1];
+        }
+    }
+
+    #[TestWith([8])]
+    #[TestWith([9])]
+    #[TestWith([10])]
+    #[TestWith([11])]
+    #[TestWith([12])]
+    public function testFromEightEntrantsNobodyPlaysTwoGamesOfThreeInARow(int $entrants) : void {
+        $games = self::games(range(1, $entrants), 2, 3);
+
+        $previous = [];
+        foreach ($games as $game) {
+            self::assertSame([], array_intersect($previous, $game));
+            $previous = $game;
+        }
+    }
+
+    public function testLargerGamesStartWithTheStrongestAndThenThoseWhoHaveNotPlayed() : void {
+        self::assertSame(
+            [['a', 'b', 'c'], ['d', 'e', 'f']],
+            array_slice(self::games(['a', 'b', 'c', 'd', 'e', 'f'], perGame: 3), 0, 2),
+        );
+    }
+
     public function testTheOrderOfTheEntrantsIsTheirSeeding() : void {
         self::assertSame(
             [['a', 'd'], ['b', 'c'], ['b', 'd'], ['a', 'c'], ['c', 'd'], ['a', 'b']],
@@ -98,8 +203,9 @@ final class RoundRobinTest extends TestCase
      *
      * @return list<list<int|string>> the ids of who meets in each game
      */
-    private static function games(array $entrants, int $passes = 1) : array {
-        $plan = new Plan(new Round(new Group('A', $entrants, new RoundRobin($passes))));
+    private static function games(array $entrants, int $passes = 1, int $perGame = 2) : array {
+        $points = new Points(largerGames: [[4, 3, 2, 1, 0]]);
+        $plan = new Plan(new Round(new Group('A', $entrants, new RoundRobin($passes, $perGame), $points)));
 
         return array_map(
             static fn (Game $game) : array => array_map(

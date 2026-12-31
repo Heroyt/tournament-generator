@@ -18,6 +18,7 @@ use TournamentGenerator\Group;
 use TournamentGenerator\Pairing\Pairing;
 use TournamentGenerator\Pairing\RoundRobin;
 use TournamentGenerator\Plan;
+use TournamentGenerator\Points;
 use TournamentGenerator\Result;
 use TournamentGenerator\Round;
 use TournamentGenerator\Rule;
@@ -39,13 +40,15 @@ final class SavingTest extends TestCase
         $tournament = Tournament::fromState(self::example());
 
         self::assertSame(2027, $tournament->seed);
-        self::assertSame(['A-1', 'A-2', '7-1', 'A-3', 'A-4', 'A-5', 'A-6'], self::ids($tournament->games()));
+        self::assertSame(['A-1', 'A-2', '7-1', 'A-3', 'A-4', 'A-5', 'A-6', 'T-1'], self::ids($tournament->games()));
         self::assertSame(['A-3', 'A-4', 'A-5', 'A-6'], self::ids($tournament->openGames()));
         self::assertSame(
             [[22, 1, 5, 3], ['23', 2, 2, 0], ['red', 2, 2, 0], ['blue', 4, 1, 1]],
             self::standing($tournament->table('A')),
         );
         self::assertSame([['green', 1, 3, 58], [5, 2, 0, 61]], self::standing($tournament->table(7)));
+        // The two share the first position of a game of three: (5 + 3) / 2
+        self::assertSame([['gold', 1, 4, 9], ['gray', 1, 4, 9], ['cyan', 3, 0, 4]], self::standing($tournament->table('T')));
     }
 
     public function testTheSavedExampleIsSavedAgainUnchanged() : void {
@@ -95,6 +98,17 @@ final class SavingTest extends TestCase
             ];
         }
 
+        for ($perGame = 3; $perGame <= 5; ++$perGame) {
+            for ($count = $perGame; $count <= 7; ++$count) {
+                $pairing = new RoundRobin(entrantsPerGame: $perGame);
+                $points = new Points(second: 5, third: 3, largerGames: [[9, 6, 4, 2, 0]]);
+
+                yield "{$count} entrants, {$perGame} per game" => [
+                    new Plan(new Round(new Group('A', range(1, $count), $pairing, $points))),
+                ];
+            }
+        }
+
         yield 'two rounds with several groups' => [
             new Plan(
                 new Round(
@@ -128,7 +142,15 @@ final class SavingTest extends TestCase
     }
 
     public function testKeepsEverythingAboutTheGroups() : void {
-        $plan = new Plan(new Round(new Group('A', ['red', 'blue'], new RoundRobin(2), lowestScoreWins: true)));
+        $plan = new Plan(new Round(
+            new Group('A', ['red', 'blue'], new RoundRobin(2), lowestScoreWins: true),
+            new Group(
+                'B',
+                range(1, 6),
+                new RoundRobin(entrantsPerGame: 5),
+                new Points(win: 9, draw: 4, loss: -1, second: 6, third: 3, largerGames: [[8, 6, 4, 2, 0], [6, 5, 4, 3, 2, 1]]),
+            ),
+        ));
 
         $tournament = self::reload(Tournament::start($plan, seed: -5));
 
@@ -158,6 +180,18 @@ final class SavingTest extends TestCase
         $state = Tournament::start($plan)->toState();
 
         self::assertRefused($state, "rounds.0.groups.0.pairing.type: there is no rule of the type 'chain'.");
+    }
+
+    public function testRefusesAGameThatTheGroupHasNoPointsFor() : void {
+        $plan = new Plan(new Round(new Group(
+            'A',
+            range(1, 5),
+            new RoundRobin(entrantsPerGame: 5),
+            new Points(largerGames: [[5, 4, 3, 2, 0]]),
+        )));
+        $state = self::change(Tournament::start($plan)->toState(), 'rounds.0.groups.0.points.largerGames', []);
+
+        self::assertRefused($state, "games.0.spots: Group 'A': game A-1: There are no points for a game of 5 entrants");
     }
 
     public function testNeverCreatesAClassThatTheFileNames() : void {
@@ -316,6 +350,18 @@ final class SavingTest extends TestCase
 
         yield 'a misspelled pairing setting' => ['rounds.0.groups.0.pairing.pases', 2, 'rounds.0.groups.0.pairing.pases: unknown key.'];
 
+        yield 'games of one' => ['rounds.0.groups.0.pairing.entrantsPerGame', 1, 'rounds.0.groups.0.pairing: A game needs at least two entrants, not 1.'];
+
+        yield 'points without second' => ['rounds.0.groups.0.points.second', self::REMOVED, 'rounds.0.groups.0.points.second: is missing.'];
+
+        yield 'points of a larger game are no list' => ['rounds.0.groups.2.points.largerGames.0', 5, 'rounds.0.groups.2.points.largerGames.0: has to be a list, not 5.'];
+
+        yield 'points of a larger game that is not larger' => [
+            'rounds.0.groups.2.points.largerGames.0',
+            [3, 2, 0],
+            'rounds.0.groups.2.points.largerGames: Points for larger games are for five entrants or more, not 3.',
+        ];
+
         yield 'points without loss' => ['rounds.0.groups.0.points.loss', self::REMOVED, 'rounds.0.groups.0.points.loss: is missing.'];
 
         yield 'unknown points' => ['rounds.0.groups.0.points.bonus', 1, 'rounds.0.groups.0.points.bonus: unknown key.'];
@@ -445,15 +491,21 @@ final class SavingTest extends TestCase
         return [$tournament->toState(), $tables, $results];
     }
 
+    /**
+     * Scores, scores with positions of their own, or a complete tie without scores.
+     */
     private static function randomResult(Game $game, Randomizer $randomizer) : Result {
-        [$a, $b] = $game->entrants;
-        [$scoreOfA, $scoreOfB] = [$randomizer->getInt(0, 3), $randomizer->getInt(0, 3)];
+        $kind = $randomizer->getInt(0, 2);
+        $results = [];
+        foreach ($game->entrants as $i => $entrant) {
+            $results[] = match ($kind) {
+                0       => new SingleResult($entrant, $randomizer->getInt(0, 3)),
+                1       => new SingleResult($entrant, $randomizer->getInt(0, 3), $i + 1),
+                default => new SingleResult($entrant, position: 1),
+            };
+        }
 
-        return match ($randomizer->getInt(0, 2)) {
-            0       => new Result(new SingleResult($a, $scoreOfA), new SingleResult($b, $scoreOfB)),
-            1       => new Result(new SingleResult($a, $scoreOfA, 1), new SingleResult($b, $scoreOfB, 2)),
-            default => new Result(new SingleResult($a, position: 1), new SingleResult($b, position: 1)),
-        };
+        return new Result(...$results);
     }
 
     /**

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace TournamentGenerator\Pairing;
 
+use TournamentGenerator\Exception\InvalidPlanException;
 use TournamentGenerator\Rule;
 
 /**
@@ -20,6 +21,9 @@ interface Pairing extends Rule
      * @param int $spots how many spots the group has
      *
      * @return list<list<int>> the spots that meet in each game
+     *
+     * @throws InvalidPlanException if no games can be made of so many spots, the tournament adds the group to
+     *                              the message
      */
     public function games(int $spots) : array;
 }

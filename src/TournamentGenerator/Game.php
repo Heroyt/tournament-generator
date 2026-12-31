@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace TournamentGenerator;
 
+use TournamentGenerator\Exception\InvalidPlanException;
+
 final readonly class Game
 {
     /**
@@ -29,6 +31,8 @@ final readonly class Game
      * @param array<int> $spots
      *
      * @return null|self null if no game can be made of the spots
+     *
+     * @throws InvalidPlanException if the group has no points for a game of so many entrants
      */
     public static function at(Plan $plan, Group $group, string $id, array $spots) : ?self {
         if (count($spots) < 2 || count(array_unique($spots)) < count($spots)) {
@@ -41,6 +45,15 @@ final readonly class Game
                 return null;
             }
             $entrants[] = $plan->entrant($group->ids[$spot]);
+        }
+
+        try {
+            $group->points->ofGame(count($spots));
+        } catch (InvalidPlanException $e) {
+            throw new InvalidPlanException(
+                sprintf('Group %s: game %s: %s', var_export($group->id, true), $id, $e->getMessage()),
+                previous: $e,
+            );
         }
 
         return new self($id, $group->id, $entrants, array_values($spots));
@@ -72,7 +85,15 @@ final readonly class Game
             throw $state->invalid(sprintf('the plan has no group %s.', var_export($groupId, true)), 'group');
         }
 
-        return self::at($plan, $group, $id, $state->ints('spots')) ?? throw $state->invalid(
+        $spots = $state->ints('spots');
+
+        try {
+            $game = self::at($plan, $group, $id, $spots);
+        } catch (InvalidPlanException $e) {
+            throw $state->invalid($e->getMessage(), 'spots', $e);
+        }
+
+        return $game ?? throw $state->invalid(
             sprintf('a game needs two or more different spots from 0 to %d.', count($group->ids) - 1),
             'spots',
         );

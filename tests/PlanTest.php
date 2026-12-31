@@ -12,7 +12,9 @@ use TournamentGenerator\Exception\TournamentException;
 use TournamentGenerator\Group;
 use TournamentGenerator\Pairing\RoundRobin;
 use TournamentGenerator\Plan;
+use TournamentGenerator\Points;
 use TournamentGenerator\Round;
+use TournamentGenerator\Tournament;
 
 /**
  * @internal
@@ -112,6 +114,74 @@ final class PlanTest extends TestCase
             static fn () : RoundRobin => new RoundRobin(0),
             'Everyone has to meet at least once, not 0 times.',
         ];
+
+        yield 'games of one' => [
+            static fn () : RoundRobin => new RoundRobin(entrantsPerGame: 1),
+            'A game needs at least two entrants, not 1.',
+        ];
+
+        yield 'points of four positions as a larger game' => [
+            static fn () : Points => new Points(largerGames: [[4, 3, 2, 1]]),
+            'Points for larger games are for five entrants or more, not 4.',
+        ];
+
+        yield 'two lists of points for one size' => [
+            static fn () : Points => new Points(largerGames: [[5, 4, 3, 2, 1], [6, 4, 3, 2, 1]]),
+            'There are two lists of points for games of 5 entrants.',
+        ];
+
+        yield 'larger games without points' => [
+            static fn () : Tournament => Tournament::start(new Plan(new Round(
+                new Group('A', range(1, 7), new RoundRobin(entrantsPerGame: 5)),
+            ))),
+            "Group 'A': game A-1: There are no points for a game of 5 entrants",
+        ];
+
+        yield 'points for a game of another size' => [
+            static fn () : Tournament => Tournament::start(new Plan(new Round(
+                new Group(
+                    'A',
+                    range(1, 7),
+                    new RoundRobin(entrantsPerGame: 6),
+                    new Points(largerGames: [[5, 4, 3, 2, 0], [7, 5, 4, 3, 2, 1, 0]]),
+                ),
+            ))),
+            "Group 'A': game A-1: There are no points for a game of 6 entrants",
+        ];
+
+        yield 'one larger game of an own pairing without points' => [
+            static fn () : Tournament => Tournament::start(new Plan(new Round(
+                new Group(
+                    7,
+                    range(1, 6),
+                    new FixedPairing([[0, 1], [0, 1, 2, 3, 4], [0, 1, 2, 3, 4, 5]]),
+                    new Points(largerGames: [[5, 4, 3, 2, 0]]),
+                ),
+            ))),
+            'Group 7: game 7-3: There are no points for a game of 6 entrants',
+        ];
+    }
+
+    #[DataProvider('tooSmallGroups')]
+    public function testRefusesAGroupWithFewerEntrantsThanOneGameNeeds(int $entrants, int $perGame) : void {
+        $plan = new Plan(new Round(
+            new Group('A', range(1, $entrants), new RoundRobin(entrantsPerGame: $perGame)),
+        ));
+
+        $this->expectException(TournamentException::class);
+        $this->expectExceptionMessage("Group 'A': One game needs {$perGame} entrants, there are only {$entrants}.");
+        Tournament::start($plan);
+    }
+
+    /**
+     * @return iterable<string,array{int,int}>
+     */
+    public static function tooSmallGroups() : iterable {
+        foreach (range(3, 8) as $perGame) {
+            foreach (range(2, $perGame - 1) as $entrants) {
+                yield "{$entrants} entrants, {$perGame} per game" => [$entrants, $perGame];
+            }
+        }
     }
 
     public function testAnEntrantCanPlayInSeveralGroups() : void {
