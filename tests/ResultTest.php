@@ -269,9 +269,9 @@ final class ResultTest extends TestCase
 
         // A game can be given as the object as well as by its id
         $tournament = $start
-            ->record($games[4], new Result(
-                new SingleResult($games[4]->entrants[0], position: 1),
-                new SingleResult($games[4]->entrants[1], position: 2),
+            ->record($games[3], new Result(
+                new SingleResult($games[3]->entrants[0], position: 1),
+                new SingleResult($games[3]->entrants[1], position: 2),
             ))
             ->record('A-1', new Result(
                 new SingleResult($games[0]->entrants[0], position: 1),
@@ -280,12 +280,12 @@ final class ResultTest extends TestCase
         ;
 
         self::assertSame(['A-1', 'B-2'], self::ids($tournament->playedGames()));
-        self::assertSame(['A-2', 'A-3', 'B-1', 'B-3'], self::ids($tournament->openGames()));
+        self::assertSame(['B-1', 'A-2', 'A-3', 'B-3'], self::ids($tournament->openGames()));
         self::assertSame(['B-2'], self::ids($tournament->playedGames($b)));
         self::assertSame(['A-2', 'A-3'], self::ids($tournament->openGames('A')));
-        self::assertNotNull($tournament->result($games[4]));
+        self::assertNotNull($tournament->result($games[3]));
         self::assertNull($tournament->result($games[1]));
-        self::assertSame(['B-1', 'B-2', 'B-3'], self::ids($tournament->removeResult($games[4])->openGames('B')));
+        self::assertSame(['B-1', 'B-2', 'B-3'], self::ids($tournament->removeResult($games[3])->openGames('B')));
     }
 
     public function testFindsEntrantsWhoseIdsPhpTurnsIntoOtherKeys() : void {

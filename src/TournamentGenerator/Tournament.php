@@ -11,6 +11,7 @@ use TournamentGenerator\Exception\InvalidPlanException;
 use TournamentGenerator\Exception\InvalidStateException;
 use TournamentGenerator\Exception\UnknownGameException;
 use TournamentGenerator\Exception\UnknownGroupException;
+use TournamentGenerator\Order\GameOrder;
 
 /**
  * A plan that has started.
@@ -40,9 +41,9 @@ final readonly class Tournament
 
         $games = [];
         foreach ($plan->rounds as $round) {
-            foreach ($round->groups as $group) {
-                $games = [...$games, ...self::gamesOf($plan, $group, $seed)];
-            }
+            $groups = array_map(static fn (Group $group) : array => self::gamesOf($plan, $group, $seed), $round->groups);
+            // Round by round, so that no order can mix them
+            array_push($games, ...self::ordered($plan->gameOrder, $groups));
         }
 
         return new self($plan, $seed, $games);
@@ -83,7 +84,7 @@ final readonly class Tournament
                 'version',
             );
         }
-        $saved->only('version', 'seed', 'rounds', 'games', 'results');
+        $saved->only('version', 'seed', 'gameOrder', 'rounds', 'games', 'results');
         $seed = $saved->int('seed');
         $plan = Plan::fromState($saved, $objects);
         $groups = self::groupsById($plan);
@@ -259,6 +260,47 @@ final readonly class Tournament
     }
 
     /**
+     * How long the tournament takes, one game after another, with the breaks in between. Between the last game of a
+     * round and the first of the next, only the break between rounds counts. The order of games changes nothing.
+     *
+     * @param int $perGame       minutes one game takes
+     * @param int $betweenGames  minutes of break between two games of a round
+     * @param int $betweenRounds minutes of break between two rounds
+     *
+     * @return int in minutes
+     */
+    public function totalMinutes(int $perGame, int $betweenGames = 0, int $betweenRounds = 0) : int {
+        if (min($perGame, $betweenGames, $betweenRounds) < 0) {
+            throw new InvalidPlanException(
+                sprintf(
+                    "Minutes can't be negative: %d per game, %d between games, %d between rounds.",
+                    $perGame,
+                    $betweenGames,
+                    $betweenRounds,
+                )
+            );
+        }
+
+        $count = count($this->games);
+        if (0 === $count) {
+            return 0;
+        }
+        $playing = [];
+        foreach ($this->games as $game) {
+            $playing[$game->group] = true;
+        }
+        $rounds = 0;
+        foreach ($this->plan->rounds as $round) {
+            // A pairing of the application can leave a round without games, which then needs no break either
+            if (array_any($round->groups, static fn (Group $group) : bool => isset($playing[$group->id]))) {
+                ++$rounds;
+            }
+        }
+
+        return $count * $perGame + ($count - $rounds) * $betweenGames + ($rounds - 1) * $betweenRounds;
+    }
+
+    /**
      * The game of the tournament with the id of the given one.
      */
     private function game(Game|string $game) : Game {
@@ -330,5 +372,43 @@ final readonly class Tournament
         }
 
         return $games;
+    }
+
+    /**
+     * @param list<list<Game>> $groups the games of each group that are played side by side
+     *
+     * @return list<Game> all of them in the order of the plan
+     *
+     * @throws InvalidPlanException if the order doesn't give back every game exactly once
+     */
+    private static function ordered(GameOrder $order, array $groups) : array {
+        $left = [];
+        foreach ($groups as $games) {
+            foreach ($games as $game) {
+                $left[$game->id] = $game;
+            }
+        }
+
+        $ordered = [];
+        // The order can be the application's own
+        foreach ($order->order($groups) as $game) {
+            if (($left[$game->id] ?? null) !== $game) {
+                throw new InvalidPlanException(
+                    sprintf(
+                        in_array($game, $ordered, true)
+                            ? 'The order of games repeats game %s.'
+                            : "The order of games added game %s, which it wasn't given.",
+                        var_export($game->id, true),
+                    )
+                );
+            }
+            unset($left[$game->id]);
+            $ordered[] = $game;
+        }
+        foreach ($left as $game) {
+            throw new InvalidPlanException(sprintf('The order of games lost game %s.', var_export($game->id, true)));
+        }
+
+        return $ordered;
     }
 }

@@ -134,6 +134,43 @@ final class TournamentTest extends TestCase
         Tournament::start($plan);
     }
 
+    public function testAddsUpTheTimeOfTheGamesAndTheBreaks() : void {
+        // Nine games in the first round, one in the second
+        $tournament = Tournament::start(new Plan(
+            new Round(
+                new Group('A', [1, 2, 3, 4], new RoundRobin()),
+                new Group('B', [5, 6, 7], new RoundRobin()),
+            ),
+            new Round(new Group('final', [1, 5], new RoundRobin())),
+        ));
+
+        self::assertSame(100, $tournament->totalMinutes(10));
+        // Eight breaks between the games of the first round, none between the rounds
+        self::assertSame(116, $tournament->totalMinutes(10, betweenGames: 2));
+        self::assertSame(115, $tournament->totalMinutes(10, betweenRounds: 15));
+        // Between the two rounds there's only the longer break
+        self::assertSame(131, $tournament->totalMinutes(10, 2, 15));
+    }
+
+    public function testARoundWithoutGamesTakesNoTime() : void {
+        $empty = new Round(new Group('empty', ['red', 'blue'], new FixedPairing([])));
+        $round = static fn (string $id) : Round => new Round(new Group($id, ['red', 'blue'], new RoundRobin()));
+
+        self::assertSame(35, Tournament::start(new Plan($round('A'), $empty, $round('B')))->totalMinutes(10, 2, 15));
+        self::assertSame(0, Tournament::start(new Plan($empty))->totalMinutes(10, 2, 15));
+    }
+
+    #[TestWith([-1, 0, 0])]
+    #[TestWith([10, -1, 0])]
+    #[TestWith([10, 0, -1])]
+    public function testRefusesNegativeMinutes(int $perGame, int $betweenGames, int $betweenRounds) : void {
+        $tournament = Tournament::start(self::plan('A'));
+
+        $this->expectException(TournamentException::class);
+        $this->expectExceptionMessage("Minutes can't be negative");
+        $unused = $tournament->totalMinutes($perGame, $betweenGames, $betweenRounds);
+    }
+
     /**
      * @param list<Game> $games
      *

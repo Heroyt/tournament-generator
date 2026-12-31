@@ -100,6 +100,43 @@ final class PlanTest extends TestCase
             "Group '7': the plan already has a group with this id.",
         ];
 
+        yield 'an entrant in two groups of one round' => [
+            static fn () : Plan => new Plan(new Round($group('A', 'red', 'blue'), $group('B', 'gray', 'red'))),
+            "Group 'B' has the entrant 'red', who is already in group 'A' of the same round.",
+        ];
+
+        yield 'a numbered entrant in two groups of a later round' => [
+            static fn () : Plan => new Plan(
+                new Round($group(1, 22, 23)),
+                new Round($group(2, 22, 23), $group(3, 24, 25), $group(4, 26, 22)),
+            ),
+            'Group 4 has the entrant 22, who is already in group 2 of the same round.',
+        ];
+
+        yield 'an object and its id in two groups of one round' => [
+            static fn () : Plan => new Plan(new Round(
+                new Group('A', [new Team(22, 'Twenty-two'), 23], new RoundRobin()),
+                $group('B', 24, 22),
+            )),
+            "Group 'B' has the entrant 22, who is already in group 'A' of the same round.",
+        ];
+
+        yield 'an id and then its object in two groups of one round' => [
+            static fn () : Plan => new Plan(new Round(
+                $group('A', 'red', 'blue'),
+                new Group('B', [new Team('red', 'Red'), 'gray'], new RoundRobin()),
+            )),
+            "Group 'B' has the entrant 'red', who is already in group 'A' of the same round.",
+        ];
+
+        yield 'two objects with one id in two groups of one round' => [
+            static fn () : Plan => new Plan(new Round(
+                new Group('A', [new Team('red', 'one'), 'blue'], new RoundRobin()),
+                new Group('B', [new Team('red', 'two'), 'gray'], new RoundRobin()),
+            )),
+            "Group 'B' has the entrant 'red', who is already in group 'A' of the same round.",
+        ];
+
         yield 'round without groups' => [
             static fn () : Round => new Round(),
             'A round needs at least one group.',

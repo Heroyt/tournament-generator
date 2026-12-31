@@ -81,6 +81,32 @@ final class TableTest extends TestCase
         self::assertSame([10, 7, 4], array_column($tournament->table($b)->rows, 'points'));
     }
 
+    public function testEveryGroupOfARoundHasItsOwnTableAndSettings() : void {
+        $a = new Group('A', ['red', 'blue', 'gold'], new RoundRobin());
+        $b = new Group('B', ['gray', 'pink'], new RoundRobin(2), new Points(win: 10, loss: -2), lowestScoreWins: true);
+        $start = Tournament::start(new Plan(new Round($a, $b)));
+
+        $tournament = self::play($start, 'gray', 7, 'pink', 3);
+
+        // Nothing of the result shows in the other group
+        self::assertSame(
+            [['red', 1, 0, 0, 0, 0, 0, 0], ['blue', 1, 0, 0, 0, 0, 0, 0], ['gold', 1, 0, 0, 0, 0, 0, 0]],
+            self::rows($tournament->table($a)),
+        );
+        // Here the lower score wins and they meet twice
+        self::assertSame([['pink', 1, 1, 1, 0, 0, 10, 3], ['gray', 2, 1, 0, 0, 1, -2, 7]], self::rows($tournament->table($b)));
+        self::assertCount(2, $tournament->games($b));
+        self::assertCount(3, $tournament->games($a));
+
+        $tournament = self::play($tournament, 'red', 7, 'blue', 3);
+
+        // The same scores, the other winner and the usual points
+        self::assertSame(
+            [['red', 1, 1, 1, 0, 0, 3, 7], ['blue', 2, 1, 0, 0, 1, 0, 3], ['gold', 3, 0, 0, 0, 0, 0, 0]],
+            self::rows($tournament->table($a)),
+        );
+    }
+
     public function testTheLowerScoreRanksHigherWhereTheLowestScoreWins() : void {
         $group = new Group('A', ['red', 'blue', 'gold'], new RoundRobin(), lowestScoreWins: true);
         $tournament = Tournament::start(new Plan(new Round($group)));

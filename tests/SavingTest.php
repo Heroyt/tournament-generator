@@ -15,6 +15,8 @@ use stdClass;
 use TournamentGenerator\Exception\TournamentException;
 use TournamentGenerator\Game;
 use TournamentGenerator\Group;
+use TournamentGenerator\Order\GameOrder;
+use TournamentGenerator\Order\GroupAfterGroup;
 use TournamentGenerator\Pairing\GamesPerEntrant;
 use TournamentGenerator\Pairing\Pairing;
 use TournamentGenerator\Pairing\RoundRobin;
@@ -41,7 +43,7 @@ final class SavingTest extends TestCase
         $tournament = Tournament::fromState(self::example());
 
         self::assertSame(2027, $tournament->seed);
-        self::assertSame(['A-1', 'A-2', '7-1', 'A-3', 'A-4', 'A-5', 'A-6', 'T-1'], self::ids($tournament->games()));
+        self::assertSame(['A-1', '7-1', 'T-1', 'A-2', 'A-3', 'A-4', 'A-5', 'A-6'], self::ids($tournament->games()));
         self::assertSame(['A-3', 'A-4', 'A-5', 'A-6'], self::ids($tournament->openGames()));
         self::assertSame(
             [[22, 1, 5, 3], ['23', 2, 2, 0], ['red', 2, 2, 0], ['blue', 4, 1, 1]],
@@ -130,6 +132,13 @@ final class SavingTest extends TestCase
                 ),
             ),
         ];
+
+        yield 'one group after the other' => [
+            new Plan(new Round(
+                new Group('A', range(1, 4), new RoundRobin()),
+                new Group('B', range(5, 7), new RoundRobin()),
+            ))->withGameOrder(new GroupAfterGroup()),
+        ];
     }
 
     #[TestWith([22, 'A'])]
@@ -170,7 +179,7 @@ final class SavingTest extends TestCase
     public function testKeepsTheSettingsOfAPairingWithSoManyGamesEach() : void {
         $plan = new Plan(new Round(
             new Group('A', range(1, 6), new GamesPerEntrant(4)),
-            new Group('B', range(1, 8), new GamesPerEntrant(3, 4, strict: true)),
+            new Group('B', range(11, 18), new GamesPerEntrant(3, 4, strict: true)),
         ));
 
         $state = self::throughJson(Tournament::start($plan, seed: 2027)->toState());
@@ -197,6 +206,38 @@ final class SavingTest extends TestCase
         self::assertStringContainsString('"pairing":{"type":"chain","first":1}', $json);
         self::assertStringNotContainsString('anonymous', $json);
         self::assertStringNotContainsString('\\', $json);
+    }
+
+    public function testKeepsTheOrderOfGames() : void {
+        $plan = new Plan(new Round(
+            new Group('A', ['red', 'blue', 'gold'], new RoundRobin()),
+            new Group('B', ['gray', 'pink', 'cyan'], new RoundRobin()),
+        ));
+
+        $state = self::throughJson(Tournament::start($plan->withGameOrder(new GroupAfterGroup()))->toState());
+        $loaded = Tournament::fromState($state);
+
+        self::assertEquals(new GroupAfterGroup(), $loaded->plan->gameOrder);
+        self::assertSame(['A-1', 'A-2', 'A-3', 'B-1', 'B-2', 'B-3'], self::ids($loaded->games()));
+        self::assertStringContainsString('"gameOrder":{"type":"group-after-group"}', json_encode($state, JSON_THROW_ON_ERROR));
+        self::assertStringContainsString(
+            '"gameOrder":{"type":"taking-turns"}',
+            json_encode(Tournament::start($plan)->toState(), JSON_THROW_ON_ERROR),
+        );
+    }
+
+    public function testAnOwnOrderIsSavedByItsTypeNameAndLoadedIfItIsPassed() : void {
+        $order = self::rotated(1);
+        $plan = new Plan(new Round(new Group('A', ['red', 'blue', 'gold'], new RoundRobin())))->withGameOrder($order);
+        $tournament = Tournament::start($plan, seed: 1);
+
+        $state = self::throughJson($tournament->toState());
+        $loaded = Tournament::fromState($state, rules: [$order::class]);
+
+        self::assertEquals($tournament, $loaded);
+        self::assertSame(['A-2', 'A-3', 'A-1'], self::ids($loaded->games()));
+        self::assertStringContainsString('"gameOrder":{"type":"rotated","by":1}', json_encode($state, JSON_THROW_ON_ERROR));
+        self::assertRefused($state, "gameOrder.type: there is no rule of the type 'rotated'.");
     }
 
     public function testRefusesAPairingThatIsNotPassed() : void {
@@ -356,6 +397,24 @@ final class SavingTest extends TestCase
 
         yield 'two groups with one id' => ['rounds.0.groups.1.id', 'A', "rounds: Group 'A': the plan already has a group with this id."];
 
+        yield 'no order of games' => ['gameOrder', self::REMOVED, 'gameOrder: is missing.'];
+
+        yield 'an unknown order of games' => ['gameOrder.type', 'by-chance', "gameOrder.type: there is no rule of the type 'by-chance'."];
+
+        yield 'a pairing as the order of games' => [
+            'gameOrder',
+            ['type' => 'round-robin', 'passes' => 1, 'entrantsPerGame' => 2],
+            "gameOrder.type: the rule 'round-robin' can't be used here.",
+        ];
+
+        yield 'a setting that the order of games does not have' => ['gameOrder.first', 'A', 'gameOrder.first: unknown key.'];
+
+        yield 'an entrant in two groups of one round' => [
+            'rounds.0.groups.1.entrants.1',
+            'red',
+            "rounds: Group 7 has the entrant 'red', who is already in group 'A' of the same round.",
+        ];
+
         yield 'entrants are no list' => ['rounds.0.groups.1.entrants', ['a' => 'red'], 'rounds.0.groups.1.entrants: has to be a list, not array.'];
 
         yield 'an entrant that is no id' => ['rounds.0.groups.1.entrants.1', 5.5, 'rounds.0.groups.1.entrants.1: has to be a whole number or a text, not 5.5.'];
@@ -400,7 +459,7 @@ final class SavingTest extends TestCase
 
         yield 'a game of an unknown group' => ['games.0.group', 'B', "games.0.group: the plan has no group 'B'."];
 
-        yield 'a group id of another type' => ['games.2.group', '7', "games.2.group: the plan has no group '7'."];
+        yield 'a group id of another type' => ['games.1.group', '7', "games.1.group: the plan has no group '7'."];
 
         yield 'a spot out of range' => ['games.0.spots.1', 4, 'games.0.spots: a game needs two or more different spots from 0 to 3.'];
 
@@ -620,6 +679,33 @@ final class SavingTest extends TestCase
                 }
 
                 return $games;
+            }
+        };
+    }
+
+    /**
+     * An own order of games: the first ones go to the end.
+     */
+    private static function rotated(int $by) : GameOrder {
+        return new readonly class ($by) implements GameOrder {
+            public function __construct(private int $by = 0) {}
+
+            public static function type() : string {
+                return 'rotated';
+            }
+
+            public function toState() : array {
+                return ['by' => $this->by];
+            }
+
+            public static function fromState(SavedState $state) : static {
+                return new self($state->int('by'));
+            }
+
+            public function order(array $groups) : array {
+                $games = array_merge(...$groups);
+
+                return [...array_slice($games, $this->by), ...array_slice($games, 0, $this->by)];
             }
         };
     }
