@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace TournamentGenerator;
 
+use Closure;
 use TournamentGenerator\Exception\InvalidPlanException;
 
 final readonly class Round
@@ -30,14 +31,11 @@ final readonly class Round
     /**
      * @internal
      *
-     * @param array<Entrant> $objects the application's objects, by id
+     * @param Closure(SavedState):Group $group gives the group that was saved
      */
-    public static function fromState(SavedState $state, array $objects) : self {
+    public static function fromState(SavedState $state, Closure $group) : self {
         $state->only('groups');
-        $groups = array_map(
-            static fn (SavedState $group) : Group => Group::fromState($group, $objects),
-            $state->maps('groups'),
-        );
+        $groups = array_map($group, $state->maps('groups'));
 
         try {
             return new self(...$groups);

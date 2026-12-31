@@ -6,6 +6,7 @@ namespace TournamentGenerator;
 
 use NoDiscard;
 use TournamentGenerator\Exception\InvalidPlanException;
+use TournamentGenerator\Exception\UnknownCategoryException;
 use TournamentGenerator\Order\GameOrder;
 use TournamentGenerator\Order\TakingTurns;
 use TournamentGenerator\Progression\ProgressionRule;
@@ -19,8 +20,14 @@ use TournamentGenerator\Ranking\ScorePerGame;
  */
 final class Plan
 {
-    /** @var list<Round> in the order they're played */
+    /** @var list<Round> in the order of the plan, those of categories one category after the other */
     public readonly array $rounds;
+
+    /** @var list<Category> empty for a plan without categories */
+    public readonly array $categories;
+
+    /** Whether the categories run at the same time. It's only ever set on a plan that nobody else has yet. */
+    public private(set) bool $parallelCategories = false;
 
     /** How the games of a round are ordered. It's only ever set on a plan that nobody else has yet. */
     public private(set) GameOrder $gameOrder;
@@ -49,11 +56,59 @@ final class Plan
     /** @var array<Entrant> by id, the one object for each */
     private readonly array $entrants;
 
-    public function __construct(Round ...$rounds) {
-        if ([] === $rounds) {
+    /** @var array<int> the place of every category among them, by its id */
+    private readonly array $categoryPlaces;
+
+    /** @var list<list<int>> the rounds of each category, all of them in one for a plan without categories */
+    private readonly array $roundsOfCategory;
+
+    /** @var array<int> the place of the category of every round */
+    private readonly array $categoryOfRound;
+
+    /** @var list<string> what each round is called in messages */
+    private readonly array $roundNames;
+
+    /**
+     * @param Category|Round ...$parts rounds, or categories with their own rounds, never both
+     */
+    public function __construct(Round|Category ...$parts) {
+        if ([] === $parts) {
             throw new InvalidPlanException('A plan needs at least one round.');
         }
-        $this->rounds = array_values($rounds);
+        $rounds = $names = $categories = $places = $roundsOfCategory = $categoryOfRound = [];
+        foreach (array_values($parts) as $part) {
+            if ($part instanceof Round) {
+                $rounds[] = $part;
+
+                continue;
+            }
+            if (isset($places[$part->id])) {
+                throw new InvalidPlanException(
+                    sprintf('Category %s: the plan already has a category with this id.', var_export($part->id, true))
+                );
+            }
+            $places[$part->id] = $place = count($categories);
+            $categories[] = $part;
+            foreach ($part->rounds as $i => $round) {
+                $roundsOfCategory[$place][] = count($rounds);
+                $categoryOfRound[] = $place;
+                $names[] = sprintf('round %d of category %s', $i + 1, var_export($part->id, true));
+                $rounds[] = $round;
+            }
+        }
+        if ([] === $categories) {
+            $roundsOfCategory = [array_keys($rounds)];
+            $categoryOfRound = array_fill(0, count($rounds), 0);
+            $names = array_map(static fn (int $number) : string => 'round ' . ($number + 1), array_keys($rounds));
+        } elseif (count($categoryOfRound) !== count($rounds)) {
+            throw new InvalidPlanException('A plan consists of rounds or of categories, not of both.');
+        }
+        $this->rounds = $rounds;
+        $this->categories = $categories;
+        $this->categoryPlaces = $places;
+        $this->roundsOfCategory = array_values($roundsOfCategory);
+        $this->categoryOfRound = $categoryOfRound;
+        $this->roundNames = $names;
         $this->gameOrder = new TakingTurns();
         $this->rankingRules = [new PointsPerGame(), new ScorePerGame()];
 
@@ -73,12 +128,12 @@ final class Plan
         $this->groups = $groups;
         $this->roundOf = $roundOf;
 
-        $this->progressions = new Progressions($this->rounds, $groups, $roundOf);
+        $this->progressions = new Progressions($this->rounds, $groups, $roundOf, $this->roundsOfCategory, $this->roundNames);
 
         $ids = [];
         $entrants = [];
         // Who is certainly in a group, by its id
-        $certain = [];
+        $certain = $takenByRound = [];
         foreach ($this->rounds as $number => $round) {
             $taken = [];
             foreach ($round->groups as $group) {
@@ -110,7 +165,11 @@ final class Plan
                     }
                 }
             }
-            $certain = $this->progressions->checkRound($number, $taken, $certain);
+            $takenByRound[$number] = $taken;
+        }
+        // Who certainly moves on is known once the rounds they come from are checked
+        foreach ($this->progressions->waiting->order as $number) {
+            $certain = $this->progressions->checkRound($number, $takenByRound[$number], $certain);
         }
         $this->entrants = $entrants;
     }
@@ -122,6 +181,38 @@ final class Plan
      */
     public function openGroups() : array {
         return $this->progressions->openGroups;
+    }
+
+    /**
+     * By default the categories run one after the other, in the order of the plan. In parallel, a round only waits for
+     * the round before it in its category and for the rounds its groups take entrants from.
+     *
+     * @return self the plan with its categories running in parallel, this one stays as it is
+     */
+    #[NoDiscard]
+    public function withParallelCategories() : self {
+        if ([] === $this->categories) {
+            throw new InvalidPlanException('A plan without categories has none to run in parallel.');
+        }
+        $plan = clone $this;
+        $plan->parallelCategories = true;
+
+        return $plan;
+    }
+
+    /**
+     * @param Category|int|string $category the category or its id
+     *
+     * @return Category the category of this plan with that id
+     *
+     * @throws UnknownCategoryException
+     */
+    public function category(Category|int|string $category) : Category {
+        $id = $category instanceof Category ? $category->id : $category;
+        $place = $this->categoryPlaces[$id]
+            ?? throw new UnknownCategoryException(sprintf('The plan has no category %s.', var_export($id, true)));
+
+        return $this->categories[$place];
     }
 
     /**
@@ -191,14 +282,215 @@ final class Plan
     /**
      * @internal
      *
+     * @return string what the round is called in messages, for example "round 2" or "round 2 of category 'a'"
+     */
+    public function roundName(int $round) : string {
+        return $this->roundNames[$round];
+    }
+
+    /**
+     * @internal
+     *
+     * @return null|Category the category of the round, null for a plan without categories
+     */
+    public function categoryOfRound(int $round) : ?Category {
+        return $this->categories[$this->categoryOfRound[$round]] ?? null;
+    }
+
+    /**
+     * @internal
+     *
+     * @return list<int> the indices of the rounds of the category
+     */
+    public function roundsOf(Category $category) : array {
+        return $this->roundsOfCategory[$this->categoryPlaces[$category->id]];
+    }
+
+    /**
+     * @internal
+     *
+     * @return int the stage of the round: rounds of one stage are played side by side, the stages one after the other
+     */
+    public function stage(int $round) : int {
+        return $this->parallelCategories ? $this->progressions->waiting->depth[$round] : $round;
+    }
+
+    /**
+     * @internal
+     *
+     * @return list<list<int>> the rounds of each stage, in the order of the stages
+     */
+    public function stages() : array {
+        $stages = [];
+        foreach (array_keys($this->rounds) as $round) {
+            $stages[$this->stage($round)][] = $round;
+        }
+        ksort($stages);
+
+        return array_values($stages);
+    }
+
+    /**
+     * @internal
+     *
+     * @return list<Group> the groups that are played side by side in the stage, in the order of the plan
+     */
+    public function groupsOfStage(int $stage) : array {
+        $groups = [];
+        foreach ($this->rounds as $number => $round) {
+            if ($this->stage($number) === $stage) {
+                array_push($groups, ...$round->groups);
+            }
+        }
+
+        return $groups;
+    }
+
+    /**
+     * @internal
+     *
+     * @param array<int,mixed> $finished by the index of each finished round
+     *
+     * @return list<int> the rounds that are being played, in the order of the categories
+     */
+    public function currentRounds(array $finished) : array {
+        if (!$this->parallelCategories) {
+            // One after the other, so the finished rounds are the first ones
+            return count($finished) < count($this->rounds) ? [count($finished)] : [];
+        }
+        $current = [];
+        foreach ($this->roundsOfCategory as $rounds) {
+            $next = array_find($rounds, static fn (int $round) : bool => !isset($finished[$round]));
+            if (
+                null !== $next
+                && array_all($this->progressions->waiting->needs[$next], static fn (int $need) : bool => isset($finished[$need]))
+            ) {
+                $current[] = $next;
+            }
+        }
+
+        return $current;
+    }
+
+    /**
+     * @internal
+     *
+     * @param array<int,mixed> $finished by the index of each finished round
+     */
+    public function hasStarted(int $round, array $finished) : bool {
+        return isset($finished[$round]) || in_array($round, $this->currentRounds($finished), true);
+    }
+
+    /**
+     * @internal
+     *
+     * @param array<int,mixed> $finished by the index of each finished round
+     *
+     * @return int the round that's being played and has to be finished before the given one, which hasn't started
+     */
+    public function blockingRound(int $round, array $finished) : int {
+        if (!$this->parallelCategories) {
+            return count($finished);
+        }
+        do {
+            $need = array_find($this->progressions->waiting->needs[$round], static fn (int $need) : bool => !isset($finished[$need]));
+            $round = $need ?? $round;
+        } while (null !== $need);
+
+        return $round;
+    }
+
+    /**
+     * One after the other, a category can't take entrants from one that's played after it.
+     *
+     * @internal
+     *
+     * @throws InvalidPlanException
+     */
+    public function refuseLaterSources() : void {
+        if ($this->parallelCategories) {
+            return;
+        }
+        foreach ($this->progressions->waiting->order as $source) {
+            foreach ($this->progressions->rulesAfter($source) as [$group, , $rule]) {
+                if ($source <= $this->roundOf[$group->id]) {
+                    continue;
+                }
+                $from = $rule->sources()[0];
+
+                throw new InvalidPlanException(
+                    sprintf(
+                        'Group %s takes entrants from group %s of category %s, which is played after category %s. Put '
+                        . 'that category first, or run the categories in parallel.',
+                        var_export($group->id, true),
+                        var_export($from->id, true),
+                        var_export($this->categories[$this->categoryOfRound[$source]]->id, true),
+                        var_export($this->categories[$this->categoryOfRound[$this->roundOf[$group->id]]]->id, true),
+                    )
+                );
+            }
+        }
+    }
+
+    /**
+     * @internal
+     *
+     * @return list<list<int|string>> the ids of the groups that are equally far for GotFurther, the less far first
+     */
+    public function steps() : array {
+        $steps = [];
+        foreach ($this->rounds as $number => $round) {
+            foreach ($round->groups as $group) {
+                $steps[$this->progressions->waiting->step[$number]][] = $group->id;
+            }
+        }
+        ksort($steps);
+
+        return array_values($steps);
+    }
+
+    /**
+     * Where somebody from the given groups can get: their categories and those that take entrants from them.
+     *
+     * @internal
+     *
+     * @param array<Group> $groups
+     *
+     * @return list<Group> the groups of these categories, those that are less far first, otherwise as in the plan
+     */
+    public function groupsReachedFrom(array $groups) : array {
+        $categories = [];
+        foreach ($groups as $group) {
+            $categories += $this->progressions->waiting->takers[$this->categoryOfRound[$this->roundOf[$group->id]]];
+        }
+        $rounds = array_filter(
+            array_keys($this->rounds),
+            fn (int $round) : bool => isset($categories[$this->categoryOfRound[$round]]),
+        );
+        $step = $this->progressions->waiting->step;
+        usort($rounds, static fn (int $a, int $b) : int => $step[$a] <=> $step[$b]);
+        $reached = [];
+        foreach ($rounds as $round) {
+            array_push($reached, ...$this->rounds[$round]->groups);
+        }
+
+        return $reached;
+    }
+
+    /**
+     * @internal
+     *
      * @return array<string,mixed> the part of the state that the plan makes up
      */
     public function toState() : array {
-        return [
-            'gameOrder'    => $this->gameOrder,
-            'rankingRules' => $this->rankingRules,
-            'rounds'       => array_map(static fn (Round $round) : array => $round->toState(), $this->rounds),
-        ];
+        $parts = [] === $this->categories
+            ? ['rounds' => array_map(static fn (Round $round) : array => $round->toState(), $this->rounds)]
+            : [
+                'parallelCategories' => $this->parallelCategories,
+                'categories'         => array_map(static fn (Category $category) : array => $category->toState(), $this->categories),
+            ];
+
+        return ['gameOrder' => $this->gameOrder, 'rankingRules' => $this->rankingRules, ...$parts];
     }
 
     /**
@@ -209,28 +501,86 @@ final class Plan
      */
     public static function fromState(SavedState $state, array $objects) : self {
         $order = $state->rule('gameOrder', GameOrder::class);
-        $rounds = $groups = [];
-        foreach ($state->maps('rounds') as $entry) {
-            // A rule finds its source among the groups of the rounds that are loaded already
-            $rounds[] = $round = Round::fromState($entry->withGroups($groups), $objects);
-            foreach ($round->groups as $group) {
-                $groups[$group->id] = $group;
-            }
-        }
+        $categorised = $state->has('categories');
+        $parallel = $categorised && $state->bool('parallelCategories');
+        $parts = $categorised ? self::categoriesFromState($state, $objects) : self::roundsFromState($state, $objects);
 
         try {
-            $plan = new self(...$rounds)->withGameOrder($order);
+            $plan = new self(...$parts)->withGameOrder($order);
+            if ($parallel) {
+                $plan = $plan->withParallelCategories();
+            }
+            $plan->refuseLaterSources();
         } catch (InvalidPlanException $e) {
-            throw $state->invalid($e->getMessage(), 'rounds', $e);
+            throw $state->invalid($e->getMessage(), $categorised ? 'categories' : 'rounds', $e);
         }
 
         // A rule of the plan can refer to any of its groups
-        $rankingRules = $state->withGroups($groups)->rules('rankingRules', RankingRule::class);
+        $rankingRules = $state->withGroups($plan->groups)->rules('rankingRules', RankingRule::class);
 
         try {
             return $plan->withRankingRules(...$rankingRules);
         } catch (InvalidPlanException $e) {
             throw $state->invalid($e->getMessage(), 'rankingRules', $e);
         }
+    }
+
+    /**
+     * A rule finds its source among the groups of the rounds that are loaded already.
+     *
+     * @param array<Entrant> $objects
+     *
+     * @return list<Round>
+     */
+    private static function roundsFromState(SavedState $state, array $objects) : array {
+        $rounds = $groups = [];
+        foreach ($state->maps('rounds') as $entry) {
+            $rounds[] = $round = Round::fromState(
+                $entry->withGroups($groups),
+                static fn (SavedState $group) : Group => Group::fromState($group, $objects),
+            );
+            foreach ($round->groups as $group) {
+                $groups[$group->id] = $group;
+            }
+        }
+
+        return $rounds;
+    }
+
+    /**
+     * A category can take entrants from one that's after it, so a group is loaded as soon as a rule asks for it.
+     *
+     * @param array<Entrant> $objects
+     *
+     * @return list<Category>
+     */
+    private static function categoriesFromState(SavedState $state, array $objects) : array {
+        $categories = $state->maps('categories');
+        $entries = [];
+        foreach ($categories as $category) {
+            foreach ($category->maps('rounds') as $round) {
+                foreach ($round->maps('groups') as $group) {
+                    $entries[$group->id('id')] = $group;
+                }
+            }
+        }
+        $loaded = [];
+        $find = static function (int|string $id) use (&$find, &$loaded, $entries, $objects) : ?Group {
+            if (!array_key_exists($id, $loaded) && isset($entries[$id])) {
+                // Without a group as long as it's loading, so that no damaged state can go in circles
+                $loaded[$id] = null;
+                $loaded[$id] = Group::fromState($entries[$id]->withFinder($find), $objects);
+            }
+
+            return $loaded[$id] ?? null;
+        };
+        $load = static function (SavedState $entry) use ($find) : Group {
+            $group = $find($entry->id('id'));
+            assert(null !== $group);
+
+            return $group;
+        };
+
+        return array_map(static fn (SavedState $category) : Category => Category::fromState($category, $load), $categories);
     }
 }

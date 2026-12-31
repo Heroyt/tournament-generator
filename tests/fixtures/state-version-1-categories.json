@@ -1,0 +1,141 @@
+{
+    "version": 1,
+    "seed": 2027,
+    "gameOrder": {"type": "taking-turns"},
+    "rankingRules": [{"type": "points-per-game"}, {"type": "score-per-game"}],
+    "parallelCategories": false,
+    "categories": [
+        {
+            "id": "beginners",
+            "rounds": [
+                {
+                    "groups": [
+                        {
+                            "id": "A",
+                            "entrants": ["Dan", "Eva", "Fay"],
+                            "pairing": {"type": "round-robin", "passes": 1, "entrantsPerGame": 2},
+                            "points": {
+                                "win": 3,
+                                "draw": 1,
+                                "loss": 0,
+                                "second": 2,
+                                "third": 1,
+                                "largerGames": []
+                            },
+                            "lowestScoreWins": false,
+                            "rankingRules": null
+                        },
+                        {
+                            "id": "B",
+                            "entrants": ["Gus", "Hal", "Ivy"],
+                            "pairing": {"type": "round-robin", "passes": 1, "entrantsPerGame": 2},
+                            "points": {
+                                "win": 3,
+                                "draw": 1,
+                                "loss": 0,
+                                "second": 2,
+                                "third": 1,
+                                "largerGames": []
+                            },
+                            "lowestScoreWins": false,
+                            "rankingRules": null
+                        }
+                    ]
+                },
+                {
+                    "groups": [
+                        {
+                            "id": "final",
+                            "entrants": [
+                                {"type": "best", "count": 1, "from": "A", "first": 1},
+                                {"type": "best", "count": 1, "from": "B", "first": 1}
+                            ],
+                            "pairing": {"type": "round-robin", "passes": 1, "entrantsPerGame": 2},
+                            "points": {
+                                "win": 3,
+                                "draw": 1,
+                                "loss": 0,
+                                "second": 2,
+                                "third": 1,
+                                "largerGames": []
+                            },
+                            "lowestScoreWins": false,
+                            "rankingRules": null
+                        }
+                    ]
+                }
+            ]
+        },
+        {
+            "id": "advanced",
+            "rounds": [
+                {
+                    "groups": [
+                        {
+                            "id": "advanced",
+                            "entrants": [
+                                "Ada",
+                                "Bo",
+                                "Cy",
+                                {"type": "best", "count": 1, "from": "final", "first": 1}
+                            ],
+                            "pairing": {"type": "round-robin", "passes": 1, "entrantsPerGame": 2},
+                            "points": {
+                                "win": 3,
+                                "draw": 1,
+                                "loss": 0,
+                                "second": 2,
+                                "third": 1,
+                                "largerGames": []
+                            },
+                            "lowestScoreWins": false,
+                            "rankingRules": null
+                        }
+                    ]
+                }
+            ]
+        }
+    ],
+    "games": [
+        {"id": "A-1", "group": "A", "spots": [0, 2], "deciding": false},
+        {"id": "B-1", "group": "B", "spots": [0, 2], "deciding": false},
+        {"id": "A-2", "group": "A", "spots": [1, 2], "deciding": false},
+        {"id": "B-2", "group": "B", "spots": [1, 2], "deciding": false},
+        {"id": "A-3", "group": "A", "spots": [0, 1], "deciding": false},
+        {"id": "B-3", "group": "B", "spots": [0, 1], "deciding": false},
+        {"id": "final-1", "group": "final", "spots": [0, 1], "deciding": false},
+        {"id": "advanced-1", "group": "advanced", "spots": [0, 3], "deciding": false},
+        {"id": "advanced-2", "group": "advanced", "spots": [1, 2], "deciding": false},
+        {"id": "advanced-3", "group": "advanced", "spots": [1, 3], "deciding": false},
+        {"id": "advanced-4", "group": "advanced", "spots": [0, 2], "deciding": false},
+        {"id": "advanced-5", "group": "advanced", "spots": [2, 3], "deciding": false},
+        {"id": "advanced-6", "group": "advanced", "spots": [0, 1], "deciding": false}
+    ],
+    "gameNumbers": [],
+    "results": [
+        {"game": "A-1", "positions": [1, 2], "scores": [17, 15]},
+        {"game": "B-1", "positions": [1, 2], "scores": [14, 12]},
+        {"game": "A-2", "positions": [1, 2], "scores": [16, 15]},
+        {"game": "B-2", "positions": [1, 2], "scores": [13, 12]},
+        {"game": "A-3", "positions": [1, 2], "scores": [17, 16]},
+        {"game": "B-3", "positions": [1, 2], "scores": [14, 13]},
+        {"game": "final-1", "positions": [1, 2], "scores": [17, 14]},
+        {"game": "advanced-1", "positions": [1, 2], "scores": [20, 17]}
+    ],
+    "ordersByHand": [],
+    "finishedRounds": [
+        {
+            "category": "beginners",
+            "moved": [
+                {"group": "final", "rule": 0, "entrants": ["Dan"]},
+                {"group": "final", "rule": 1, "entrants": ["Gus"]}
+            ],
+            "ties": []
+        },
+        {
+            "category": "beginners",
+            "moved": [{"group": "advanced", "rule": 3, "entrants": ["Dan"]}],
+            "ties": []
+        }
+    ]
+}

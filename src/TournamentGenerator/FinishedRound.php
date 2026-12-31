@@ -27,21 +27,21 @@ final readonly class FinishedRound
     /**
      * @param array<list<int|OpenSpot|string>> $lineups who has each spot after the round is finished
      *
-     * @return null|string what's wrong if an entrant would be in one of the later rounds twice
+     * @return null|string what's wrong if an entrant would be in one round twice
      */
-    public static function twice(Plan $plan, int $round, array $lineups) : ?string {
-        foreach (array_slice($plan->rounds, $round + 1, preserve_keys: true) as $number => $later) {
+    public static function twice(Plan $plan, array $lineups) : ?string {
+        foreach ($plan->rounds as $number => $round) {
             $seats = [];
-            foreach ($later->groups as $group) {
+            foreach ($round->groups as $group) {
                 foreach ($lineups[$group->id] as $id) {
                     if ($id instanceof OpenSpot) {
                         continue;
                     }
                     if (isset($seats[$id])) {
                         return sprintf(
-                            'the entrant %s would be in round %d twice, in group %s and in group %s.',
+                            'the entrant %s would be in %s twice, in group %s and in group %s.',
                             var_export($id, true),
-                            $number + 1,
+                            $plan->roundName($number),
                             var_export($seats[$id], true),
                             var_export($group->id, true),
                         );
@@ -63,7 +63,10 @@ final readonly class FinishedRound
             $moved[] = ['group' => $group->id, 'rule' => $entry, 'entrants' => $this->moved[$n]];
         }
 
+        $category = $plan->categoryOfRound($round);
+
         return [
+            ...(null === $category ? [] : ['category' => $category->id]),
             'moved' => $moved,
             'ties'  => array_map(static fn (array $tie) : array => ['group' => $tie[0], 'entrants' => $tie[1]], $this->ties),
         ];
@@ -72,17 +75,17 @@ final readonly class FinishedRound
     /**
      * A finished round as it was saved. It isn't decided again, but everything it names has to fit the plan.
      *
-     * @param list<self> $previous the rounds before
+     * @param int             $round    the index of the round
+     * @param array<int,self> $previous the rounds finished before, by their index
      */
-    public static function fromState(SavedState $state, Plan $plan, array $previous) : self {
-        $state->only('moved', 'ties');
-        $round = count($previous);
+    public static function fromState(SavedState $state, Plan $plan, int $round, array $previous) : self {
+        $state->only('moved', 'ties', ...([] === $plan->categories ? [] : ['category']));
         $lineups = $plan->progressions->lineups($previous);
         $rules = $plan->progressions->rulesAfter($round);
         $entries = $state->maps('moved');
         if (count($entries) !== count($rules)) {
             throw $state->invalid(
-                sprintf('%d rules move entrants after round %d, not %d.', count($rules), $round + 1, count($entries)),
+                sprintf('%d rules move entrants after %s, not %d.', count($rules), $plan->roundName($round), count($entries)),
                 'moved',
             );
         }
@@ -137,7 +140,7 @@ final readonly class FinishedRound
         }
 
         $finished = new self($moved, self::tiesFromState($state, $sources, $compared, $lineups));
-        $twice = self::twice($plan, $round, $plan->progressions->lineups([...$previous, $finished]));
+        $twice = self::twice($plan, $plan->progressions->lineups($previous + [$round => $finished]));
         if (null !== $twice) {
             throw $state->invalid($twice, 'moved');
         }

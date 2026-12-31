@@ -13,7 +13,8 @@ use TournamentGenerator\Rule;
 interface GameOrder extends Rule
 {
     /**
-     * Orders games that are played side by side, those of the groups of one round. The rounds stay one after the other.
+     * Orders games that are played side by side, those of the groups of one round, or of the rounds of parallel
+     * categories that can be played at the same time. What comes one after the other stays so.
      *
      * Every game has to come back exactly once, as the object that was given. Within that the order is free, it may
      * also change the order inside a group. The ids of the games don't change with it.

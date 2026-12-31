@@ -30,7 +30,7 @@ final readonly class Selection
     /** @var list<array{Group,int,ProgressionRule}> */
     private array $rules;
 
-    /** @var list<FinishedRound> */
+    /** @var array<int,FinishedRound> */
     private array $previous;
 
     /** @var array<list<int|OpenSpot|string>> who has each spot, by the id of the group */
@@ -52,7 +52,7 @@ final readonly class Selection
     /**
      * @param Closure(Group):Table                   $table    of a group
      * @param Closure(list<TableRow>):list<TableRow> $across   ranks rows of different groups of the round
-     * @param list<FinishedRound>                    $previous the rounds before
+     * @param array<int,FinishedRound>               $previous the rounds finished before, by their index
      */
     public function __construct(
         private Plan $plan,
@@ -130,8 +130,7 @@ final readonly class Selection
         $finished = new FinishedRound($moved, array_values($ties));
         $twice = FinishedRound::twice(
             $this->plan,
-            $this->round,
-            $this->plan->progressions->lineups([...$this->previous, $finished]),
+            $this->plan->progressions->lineups($this->previous + [$this->round => $finished]),
         );
 
         return null === $twice ? $finished : throw $this->refused($twice);
@@ -299,7 +298,10 @@ final readonly class Selection
     }
 
     private function refused(string $problem, ?Tie $tie = null) : CannotFinishRoundException {
-        return new CannotFinishRoundException(sprintf("Round %d can't be finished: %s", $this->round + 1, $problem), tie: $tie);
+        return new CannotFinishRoundException(
+            sprintf("%s can't be finished: %s", ucfirst($this->plan->roundName($this->round)), $problem),
+            tie: $tie,
+        );
     }
 
     /**

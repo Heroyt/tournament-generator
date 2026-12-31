@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace TournamentGenerator;
 
 /**
- * A group whose number of entrants depends on results. It has no games until the round before its own is finished.
+ * A group whose number of entrants depends on results. It has no games until its round starts.
  */
 final readonly class OpenGroup
 {

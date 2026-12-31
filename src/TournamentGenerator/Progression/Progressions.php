@@ -41,12 +41,32 @@ final readonly class Progressions
     /** @var list<OpenGroup> in the order of the plan */
     public array $openGroups;
 
+    public Waiting $waiting;
+
+    /** @var array<int> the category of every round */
+    private array $categoryOf;
+
     /**
-     * @param list<Round>  $rounds
-     * @param array<Group> $groups  all of them, by id
-     * @param array<int>   $roundOf the index of the round of each group, by its id
+     * @param list<Round>     $rounds
+     * @param array<Group>    $groups     all of them, by id
+     * @param array<int>      $roundOf    the index of the round of each group, by its id
+     * @param list<list<int>> $categories the rounds of each category
+     * @param list<string>    $roundNames what each round is called in messages
      */
-    public function __construct(private array $rounds, private array $groups, private array $roundOf) {
+    public function __construct(
+        private array $rounds,
+        private array $groups,
+        private array $roundOf,
+        array $categories,
+        private array $roundNames,
+    ) {
+        $categoryOf = [];
+        foreach ($categories as $category => $own) {
+            foreach ($own as $round) {
+                $categoryOf[$round] = $category;
+            }
+        }
+        $this->categoryOf = $categoryOf;
         $rules = array_fill(0, count($rounds), []);
         // Which group takes the rest of a group, by its id
         $rests = [];
@@ -78,15 +98,16 @@ final readonly class Progressions
             }
         }
         $this->rules = $rules;
+        $this->waiting = new Waiting($categories, $rules, $roundOf);
 
         $counts = $openSpots = $sizes = $open = [];
-        foreach ($rounds as $number => $round) {
-            // The rules of its groups have their sources in earlier rounds, so they're counted by now
-            foreach ($round->groups as $group) {
+        foreach ($this->waiting->order as $number) {
+            // The rules of its groups have their sources in rounds it waits for, so they're counted by now
+            foreach ($rounds[$number]->groups as $group) {
                 [$size, $waitsFor] = self::sizeOf($group, $counts);
                 if ([] !== $waitsFor) {
                     $sizes[$group->id] = null;
-                    $open[] = new OpenGroup($group, $waitsFor);
+                    $open[$group->id] = new OpenGroup($group, $waitsFor);
 
                     continue;
                 }
@@ -117,7 +138,13 @@ final readonly class Progressions
         $this->counts = $counts;
         $this->openSpots = $openSpots;
         $this->sizes = $sizes;
-        $this->openGroups = $open;
+        $inPlanOrder = [];
+        foreach (array_keys($groups) as $id) {
+            if (isset($open[$id])) {
+                $inPlanOrder[] = $open[$id];
+            }
+        }
+        $this->openGroups = $inPlanOrder;
     }
 
     /**
@@ -139,7 +166,7 @@ final readonly class Progressions
     }
 
     /**
-     * @param list<FinishedRound> $finished the first rounds of the plan
+     * @param array<int,FinishedRound> $finished by the index of each finished round
      *
      * @return array<list<int|OpenSpot|string>> who has each spot of each group after them, by the id of the group; an
      *                                          open rule that hasn't selected yet has no spot
@@ -238,8 +265,8 @@ final readonly class Progressions
                 if (isset($seats[$id])) {
                     throw new InvalidPlanException(
                         sprintf(
-                            'Round %d would have the entrant %s twice: in %s and in %s.',
-                            $number + 1,
+                            '%s would have the entrant %s twice: in %s and in %s.',
+                            ucfirst($this->roundNames[$number]),
                             var_export($id, true),
                             $seats[$id],
                             $seat,
@@ -258,8 +285,9 @@ final readonly class Progressions
     }
 
     /**
-     * The one round of the sources of a rule. They have to be groups of this plan, the very objects, of an earlier
-     * round, or a tie in a finished round could block the rule for good.
+     * The one round of the sources of a rule. They have to be groups of this plan, the very objects, and of an earlier
+     * round if they're of the same category, or a tie in a finished round could block the rule for good. Those of
+     * another category can be anywhere, as long as nothing waits in a circle.
      */
     private function sourceRound(Group $group, ProgressionRule $rule) : int {
         $first = null;
@@ -267,8 +295,9 @@ final readonly class Progressions
             $problem = match (true) {
                 !isset($this->groups[$source->id])                        => 'which the plan doesn\'t have.',
                 $this->groups[$source->id] !== $source                    => 'but the plan has another group with this id. A rule needs the group object that is in the plan.',
-                $this->roundOf[$source->id] >= $this->roundOf[$group->id] => 'which is not in an earlier round.',
-                default                                                   => null,
+                $this->roundOf[$source->id] >= $this->roundOf[$group->id]
+                    && $this->categoryOf[$this->roundOf[$source->id]] === $this->categoryOf[$this->roundOf[$group->id]] => 'which is not in an earlier round.',
+                default                                                                                               => null,
             };
             if (null !== $problem) {
                 throw new InvalidPlanException(

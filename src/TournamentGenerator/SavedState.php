@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace TournamentGenerator;
 
+use Closure;
 use Throwable;
 use TournamentGenerator\Exception\InvalidStateException;
 
@@ -16,14 +17,16 @@ final readonly class SavedState
     /**
      * @internal a tournament makes it from the array it's loaded from
      *
-     * @param array<mixed> $data
-     * @param array<Group> $groups those of the rounds before, by id, which a rule can refer to
+     * @param array<mixed>                    $data
+     * @param array<Group>                    $groups those of the rounds before, by id, which a rule can refer to
+     * @param null|Closure(int|string):?Group $find   for a plan with categories: gives the group a rule refers to
      */
     public function __construct(
         private array $data,
         private Rules $rules,
         private string $path = '',
         private array $groups = [],
+        private ?Closure $find = null,
     ) {}
 
     /**
@@ -33,6 +36,22 @@ final readonly class SavedState
      */
     public function withGroups(array $groups) : self {
         return new self($this->data, $this->rules, $this->path, $groups);
+    }
+
+    /**
+     * @internal
+     *
+     * @param Closure(int|string):?Group $find gives a group that isn't among the known ones, if there is one
+     */
+    public function withFinder(Closure $find) : self {
+        return new self($this->data, $this->rules, $this->path, $this->groups, $find);
+    }
+
+    /**
+     * @internal
+     */
+    public function has(int|string $key) : bool {
+        return array_key_exists($key, $this->data);
     }
 
     /**
@@ -105,7 +124,7 @@ final readonly class SavedState
      */
     public function group(int|string $key) : Group {
         $id = $this->id($key);
-        $group = $this->groups[$id] ?? null;
+        $group = $this->groups[$id] ?? (null === $this->find ? null : ($this->find)($id));
 
         // Not the text "7" for the group 7, or the id would come back with another type
         return $group?->id === $id
@@ -127,9 +146,9 @@ final readonly class SavedState
      *
      * @internal
      *
-     * @param int $current the index of the current round
+     * @param array<int,mixed> $finished by the index of each finished round
      */
-    public function startedGroup(int|string $key, Plan $plan, int $current) : Group {
+    public function startedGroup(int|string $key, Plan $plan, array $finished) : Group {
         $id = $this->id($key);
         $group = $plan->groups[$id] ?? null;
         // Not the text "7" for the group 7, or the id would come back with another type
@@ -137,9 +156,9 @@ final readonly class SavedState
             throw $this->invalid(sprintf('the plan has no group %s.', var_export($id, true)), $key);
         }
         $round = $plan->roundOf($id);
-        if ($round > $current) {
+        if (!$plan->hasStarted($round, $finished)) {
             throw $this->invalid(
-                sprintf("group %s is in round %d, which hasn't started.", var_export($id, true), $round + 1),
+                sprintf("group %s is in %s, which hasn't started.", var_export($id, true), $plan->roundName($round)),
                 $key,
             );
         }
@@ -205,7 +224,7 @@ final readonly class SavedState
             throw $this->wrong($key, 'a map', $value);
         }
 
-        return new self($value, $this->rules, $this->pathTo($key), $this->groups);
+        return new self($value, $this->rules, $this->pathTo($key), $this->groups, $this->find);
     }
 
     /**
@@ -286,7 +305,7 @@ final readonly class SavedState
             throw $this->wrong($key, 'a list', $value);
         }
 
-        return new self($value, $this->rules, $this->pathTo($key), $this->groups);
+        return new self($value, $this->rules, $this->pathTo($key), $this->groups, $this->find);
     }
 
     private function pathTo(int|string $key) : string {

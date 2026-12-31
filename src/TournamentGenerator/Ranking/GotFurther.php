@@ -10,7 +10,8 @@ use TournamentGenerator\TableRow;
 
 /**
  * Whoever got further ranks higher: entrants of later rounds first, by the last round each is in, also before they've
- * played a game there.
+ * played a game there. A category that takes entrants from another one is further than it, categories that don't depend
+ * on each other are compared round by round.
  *
  * Groups of one round aren't always equally far: the final is further than the game for third place, a gold group than a
  * silver one, a winners' group than a losers' group. That follows from who moved into them: from a better rank of the

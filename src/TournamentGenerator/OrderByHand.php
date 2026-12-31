@@ -87,14 +87,14 @@ final readonly class OrderByHand
      *
      * @internal
      *
-     * @param array<list<int|OpenSpot|string>> $lineups who has each spot, by the id of the group
-     * @param int                              $current the index of the current round
+     * @param array<list<int|OpenSpot|string>> $lineups  who has each spot, by the id of the group
+     * @param array<int,mixed>                 $finished by the index of each finished round
      */
-    public static function fromState(SavedState $state, Plan $plan, array $lineups, int $current) : self {
+    public static function fromState(SavedState $state, Plan $plan, array $lineups, array $finished) : self {
         $across = $state->isNull('group');
         $state->only('group', 'entrants', 'reason', ...($across ? ['round'] : []));
-        $group = $across ? null : $state->startedGroup('group', $plan, $current);
-        $round = $across ? self::comparingRound($state, $plan, $current) : null;
+        $group = $across ? null : $state->startedGroup('group', $plan, $finished);
+        $round = $across ? self::comparingRound($state, $plan, $finished) : null;
         $ids = $state->ids('entrants');
         if (count($ids) < 2) {
             throw $state->invalid('an order is of two or more entrants.', 'entrants');
@@ -109,7 +109,7 @@ final readonly class OrderByHand
                     }
                 }
             }
-            $state->checkMembers($ids, $allowed, 'the groups of round ' . ((int) $round + 1), 'entrants');
+            $state->checkMembers($ids, $allowed, 'the groups of ' . $plan->roundName((int) $round), 'entrants');
             if (count(array_unique(array_map(static fn (int|string $id) : int|string => $groupOf[$id], $ids))) !== count($ids)) {
                 throw $state->invalid('an order across groups is of entrants of different groups.', 'entrants');
             }
@@ -126,14 +126,16 @@ final readonly class OrderByHand
 
     /**
      * The round of an order across groups: one that has started and has a rule that compares across.
+     *
+     * @param array<int,mixed> $finished
      */
-    private static function comparingRound(SavedState $state, Plan $plan, int $current) : int {
+    private static function comparingRound(SavedState $state, Plan $plan, array $finished) : int {
         $round = $state->int('round');
-        if ($round < 0 || $round > $current || $round >= count($plan->rounds)) {
+        if ($round < 0 || $round >= count($plan->rounds) || !$plan->hasStarted($round, $finished)) {
             throw $state->invalid(sprintf('there is no started round with the index %d.', $round), 'round');
         }
         if (!array_any($plan->progressions->rulesAfter($round), static fn (array $rule) : bool => $rule[2] instanceof BestAcross)) {
-            throw $state->invalid(sprintf('no rule compares across the groups of round %d.', $round + 1), 'round');
+            throw $state->invalid(sprintf('no rule compares across the groups of %s.', $plan->roundName($round)), 'round');
         }
 
         return $round;

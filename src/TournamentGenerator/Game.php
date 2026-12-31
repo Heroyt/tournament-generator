@@ -100,10 +100,10 @@ final readonly class Game
     /**
      * @internal
      *
-     * @param array<list<int|OpenSpot|string>> $lineups who has each spot, by the id of the group
-     * @param int                              $current the index of the current round
+     * @param array<list<int|OpenSpot|string>> $lineups  who has each spot, by the id of the group
+     * @param array<int,mixed>                 $finished by the index of each finished round
      */
-    public static function fromState(SavedState $state, Plan $plan, array $lineups, int $current) : self {
+    public static function fromState(SavedState $state, Plan $plan, array $lineups, array $finished) : self {
         $state->only('id', 'group', 'spots', 'deciding');
         $id = $state->string('id');
         $groupId = $state->id('group');
@@ -113,9 +113,13 @@ final readonly class Game
             throw $state->invalid(sprintf('the plan has no group %s.', var_export($groupId, true)), 'group');
         }
         $round = $plan->roundOf($groupId);
-        if ($round > $current && $plan->progressions->isOpen($groupId)) {
+        if ($plan->progressions->isOpen($groupId) && !$plan->hasStarted($round, $finished)) {
             throw $state->invalid(
-                sprintf('group %s is open, it has no games before round %d is finished.', var_export($groupId, true), $round),
+                sprintf(
+                    'group %s is open, it has no games before %s.',
+                    var_export($groupId, true),
+                    [] === $plan->categories ? "round {$round} is finished" : $plan->roundName($round) . ' starts',
+                ),
                 'group',
             );
         }
