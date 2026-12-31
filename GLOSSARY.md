@@ -5,7 +5,7 @@ The language for describing, scheduling and scoring a tournament of almost any s
 ## Structure
 
 **Entrant**:
-A team or a single player taking part, known to the library only by an id.
+A team or a single player taking part. It can be an object of the application, and the library only looks at its id.
 _Avoid_: Team, player, participant
 
 **Group**:

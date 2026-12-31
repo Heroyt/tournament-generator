@@ -66,6 +66,23 @@ final class PlanTest extends TestCase
             "Group 'B' has the entrant 22, but the plan also has '22'. They are too easy to mix up.",
         ];
 
+        yield 'two objects with the same id in one group' => [
+            static fn () : Group => new Group('A', [new Team('red', 'one'), 'blue', new Team('red', 'two')], new RoundRobin()),
+            "Group 'A' has the entrant 'red' twice.",
+        ];
+
+        yield 'an object and its id in one group' => [
+            static fn () : Group => new Group('A', [new Team(22, 'Twenty-two'), 22], new RoundRobin()),
+            "Group 'A' has the entrant 22 twice.",
+        ];
+
+        yield 'an object with the id 22 and "22" in another group' => [
+            static fn () : Plan => new Plan(
+                new Round(new Group('A', [new Team(22, 'Twenty-two'), 23], new RoundRobin()), $group('B', '22', 24)),
+            ),
+            "Group 'B' has the entrant '22', but the plan also has 22. They are too easy to mix up.",
+        ];
+
         yield 'group id used twice in a round' => [
             static fn () : Plan => new Plan(new Round($group('A', 1, 2), $group('A', 3, 4))),
             "Group 'A': the plan already has a group with this id.",

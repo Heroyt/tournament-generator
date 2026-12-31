@@ -7,6 +7,7 @@ namespace TournamentGenerator\Tests;
 use PHPUnit\Framework\Attributes\CoversNothing;
 use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
+use TournamentGenerator\Entrant;
 use TournamentGenerator\Exception\TournamentException;
 use TournamentGenerator\Game;
 use TournamentGenerator\Group;
@@ -31,8 +32,8 @@ final class TournamentTest extends TestCase
         $returned = [];
         foreach (Tournament::start($plan)->games() as $game) {
             foreach ($game->entrants as $entrant) {
-                self::assertContains($entrant, $entrants);
-                $returned[] = $entrant;
+                self::assertContains($entrant->id(), $entrants);
+                $returned[] = $entrant->id();
             }
         }
         foreach ($entrants as $entrant) {
@@ -105,9 +106,15 @@ final class TournamentTest extends TestCase
         $pairing = self::pairing([[2, 0], [1, 2]]);
         $plan = new Plan(new Round(new Group('A', ['red', 'blue', 'gold'], $pairing)));
 
-        self::assertEquals(
-            [new Game('A-1', 'A', ['gold', 'red']), new Game('A-2', 'A', ['blue', 'gold'])],
-            Tournament::start($plan)->games(),
+        self::assertSame(
+            [['A-1', ['gold', 'red']], ['A-2', ['blue', 'gold']]],
+            array_map(
+                static fn (Game $game) : array => [
+                    $game->id,
+                    array_map(static fn (Entrant $entrant) : int|string => $entrant->id(), $game->entrants),
+                ],
+                Tournament::start($plan)->games(),
+            ),
         );
     }
 

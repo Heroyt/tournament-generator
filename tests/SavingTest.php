@@ -22,6 +22,7 @@ use TournamentGenerator\Result;
 use TournamentGenerator\Round;
 use TournamentGenerator\Rule;
 use TournamentGenerator\SavedState;
+use TournamentGenerator\SingleResult;
 use TournamentGenerator\Table;
 use TournamentGenerator\Tournament;
 
@@ -54,7 +55,10 @@ final class SavingTest extends TestCase
     public function testALoadedTournamentGoesOn() : void {
         $tournament = Tournament::fromState(self::example());
 
-        $tournament = $tournament->record('A-3', Result::scores(['23' => 4, 'blue' => 0]))->removeResult('A-1');
+        $tournament = $tournament
+            ->record('A-3', new Result(new SingleResult('23', score: 4), new SingleResult('blue', score: 0)))
+            ->removeResult('A-1')
+        ;
 
         self::assertSame(['A-1', 'A-4', 'A-5', 'A-6'], self::ids($tournament->openGames('A')));
         self::assertSame(['23', 1, 7, 4], self::standing($tournament->table('A'))[0]);
@@ -112,12 +116,15 @@ final class SavingTest extends TestCase
     public function testEveryIdKeepsItsType(int|string $entrant, int|string $group) : void {
         $plan = new Plan(new Round(new Group($group, [$entrant, 'other'], new RoundRobin())));
 
-        $tournament = self::reload(Tournament::start($plan)->record($group . '-1', Result::scores([$entrant => 2, 'other' => 1])));
+        $tournament = self::reload(Tournament::start($plan)->record(
+            $group . '-1',
+            new Result(new SingleResult($entrant, score: 2), new SingleResult('other', score: 1)),
+        ));
 
         $game = $tournament->games($group)[0];
         self::assertSame($group, $game->group);
-        self::assertSame([$entrant, 'other'], $game->entrants);
-        self::assertSame($entrant, $tournament->table($group)->rows[0]->entrant);
+        self::assertSame([$entrant, 'other'], [$game->entrants[0]->id(), $game->entrants[1]->id()]);
+        self::assertSame($entrant, $tournament->table($group)->rows[0]->entrant->id());
     }
 
     public function testKeepsEverythingAboutTheGroups() : void {
@@ -132,7 +139,9 @@ final class SavingTest extends TestCase
     public function testAnOwnPairingIsSavedByItsTypeNameAndLoadedIfItIsPassed() : void {
         $pairing = self::chain(1);
         $plan = new Plan(new Round(new Group('A', ['red', 'blue', 'gold'], $pairing)));
-        $tournament = Tournament::start($plan, seed: 1)->record('A-1', Result::scores(['blue' => 1, 'gold' => 0]));
+        $tournament = Tournament::start($plan, seed: 1)
+            ->record('A-1', new Result(new SingleResult('blue', score: 1), new SingleResult('gold', score: 0)))
+        ;
 
         $state = self::throughJson($tournament->toState());
         $loaded = Tournament::fromState($state, rules: [$pairing::class]);
@@ -429,7 +438,7 @@ final class SavingTest extends TestCase
         foreach ($tournament->games() as $game) {
             $result = $tournament->result($game);
             foreach ($game->entrants as $entrant) {
-                $results[] = [$game->id, $entrant, $result?->position($entrant), $result?->score($entrant)];
+                $results[] = [$game->id, $entrant->id(), $result?->position($entrant), $result?->score($entrant)];
             }
         }
 
@@ -438,12 +447,12 @@ final class SavingTest extends TestCase
 
     private static function randomResult(Game $game, Randomizer $randomizer) : Result {
         [$a, $b] = $game->entrants;
-        $scores = [$a => $randomizer->getInt(0, 3), $b => $randomizer->getInt(0, 3)];
+        [$scoreOfA, $scoreOfB] = [$randomizer->getInt(0, 3), $randomizer->getInt(0, 3)];
 
         return match ($randomizer->getInt(0, 2)) {
-            0       => Result::scores($scores),
-            1       => Result::positions([$a => 1, $b => 2], $scores),
-            default => Result::positions([$a => 1, $b => 1]),
+            0       => new Result(new SingleResult($a, $scoreOfA), new SingleResult($b, $scoreOfB)),
+            1       => new Result(new SingleResult($a, $scoreOfA, 1), new SingleResult($b, $scoreOfB, 2)),
+            default => new Result(new SingleResult($a, position: 1), new SingleResult($b, position: 1)),
         };
     }
 
@@ -453,7 +462,7 @@ final class SavingTest extends TestCase
     private static function standing(Table $table) : array {
         $rows = [];
         foreach ($table->rows as $row) {
-            $rows[] = [$row->entrant, $row->rank, $row->points, $row->score];
+            $rows[] = [$row->entrant->id(), $row->rank, $row->points, $row->score];
         }
 
         return $rows;

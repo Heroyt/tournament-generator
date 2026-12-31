@@ -29,10 +29,15 @@ final readonly class Round
 
     /**
      * @internal
+     *
+     * @param array<Entrant> $objects the application's objects, by id
      */
-    public static function fromState(SavedState $state) : self {
+    public static function fromState(SavedState $state, array $objects) : self {
         $state->only('groups');
-        $groups = array_map(Group::fromState(...), $state->maps('groups'));
+        $groups = array_map(
+            static fn (SavedState $group) : Group => Group::fromState($group, $objects),
+            $state->maps('groups'),
+        );
 
         try {
             return new self(...$groups);

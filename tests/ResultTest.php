@@ -18,6 +18,9 @@ use TournamentGenerator\Plan;
 use TournamentGenerator\Result;
 use TournamentGenerator\Round;
 use TournamentGenerator\SavedState;
+use TournamentGenerator\SimpleEntrant;
+use TournamentGenerator\SingleResult;
+use TournamentGenerator\TableRow;
 use TournamentGenerator\Tournament;
 
 /**
@@ -35,7 +38,7 @@ final class ResultTest extends TestCase
     #[TestWith([true, 4, 4, 1, 1])]
     public function testScoresDecideThePositions(bool $lowestScoreWins, int $red, int $blue, int $first, int $second) : void {
         $result = self::duel($lowestScoreWins)
-            ->record('A-1', Result::scores(['red' => $red, 'blue' => $blue]))
+            ->record('A-1', self::byScore(red: $red, blue: $blue))
             ->result('A-1')
         ;
 
@@ -45,7 +48,7 @@ final class ResultTest extends TestCase
     }
 
     public function testPositionsCanBeGivenWithoutScores() : void {
-        $result = self::duel()->record('A-1', Result::positions(['red' => 2, 'blue' => 1]))->result('A-1');
+        $result = self::duel()->record('A-1', self::byPosition(red: 2, blue: 1))->result('A-1');
 
         self::assertNotNull($result);
         self::assertSame([2, 1], [$result->position('red'), $result->position('blue')]);
@@ -54,11 +57,14 @@ final class ResultTest extends TestCase
     }
 
     public function testGivenPositionsCountEvenIfTheScoresSayOtherwise() : void {
-        $tournament = self::duel()->record('A-1', Result::positions(['red' => 1, 'blue' => 2], ['red' => 0, 'blue' => 3]));
+        $tournament = self::duel()->record('A-1', new Result(
+            new SingleResult('red', score: 0, position: 1),
+            new SingleResult('blue', score: 3, position: 2),
+        ));
 
         [$first, $second] = $tournament->table('A')->rows;
-        self::assertSame(['red', 1, 3, 0], [$first->entrant, $first->wins, $first->points, $first->score]);
-        self::assertSame(['blue', 1, 0, 3], [$second->entrant, $second->losses, $second->points, $second->score]);
+        self::assertSame(['red', 1, 3, 0], [$first->entrant->id(), $first->wins, $first->points, $first->score]);
+        self::assertSame(['blue', 1, 0, 3], [$second->entrant->id(), $second->losses, $second->points, $second->score]);
     }
 
     #[TestWith([2, 2])]
@@ -71,7 +77,7 @@ final class ResultTest extends TestCase
 
         $this->expectException(TournamentException::class);
         $this->expectExceptionMessage('Game A-1: the positions ');
-        $unused = $tournament->record('A-1', Result::positions(['red' => $red, 'blue' => $blue]));
+        $unused = $tournament->record('A-1', self::byPosition(red: $red, blue: $blue));
     }
 
     /**
@@ -83,9 +89,9 @@ final class ResultTest extends TestCase
     #[TestWith([[1, 2, 2]])]
     #[TestWith([[1, 1, 1]])]
     public function testMoreEntrantsCanShareAPosition(array $positions) : void {
-        $given = array_combine(['red', 'blue', 'gold'], $positions);
+        [$red, $blue, $gold] = $positions;
 
-        $result = self::trio()->record('A-1', Result::positions($given))->result('A-1');
+        $result = self::trio()->record('A-1', self::byPosition(red: $red, blue: $blue, gold: $gold))->result('A-1');
 
         self::assertNotNull($result);
         self::assertSame(
@@ -106,12 +112,13 @@ final class ResultTest extends TestCase
 
         $this->expectException(TournamentException::class);
         $this->expectExceptionMessage('after a position shared by k entrants, k - 1 positions are left out');
-        $unused = $tournament->record('A-1', Result::positions(array_combine(['red', 'blue', 'gold'], $positions)));
+        [$red, $blue, $gold] = $positions;
+        $unused = $tournament->record('A-1', self::byPosition(red: $red, blue: $blue, gold: $gold));
     }
 
     public function testEqualScoresOfSomeOfManyEntrantsShareAPosition() : void {
         $result = self::trio()
-            ->record('A-1', Result::scores(['red' => 3, 'blue' => 5, 'gold' => 5]))
+            ->record('A-1', self::byScore(red: 3, blue: 5, gold: 5))
             ->result('A-1')
         ;
 
@@ -137,53 +144,62 @@ final class ResultTest extends TestCase
     public static function refusedResults() : iterable {
         $record = static fn (Result $result, string $game = 'A-1') : Closure => static fn (Tournament $tournament) : Tournament => $tournament->record($game, $result);
 
-        yield 'entrant left out of the scores' => [
-            $record(Result::scores(['red' => 1])),
+        yield 'entrant left out of a result with scores' => [
+            $record(self::byScore(red: 1)),
             "Game A-1: the result has no score for 'blue'.",
         ];
 
-        yield 'entrant left out of the positions' => [
-            $record(Result::positions(['blue' => 1])),
+        yield 'entrant left out of a result with positions' => [
+            $record(self::byPosition(blue: 1)),
             "Game A-1: the result has no position for 'red'.",
         ];
 
-        yield 'entrant left out of the scores beside the positions' => [
-            $record(Result::positions(['red' => 1, 'blue' => 2], ['red' => 4])),
+        yield 'empty result' => [
+            $record(new Result()),
+            "Game A-1: the result has no position for 'red'.",
+        ];
+
+        yield 'score of some only' => [
+            $record(new Result(new SingleResult('red', position: 1, score: 4), new SingleResult('blue', position: 2))),
             "Game A-1: the result has no score for 'blue'.",
         ];
 
-        yield 'stranger in the scores' => [
-            $record(Result::scores(['red' => 1, 'blue' => 2, 'gold' => 3])),
-            "Game A-1: the result has a score for 'gold', who does not play in it.",
+        yield 'position of some only' => [
+            $record(new Result(new SingleResult('red', score: 4, position: 1), new SingleResult('blue', score: 2))),
+            "Game A-1: the result has no position for 'blue'.",
         ];
 
-        yield 'stranger in the positions' => [
-            $record(Result::positions(['red' => 1, 'blue' => 2, 'gold' => 3])),
-            "Game A-1: the result has a position for 'gold', who does not play in it.",
+        yield 'a score for one and a position for the other' => [
+            $record(new Result(new SingleResult('red', score: 4), new SingleResult('blue', position: 2))),
+            "Game A-1: the result has no position for 'red'.",
         ];
 
-        yield 'score with a fraction' => [
-            $record(Result::scores(['red' => 1.5, 'blue' => 2])),
-            "Game A-1: the score of 'red' has to be a whole number, not 1.5.",
+        yield 'the same entrant twice' => [
+            $record(new Result(
+                new SingleResult('red', score: 1),
+                new SingleResult('blue', score: 2),
+                new SingleResult(new SimpleEntrant('red'), score: 3),
+            )),
+            "Game A-1: the result has 'red' twice.",
         ];
 
-        yield 'score as text' => [
-            $record(Result::scores(['red' => 1, 'blue' => '2'])),
-            "Game A-1: the score of 'blue' has to be a whole number, not '2'.",
+        yield 'stranger with a score' => [
+            $record(self::byScore(red: 1, blue: 2, gold: 3)),
+            "Game A-1: the result names 'gold', who does not play in it.",
         ];
 
-        yield 'missing score as null' => [
-            $record(Result::scores(['red' => null, 'blue' => 2])),
-            "Game A-1: the score of 'red' has to be a whole number, not null.",
+        yield 'stranger with a position' => [
+            $record(self::byPosition(red: 1, blue: 2, gold: 3)),
+            "Game A-1: the result names 'gold', who does not play in it.",
         ];
 
-        yield 'position as float' => [
-            $record(Result::positions(['red' => 1.0, 'blue' => 2])),
-            "Game A-1: the position of 'red' has to be a whole number, not 1.0.",
+        yield 'neither score nor position' => [
+            static fn (Tournament $tournament) : Tournament => $tournament->record('A-1', new Result(new SingleResult('red'))),
+            "The result of 'red' needs a score, a position or both.",
         ];
 
         yield 'unknown game' => [
-            $record(Result::scores(['red' => 1, 'blue' => 2]), 'A-2'),
+            $record(self::byScore(red: 1, blue: 2), 'A-2'),
             "The tournament has no game 'A-2'.",
         ];
 
@@ -204,8 +220,8 @@ final class ResultTest extends TestCase
 
     public function testASecondResultReplacesTheFirstCompletely() : void {
         $tournament = self::duel()
-            ->record('A-1', Result::scores(['red' => 5, 'blue' => 3]))
-            ->record('A-1', Result::positions(['red' => 2, 'blue' => 1]))
+            ->record('A-1', self::byScore(red: 5, blue: 3))
+            ->record('A-1', self::byPosition(red: 2, blue: 1))
         ;
 
         $result = $tournament->result('A-1');
@@ -216,7 +232,7 @@ final class ResultTest extends TestCase
 
     public function testARemovedResultLeavesTheGameOpenAgain() : void {
         $start = self::duel();
-        $played = $start->record('A-1', Result::scores(['red' => 5, 'blue' => 3]));
+        $played = $start->record('A-1', self::byScore(red: 5, blue: 3));
 
         $removed = $played->removeResult('A-1');
 
@@ -232,16 +248,16 @@ final class ResultTest extends TestCase
 
     public function testRecordingLeavesTheOldTournamentAsItWas() : void {
         $start = self::duel();
-        $first = $start->record('A-1', Result::scores(['red' => 5, 'blue' => 3]));
+        $first = $start->record('A-1', self::byScore(red: 5, blue: 3));
         $table = $first->table('A');
 
-        $second = $first->record('A-1', Result::scores(['red' => 0, 'blue' => 1]));
+        $second = $first->record('A-1', self::byScore(red: 0, blue: 1));
 
         self::assertSame(['A-1'], self::ids($start->openGames()));
         self::assertSame(0, $start->table('A')->rows[0]->games);
         self::assertEquals($table, $first->table('A'));
-        self::assertSame('red', $first->table('A')->rows[0]->entrant);
-        self::assertSame('blue', $second->table('A')->rows[0]->entrant);
+        self::assertSame('red', $first->table('A')->rows[0]->entrant->id());
+        self::assertSame('blue', $second->table('A')->rows[0]->entrant->id());
     }
 
     public function testListsOpenAndPlayedGamesInTheOrderOfTheGames() : void {
@@ -252,8 +268,14 @@ final class ResultTest extends TestCase
 
         // A game can be given as the object as well as by its id
         $tournament = $start
-            ->record($games[4], Result::positions([$games[4]->entrants[0] => 1, $games[4]->entrants[1] => 2]))
-            ->record('A-1', Result::positions([$games[0]->entrants[0] => 1, $games[0]->entrants[1] => 2]))
+            ->record($games[4], new Result(
+                new SingleResult($games[4]->entrants[0], position: 1),
+                new SingleResult($games[4]->entrants[1], position: 2),
+            ))
+            ->record('A-1', new Result(
+                new SingleResult($games[0]->entrants[0], position: 1),
+                new SingleResult($games[0]->entrants[1], position: 2),
+            ))
         ;
 
         self::assertSame(['A-1', 'B-2'], self::ids($tournament->playedGames()));
@@ -272,20 +294,20 @@ final class ResultTest extends TestCase
         $strength = ['22' => 3, 7 => 2, '007' => 1];
         foreach ($tournament->games() as $game) {
             [$first, $second] = $game->entrants;
-            $tournament = $tournament->record(
-                $game,
-                Result::scores([$first => $strength[$first], $second => $strength[$second]]),
-            );
+            $tournament = $tournament->record($game, new Result(
+                new SingleResult($first, score: $strength[$first->id()]),
+                new SingleResult($second, score: $strength[$second->id()]),
+            ));
         }
 
         $table = $tournament->table('A');
-        self::assertSame(['22', 7, '007'], array_column($table->rows, 'entrant'));
+        self::assertSame(['22', 7, '007'], array_map(static fn (TableRow $row) : int|string => $row->entrant->id(), $table->rows));
         self::assertSame([6, 3, 0], array_column($table->rows, 'points'));
         foreach ($tournament->games() as $game) {
             $result = $tournament->result($game);
             self::assertNotNull($result);
             foreach ($game->entrants as $entrant) {
-                self::assertSame($strength[$entrant], $result->score($entrant));
+                self::assertSame($strength[$entrant->id()], $result->score($entrant));
             }
         }
     }
@@ -295,7 +317,25 @@ final class ResultTest extends TestCase
 
         $this->expectException(TournamentException::class);
         $this->expectExceptionMessage("no score for '22'");
-        $unused = $tournament->record('A-1', Result::scores([7 => 1]));
+        $unused = $tournament->record('A-1', new Result(new SingleResult(7, score: 1)));
+    }
+
+    private static function byScore(int ...$scores) : Result {
+        $results = [];
+        foreach ($scores as $entrant => $score) {
+            $results[] = new SingleResult($entrant, score: $score);
+        }
+
+        return new Result(...$results);
+    }
+
+    private static function byPosition(int ...$positions) : Result {
+        $results = [];
+        foreach ($positions as $entrant => $position) {
+            $results[] = new SingleResult($entrant, position: $position);
+        }
+
+        return new Result(...$results);
     }
 
     private static function duel(bool $lowestScoreWins = false) : Tournament {

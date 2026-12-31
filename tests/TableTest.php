@@ -9,12 +9,14 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Random\Engine\Mt19937;
 use Random\Randomizer;
+use TournamentGenerator\Entrant;
 use TournamentGenerator\Group;
 use TournamentGenerator\Pairing\RoundRobin;
 use TournamentGenerator\Plan;
 use TournamentGenerator\Points;
 use TournamentGenerator\Result;
 use TournamentGenerator\Round;
+use TournamentGenerator\SingleResult;
 use TournamentGenerator\Table;
 use TournamentGenerator\TableRow;
 use TournamentGenerator\Tournament;
@@ -38,7 +40,7 @@ final class TableTest extends TestCase
             ],
             self::rows($table),
         );
-        self::assertSame([['red', 'blue', 'gold']], $table->ties());
+        self::assertSame([['red', 'blue', 'gold']], self::ties($table));
     }
 
     public function testCountsTheGamesAndSortsByPointsThenScore() : void {
@@ -74,7 +76,7 @@ final class TableTest extends TestCase
 
         self::assertSame([6, 1, 1], array_column($tournament->table($a)->rows, 'points'));
         // Draws are worth more than wins here
-        self::assertSame(['cyan', 'gray', 'pink'], array_column($tournament->table($b)->rows, 'entrant'));
+        self::assertSame(['cyan', 'gray', 'pink'], self::ids(array_column($tournament->table($b)->rows, 'entrant')));
         self::assertSame([10, 7, 4], array_column($tournament->table($b)->rows, 'points'));
     }
 
@@ -103,10 +105,10 @@ final class TableTest extends TestCase
 
         $table = $tournament->table('A');
 
-        self::assertSame(['red', 'blue', 'pink', 'gold', 'cyan', 'gray'], array_column($table->rows, 'entrant'));
+        self::assertSame(['red', 'blue', 'pink', 'gold', 'cyan', 'gray'], self::ids(array_column($table->rows, 'entrant')));
         self::assertSame([1, 1, 3, 3, 3, 3], array_column($table->rows, 'rank'));
         // Those without a game have 0 per game, and so have those who only lost without scoring
-        self::assertSame([['red', 'blue'], ['pink', 'gold', 'cyan', 'gray']], $table->ties());
+        self::assertSame([['red', 'blue'], ['pink', 'gold', 'cyan', 'gray']], self::ties($table));
     }
 
     public function testCountsPointsPerGameAsSoonAsSomebodyPlayedLess() : void {
@@ -147,7 +149,7 @@ final class TableTest extends TestCase
         $tournament = self::play($tournament, 'blue', 5, 'gold', 0);
         $tournament = self::play($tournament, 'blue', 5, 'pink', 0);
 
-        self::assertSame([['blue', 'red']], array_slice($tournament->table('A')->ties(), 0, 1));
+        self::assertSame([['blue', 'red']], array_slice(self::ties($tournament->table('A')), 0, 1));
     }
 
     public function testComparesAveragesExactly() : void {
@@ -159,7 +161,7 @@ final class TableTest extends TestCase
 
         $rows = $tournament->table('A')->rows;
 
-        self::assertSame(['red', 'blue'], [$rows[0]->entrant, $rows[1]->entrant]);
+        self::assertSame(['red', 'blue'], [$rows[0]->entrant->id(), $rows[1]->entrant->id()]);
         self::assertSame([1, 2], [$rows[0]->rank, $rows[1]->rank]);
     }
 
@@ -196,8 +198,14 @@ final class TableTest extends TestCase
         $right = $start;
         foreach ($start->games() as $game) {
             [$first, $second] = $game->entrants;
-            $wrong = Result::scores([$first => $random->getInt(0, 3), $second => $random->getInt(0, 3)]);
-            $final = Result::scores([$first => $random->getInt(0, 3), $second => $random->getInt(0, 3)]);
+            $wrong = new Result(
+                new SingleResult($first, score: $random->getInt(0, 3)),
+                new SingleResult($second, score: $random->getInt(0, 3)),
+            );
+            $final = new Result(
+                new SingleResult($first, score: $random->getInt(0, 3)),
+                new SingleResult($second, score: $random->getInt(0, 3)),
+            );
             $corrected = $corrected->record($game, $wrong)->record($game, $final);
             $right = $right->record($game, $final);
         }
@@ -219,7 +227,7 @@ final class TableTest extends TestCase
             if ([$above->points, $above->score] === [$row->points, $row->score]) {
                 self::assertSame($above->rank, $row->rank);
                 // The ids are numbered in the order of the seeding
-                self::assertGreaterThan($above->entrant, $row->entrant);
+                self::assertGreaterThan($above->entrant->id(), $row->entrant->id());
 
                 continue;
             }
@@ -255,11 +263,30 @@ final class TableTest extends TestCase
         int $secondScore,
     ) : Tournament {
         foreach ($tournament->games() as $game) {
-            if ([] === array_diff([$first, $second], $game->entrants)) {
-                return $tournament->record($game, Result::scores([$first => $firstScore, $second => $secondScore]));
+            if ([] === array_diff([$first, $second], self::ids($game->entrants))) {
+                return $tournament->record($game, new Result(
+                    new SingleResult($first, score: $firstScore),
+                    new SingleResult($second, score: $secondScore),
+                ));
             }
         }
         self::fail("{$first} and {$second} don't meet.");
+    }
+
+    /**
+     * @param array<Entrant> $entrants
+     *
+     * @return list<int|string>
+     */
+    private static function ids(array $entrants) : array {
+        return array_values(array_map(static fn (Entrant $entrant) : int|string => $entrant->id(), $entrants));
+    }
+
+    /**
+     * @return list<list<int|string>>
+     */
+    private static function ties(Table $table) : array {
+        return array_map(self::ids(...), $table->ties());
     }
 
     /**
@@ -268,7 +295,7 @@ final class TableTest extends TestCase
     private static function rows(Table $table) : array {
         return array_map(
             static fn (TableRow $row) : array => [
-                $row->entrant,
+                $row->entrant->id(),
                 $row->rank,
                 $row->games,
                 $row->wins,

@@ -14,6 +14,9 @@ final readonly class Plan
     /** @var list<Round> in the order they're played */
     public array $rounds;
 
+    /** @var array<Entrant> by id, the one object for each */
+    private array $entrants;
+
     public function __construct(Round ...$rounds) {
         if ([] === $rounds) {
             throw new InvalidPlanException('A plan needs at least one round.');
@@ -21,6 +24,7 @@ final readonly class Plan
         $this->rounds = array_values($rounds);
 
         $groups = [];
+        $ids = [];
         $entrants = [];
         foreach ($rounds as $round) {
             foreach ($round->groups as $group) {
@@ -32,14 +36,29 @@ final readonly class Plan
                 }
                 $groups[$group->id] = true;
 
-                foreach ($group->entrants as $entrant) {
-                    $entrants[$entrant] ??= $entrant;
-                    if ($entrants[$entrant] !== $entrant) {
-                        throw InvalidPlanException::mixedUp($group->id, $entrant, $entrants[$entrant]);
+                foreach ($group->ids as $spot => $id) {
+                    $ids[$id] ??= $id;
+                    if ($ids[$id] !== $id) {
+                        throw InvalidPlanException::mixedUp($group->id, $id, $ids[$id]);
+                    }
+                    // The first object of the application, a plain id never hides one
+                    if (!isset($entrants[$id]) || $entrants[$id] instanceof SimpleEntrant) {
+                        $entrants[$id] = $group->entrants[$spot];
                     }
                 }
             }
         }
+        $this->entrants = $entrants;
+    }
+
+    /**
+     * The object that stands for an entrant of the plan in everything a tournament gives: the first one of the
+     * application with this id, in the order of the plan.
+     *
+     * @internal
+     */
+    public function entrant(int|string $id) : Entrant {
+        return $this->entrants[$id];
     }
 
     /**
@@ -54,10 +73,14 @@ final readonly class Plan
     /**
      * @internal
      *
-     * @param SavedState $state the whole state
+     * @param SavedState     $state   the whole state
+     * @param array<Entrant> $objects the application's objects, by id
      */
-    public static function fromState(SavedState $state) : self {
-        $rounds = array_map(Round::fromState(...), $state->maps('rounds'));
+    public static function fromState(SavedState $state, array $objects) : self {
+        $rounds = array_map(
+            static fn (SavedState $round) : Round => Round::fromState($round, $objects),
+            $state->maps('rounds'),
+        );
 
         try {
             return new self(...$rounds);

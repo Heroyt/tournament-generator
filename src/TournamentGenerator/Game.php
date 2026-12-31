@@ -7,14 +7,18 @@ namespace TournamentGenerator;
 final readonly class Game
 {
     /**
-     * @param string           $id       the group's id and the number of the game in the group, for example "A-3"
-     * @param int|string       $group    id of the group
-     * @param list<int|string> $entrants ids of the entrants who meet
+     * @internal a tournament makes its games
+     *
+     * @param string        $id       the group's id and the number of the game in the group, for example "A-3"
+     * @param int|string    $group    id of the group
+     * @param list<Entrant> $entrants who meet
+     * @param list<int>     $spots    the spots of the group that meet, in the order of the entrants
      */
     public function __construct(
         public string $id,
         public int|string $group,
         public array $entrants,
+        public array $spots,
     ) {}
 
     /**
@@ -24,22 +28,22 @@ final readonly class Game
      *
      * @param array<int> $spots
      *
-     * @return null|list<int|string> the entrants who have the spots, null if no game can be made of them
+     * @return null|self null if no game can be made of the spots
      */
-    public static function entrantsAt(Group $group, array $spots) : ?array {
+    public static function at(Plan $plan, Group $group, string $id, array $spots) : ?self {
         if (count($spots) < 2 || count(array_unique($spots)) < count($spots)) {
             return null;
         }
 
         $entrants = [];
         foreach ($spots as $spot) {
-            if (!isset($group->entrants[$spot])) {
+            if (!isset($group->ids[$spot])) {
                 return null;
             }
-            $entrants[] = $group->entrants[$spot];
+            $entrants[] = $plan->entrant($group->ids[$spot]);
         }
 
-        return $entrants;
+        return new self($id, $group->id, $entrants, array_values($spots));
     }
 
     /**
@@ -47,17 +51,10 @@ final readonly class Game
      *
      * @internal
      *
-     * @param array<int> $spotOf the spot of every entrant of the group, by id
-     *
      * @return array<string,mixed>
      */
-    public function toState(array $spotOf) : array {
-        $spots = [];
-        foreach ($this->entrants as $entrant) {
-            $spots[] = $spotOf[$entrant];
-        }
-
-        return ['id' => $this->id, 'group' => $this->group, 'spots' => $spots];
+    public function toState() : array {
+        return ['id' => $this->id, 'group' => $this->group, 'spots' => $this->spots];
     }
 
     /**
@@ -65,7 +62,7 @@ final readonly class Game
      *
      * @param array<Group> $groups the groups of the plan, by id
      */
-    public static function fromState(SavedState $state, array $groups) : self {
+    public static function fromState(SavedState $state, Plan $plan, array $groups) : self {
         $state->only('id', 'group', 'spots');
         $id = $state->string('id');
         $groupId = $state->id('group');
@@ -75,11 +72,9 @@ final readonly class Game
             throw $state->invalid(sprintf('the plan has no group %s.', var_export($groupId, true)), 'group');
         }
 
-        $entrants = self::entrantsAt($group, $state->ints('spots')) ?? throw $state->invalid(
-            sprintf('a game needs two or more different spots from 0 to %d.', count($group->entrants) - 1),
+        return self::at($plan, $group, $id, $state->ints('spots')) ?? throw $state->invalid(
+            sprintf('a game needs two or more different spots from 0 to %d.', count($group->ids) - 1),
             'spots',
         );
-
-        return new self($id, $group->id, $entrants);
     }
 }

@@ -9,12 +9,21 @@ use TournamentGenerator\Pairing\Pairing;
 
 final readonly class Group
 {
-    /** @var list<int|string> in the order of their seeding, strongest first */
+    /** @var list<Entrant> in the order of their seeding, strongest first */
     public array $entrants;
 
     /**
-     * @param array<int|string> $entrants        ids in the order of their seeding, strongest first
-     * @param bool              $lowestScoreWins for races and the like
+     * The ids of the entrants as they were when the group was made, in the same order.
+     *
+     * @internal
+     *
+     * @var list<int|string>
+     */
+    public array $ids;
+
+    /**
+     * @param array<Entrant|int|string> $entrants        in the order of their seeding, strongest first
+     * @param bool                      $lowestScoreWins for races and the like
      */
     public function __construct(
         public int|string $id,
@@ -31,18 +40,33 @@ final readonly class Group
         }
 
         // The keys only find an id again, they can't tell 22 from "22"
-        $seen = [];
-        foreach ($entrants as $entrant) {
-            if (isset($seen[$entrant])) {
-                throw $seen[$entrant] === $entrant
+        $seen = $objects = $ids = [];
+        foreach ($entrants as $given) {
+            $identified = IdentifiedEntrant::of($given);
+            $entrantId = $identified->id();
+            if (isset($seen[$entrantId])) {
+                throw $seen[$entrantId] === $entrantId
                     ? new InvalidPlanException(
-                        sprintf('Group %s has the entrant %s twice.', var_export($id, true), var_export($entrant, true))
+                        sprintf('Group %s has the entrant %s twice.', var_export($id, true), var_export($entrantId, true))
                     )
-                    : InvalidPlanException::mixedUp($id, $entrant, $seen[$entrant]);
+                    : InvalidPlanException::mixedUp($id, $entrantId, $seen[$entrantId]);
             }
-            $seen[$entrant] = $entrant;
+            $seen[$entrantId] = $ids[] = $entrantId;
+            $objects[] = $identified->entrant;
         }
-        $this->entrants = array_values($entrants);
+        $this->entrants = $objects;
+        $this->ids = $ids;
+    }
+
+    /**
+     * @internal
+     *
+     * @param list<int> $spots
+     *
+     * @return list<int|string> the ids of the entrants who have the spots
+     */
+    public function idsAt(array $spots) : array {
+        return array_map(fn (int $spot) : int|string => $this->ids[$spot], $spots);
     }
 
     /**
@@ -53,7 +77,7 @@ final readonly class Group
     public function toState() : array {
         return [
             'id'              => $this->id,
-            'entrants'        => $this->entrants,
+            'entrants'        => $this->ids,
             'pairing'         => $this->pairing,
             'points'          => $this->points->toState(),
             'lowestScoreWins' => $this->lowestScoreWins,
@@ -62,11 +86,19 @@ final readonly class Group
 
     /**
      * @internal
+     *
+     * @param array<Entrant> $objects the application's objects, by id
      */
-    public static function fromState(SavedState $state) : self {
+    public static function fromState(SavedState $state, array $objects) : self {
         $state->only('id', 'entrants', 'pairing', 'points', 'lowestScoreWins');
         $id = $state->id('id');
-        $entrants = $state->ids('entrants');
+        // An object takes the place of the saved id and keeps its type, so that saving again changes nothing
+        $entrants = array_map(
+            static fn (int|string $entrant) : Entrant|int|string => isset($objects[$entrant])
+                ? new IdentifiedEntrant($entrant, $objects[$entrant])
+                : $entrant,
+            $state->ids('entrants'),
+        );
         $pairing = $state->rule('pairing', Pairing::class);
         $points = Points::fromState($state->map('points'));
         $lowestScoreWins = $state->bool('lowestScoreWins');

@@ -9,56 +9,32 @@ use TournamentGenerator\Exception\InvalidResultException;
 /**
  * How a game ended: a position for every entrant, with or without their scores.
  *
- * Entrants are the keys of the given arrays. PHP turns a key like "22" into 22, both mean the same entrant.
+ * A result that's given to a tournament needs a score of every entrant or of none, and the same for positions.
+ * One that the tournament gives back has a position for everyone, in the order of the entrants of the game.
  */
 final readonly class Result
 {
-    /**
-     * @param null|array<mixed> $positions null if they follow from the scores
-     * @param null|array<mixed> $scores
-     */
-    private function __construct(
-        private ?array $positions,
-        private ?array $scores,
-    ) {}
+    /** @var list<SingleResult> */
+    public array $results;
 
-    /**
-     * The positions follow from the scores when the result is recorded.
-     *
-     * @param array<mixed> $scores entrant id => score, a whole number
-     */
-    public static function scores(array $scores) : self {
-        return new self(null, $scores);
-    }
-
-    /**
-     * Given positions count, even if the scores say otherwise.
-     *
-     * @param array<mixed>      $positions entrant id => position, 1 is the best, entrants with the same one drew
-     * @param null|array<mixed> $scores    entrant id => score, a whole number
-     */
-    public static function positions(array $positions, ?array $scores = null) : self {
-        return new self($positions, $scores);
+    public function __construct(SingleResult ...$results) {
+        $this->results = array_values($results);
     }
 
     /**
      * A result that a tournament gives back has a position for everyone who played in the game.
      */
-    public function position(int|string $entrant) : int {
-        $position = $this->positions[$entrant] ?? null;
-
-        return is_int($position) ? $position : throw new InvalidResultException(
-            sprintf('The result has no position for %s.', var_export($entrant, true))
+    public function position(Entrant|int|string $entrant) : int {
+        return $this->of($entrant)->position ?? throw new InvalidResultException(
+            sprintf('The result has no position for %s.', var_export($entrant instanceof Entrant ? $entrant->id() : $entrant, true))
         );
     }
 
     /**
      * @return null|int null if the result has no score for the entrant
      */
-    public function score(int|string $entrant) : ?int {
-        $score = $this->scores[$entrant] ?? null;
-
-        return is_int($score) ? $score : null;
+    public function score(Entrant|int|string $entrant) : ?int {
+        return $this->of($entrant)?->score;
     }
 
     /**
@@ -71,8 +47,9 @@ final readonly class Result
     public function toState(Game $game) : array {
         return [
             'game'      => $game->id,
-            'positions' => array_map($this->position(...), $game->entrants),
-            'scores'    => null === $this->scores ? null : array_map($this->score(...), $game->entrants),
+            'positions' => array_column($this->results, 'position'),
+            // Either all have a score or nobody has one
+            'scores'    => null === $this->results[0]->score ? null : array_column($this->results, 'score'),
         ];
     }
 
@@ -80,87 +57,123 @@ final readonly class Result
      * The result of the game as it was saved, checked like one that's recorded.
      *
      * @internal
+     *
+     * @param list<int|string> $ids of the entrants of the game
      */
-    public static function fromState(SavedState $state, Game $game, bool $lowestScoreWins) : self {
+    public static function fromState(SavedState $state, Game $game, array $ids, bool $lowestScoreWins) : self {
         $state->only('game', 'positions', 'scores');
-        $positions = self::byEntrant($state, 'positions', $game);
-        $scores = $state->isNull('scores') ? null : self::byEntrant($state, 'scores', $game);
+        $positions = self::ofEveryone($state, 'positions', $game);
+        $scores = $state->isNull('scores') ? null : self::ofEveryone($state, 'scores', $game);
+
+        $results = [];
+        foreach ($game->entrants as $i => $entrant) {
+            $results[] = new SingleResult(
+                new IdentifiedEntrant($ids[$i], $entrant),
+                $scores[$i] ?? null,
+                $positions[$i],
+            );
+        }
 
         try {
-            return self::positions($positions, $scores)->recordedFor($game, $lowestScoreWins);
+            return new self(...$results)->recordedFor($game, $ids, $lowestScoreWins);
         } catch (InvalidResultException $e) {
             throw $state->invalid($e->getMessage(), previous: $e);
         }
     }
 
     /**
-     * The result as it's recorded for a game: checked, and with the positions worked out.
+     * The result as it's recorded for a game: checked, with the positions worked out, in the order of the entrants of
+     * the game and with their objects.
      *
      * @internal
+     *
+     * @param list<int|string> $ids of the entrants of the game
      */
-    public function recordedFor(Game $game, bool $lowestScoreWins) : self {
-        $scores = null === $this->scores ? null : self::numbers($game, $this->scores, 'score');
-        if (null === $this->positions) {
-            return new self(self::positionsFrom($scores ?? [], $lowestScoreWins), $scores);
-        }
-        $positions = self::numbers($game, $this->positions, 'position');
-        self::checkPositions($game, $positions);
+    public function recordedFor(Game $game, array $ids, bool $lowestScoreWins) : self {
+        $given = $this->bySeat($game, $ids);
+        $hasScores = array_any($given, static fn (SingleResult $single) : bool => null !== $single->score);
+        $hasPositions = array_any($given, static fn (SingleResult $single) : bool => null !== $single->position);
 
-        return new self($positions, $scores);
+        $scores = $positions = [];
+        foreach ($ids as $seat => $id) {
+            $single = $given[$seat] ?? null;
+            if ($hasScores) {
+                $scores[$seat] = $single->score ?? throw self::lacks($game, 'score', $id);
+            }
+            // A result without any score has to have positions
+            if ($hasPositions || !$hasScores) {
+                $positions[$seat] = $single->position ?? throw self::lacks($game, 'position', $id);
+            }
+        }
+
+        if ($hasPositions) {
+            self::checkPositions($game, $positions);
+        } else {
+            $positions = self::positionsFrom($scores, $lowestScoreWins);
+        }
+
+        $results = [];
+        foreach ($game->entrants as $seat => $entrant) {
+            $results[] = new SingleResult(
+                new IdentifiedEntrant($ids[$seat], $entrant),
+                $scores[$seat] ?? null,
+                $positions[$seat],
+            );
+        }
+
+        return new self(...$results);
+    }
+
+    private static function lacks(Game $game, string $what, int|string $entrant) : InvalidResultException {
+        return new InvalidResultException(
+            sprintf('Game %s: the result has no %s for %s.', $game->id, $what, var_export($entrant, true))
+        );
+    }
+
+    private function of(Entrant|int|string $entrant) : ?SingleResult {
+        // As in the whole library, 7 and "7" are the same id
+        $id = (string) ($entrant instanceof Entrant ? $entrant->id() : $entrant);
+
+        return array_find($this->results, static fn (SingleResult $single) : bool => (string) $single->id === $id);
     }
 
     /**
-     * @return array<int> the saved numbers, one for every entrant of the game
+     * @param list<int|string> $ids of the entrants of the game
+     *
+     * @return array<SingleResult> by the place of the entrant in the game, nobody twice and no strangers
      */
-    private static function byEntrant(SavedState $state, string $key, Game $game) : array {
+    private function bySeat(Game $game, array $ids) : array {
+        $given = [];
+        foreach ($this->results as $single) {
+            $id = (string) $single->id;
+            $seat = array_find_key($ids, static fn (int|string $other) : bool => (string) $other === $id)
+                ?? throw new InvalidResultException(
+                    sprintf(
+                        'Game %s: the result names %s, who does not play in it.',
+                        $game->id,
+                        var_export($single->id, true),
+                    )
+                );
+            if (isset($given[$seat])) {
+                throw new InvalidResultException(
+                    sprintf('Game %s: the result has %s twice.', $game->id, var_export($ids[$seat], true))
+                );
+            }
+            $given[$seat] = $single;
+        }
+
+        return $given;
+    }
+
+    /**
+     * @return list<int> the saved numbers, one for every entrant of the game
+     */
+    private static function ofEveryone(SavedState $state, string $key, Game $game) : array {
         $numbers = $state->ints($key);
         if (count($numbers) !== count($game->entrants)) {
             throw $state->invalid(
                 sprintf('game %s is for %d entrants, not %d.', $game->id, count($game->entrants), count($numbers)),
                 $key,
-            );
-        }
-
-        return array_combine($game->entrants, $numbers);
-    }
-
-    /**
-     * @param array<mixed> $given
-     *
-     * @return array<int> one whole number for every entrant of the game and for nobody else
-     */
-    private static function numbers(Game $game, array $given, string $what) : array {
-        $numbers = [];
-        foreach ($game->entrants as $entrant) {
-            if (!array_key_exists($entrant, $given)) {
-                throw new InvalidResultException(
-                    sprintf('Game %s: the result has no %s for %s.', $game->id, $what, var_export($entrant, true))
-                );
-            }
-            $number = $given[$entrant];
-            if (!is_int($number)) {
-                throw new InvalidResultException(
-                    sprintf(
-                        'Game %s: the %s of %s has to be a whole number, not %s.',
-                        $game->id,
-                        $what,
-                        var_export($entrant, true),
-                        is_scalar($number) ? var_export($number, true) : get_debug_type($number),
-                    )
-                );
-            }
-            $numbers[$entrant] = $number;
-        }
-
-        $strangers = array_diff_key($given, $numbers);
-        if ([] !== $strangers) {
-            throw new InvalidResultException(
-                sprintf(
-                    'Game %s: the result has a %s for %s, who does not play in it.',
-                    $game->id,
-                    $what,
-                    var_export(array_key_first($strangers), true),
-                )
             );
         }
 
@@ -197,12 +210,12 @@ final readonly class Result
      */
     private static function positionsFrom(array $scores, bool $lowestScoreWins) : array {
         $positions = [];
-        foreach ($scores as $entrant => $score) {
+        foreach ($scores as $seat => $score) {
             $better = array_filter(
                 $scores,
                 static fn (int $other) : bool => $lowestScoreWins ? $other < $score : $other > $score,
             );
-            $positions[$entrant] = 1 + count($better);
+            $positions[$seat] = 1 + count($better);
         }
 
         return $positions;

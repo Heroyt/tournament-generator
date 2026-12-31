@@ -18,41 +18,43 @@ final readonly class Table
     /**
      * @internal a tournament gives its tables
      *
-     * @param list<array{Game,Result}> $played
+     * @param list<Entrant>            $entrants by spot of the group
+     * @param list<array{Game,Result}> $played   the results as they were recorded
      */
-    public function __construct(Group $group, array $played) {
-        $games = $wins = $draws = $losses = $score = array_fill_keys($group->entrants, 0);
+    public function __construct(Group $group, array $entrants, array $played) {
+        // Everything is counted by spot, so no id is needed
+        $games = $wins = $draws = $losses = $score = array_fill(0, count($entrants), 0);
         foreach ($played as [$game, $result]) {
-            $positions = [];
-            foreach ($game->entrants as $entrant) {
-                $positions[] = $result->position($entrant);
-            }
-            $sharers = array_count_values($positions);
-            foreach ($game->entrants as $entrant) {
-                $position = $result->position($entrant);
-                ++$games[$entrant];
+            // A recorded result has a position for everyone
+            $sharers = array_count_values(
+                array_map(static fn (SingleResult $single) : int => (int) $single->position, $result->results)
+            );
+            foreach ($game->spots as $i => $spot) {
+                $single = $result->results[$i];
+                $position = (int) $single->position;
+                ++$games[$spot];
                 if ($sharers[$position] > 1) {
-                    ++$draws[$entrant];
+                    ++$draws[$spot];
                 } elseif (1 === $position) {
-                    ++$wins[$entrant];
+                    ++$wins[$spot];
                 } else {
-                    ++$losses[$entrant];
+                    ++$losses[$spot];
                 }
-                $score[$entrant] += $result->score($entrant) ?? 0;
+                $score[$spot] += $single->score ?? 0;
             }
         }
 
         $points = [];
-        foreach ($group->entrants as $entrant) {
-            $points[$entrant] = $wins[$entrant] * $group->points->win
-                + $draws[$entrant] * $group->points->draw
-                + $losses[$entrant] * $group->points->loss;
+        foreach (array_keys($entrants) as $spot) {
+            $points[$spot] = $wins[$spot] * $group->points->win
+                + $draws[$spot] * $group->points->draw
+                + $losses[$spot] * $group->points->loss;
         }
 
         // Below zero if a ranks above b, zero if they're level. Averages are compared by cross multiplication,
         // which is exact, unlike floats.
         $direction = $group->lowestScoreWins ? -1 : 1;
-        $compare = static function (int|string $a, int|string $b) use ($games, $points, $score, $direction) : int {
+        $compare = static function (int $a, int $b) use ($games, $points, $score, $direction) : int {
             $gamesOfA = max(1, $games[$a]);
             $gamesOfB = max(1, $games[$b]);
 
@@ -60,24 +62,24 @@ final readonly class Table
                 ?: $direction * ($score[$b] * $gamesOfA <=> $score[$a] * $gamesOfB);
         };
         // The sort is stable, so level entrants stay in the order of their seeding
-        $order = $group->entrants;
+        $order = array_keys($entrants);
         usort($order, $compare);
 
         $rows = [];
         $rank = 1;
-        foreach ($order as $i => $entrant) {
-            if ($i > 0 && 0 !== $compare($order[$i - 1], $entrant)) {
+        foreach ($order as $i => $spot) {
+            if ($i > 0 && 0 !== $compare($order[$i - 1], $spot)) {
                 $rank = $i + 1;
             }
             $rows[] = new TableRow(
-                $entrant,
+                $entrants[$spot],
                 $rank,
-                $games[$entrant],
-                $wins[$entrant],
-                $draws[$entrant],
-                $losses[$entrant],
-                $points[$entrant],
-                $score[$entrant],
+                $games[$spot],
+                $wins[$spot],
+                $draws[$spot],
+                $losses[$spot],
+                $points[$spot],
+                $score[$spot],
             );
         }
         $this->rows = $rows;
@@ -86,7 +88,7 @@ final readonly class Table
     /**
      * Who is level with whom: nothing has decided between the entrants of one tie, although one row comes first.
      *
-     * @return list<list<int|string>> the ids of each tie, best tie first
+     * @return list<list<Entrant>> the entrants of each tie, best tie first
      */
     public function ties() : array {
         $ranks = [];

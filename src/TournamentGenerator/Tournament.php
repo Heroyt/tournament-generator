@@ -37,7 +37,7 @@ final readonly class Tournament
         $games = [];
         foreach ($plan->rounds as $round) {
             foreach ($round->groups as $group) {
-                $games = [...$games, ...self::gamesOf($group)];
+                $games = [...$games, ...self::gamesOf($plan, $group)];
             }
         }
 
@@ -49,11 +49,25 @@ final readonly class Tournament
      * The tournament that was saved with toState(). Its games are taken from the state, not made again.
      *
      * @param array<mixed>              $state
-     * @param array<class-string<Rule>> $rules the application's own rule classes
+     * @param array<class-string<Rule>> $rules    the application's own rule classes
+     * @param array<Entrant>            $entrants the application's objects, matched by their ids; those who don't play
+     *                                            are ignored, and who isn't passed comes back as a SimpleEntrant
      *
-     * @throws InvalidStateException if the state is damaged, or of a version or with a rule that isn't known
+     * @throws InvalidStateException if the state is damaged, or of a version or with a rule that isn't known, or if two
+     *                               of the passed entrants have the same id
      */
-    public static function fromState(array $state, array $rules = []) : self {
+    public static function fromState(array $state, array $rules = [], array $entrants = []) : self {
+        $objects = [];
+        foreach ($entrants as $entrant) {
+            $id = $entrant->id();
+            if (isset($objects[$id])) {
+                throw new InvalidStateException(
+                    sprintf('Two of the passed entrants have the id %s.', var_export($id, true))
+                );
+            }
+            $objects[$id] = $entrant;
+        }
+
         $saved = new SavedState($state, new Rules($rules));
         $version = $saved->value('version');
         if (self::STATE_VERSION !== $version) {
@@ -68,12 +82,12 @@ final readonly class Tournament
         }
         $saved->only('version', 'seed', 'rounds', 'games', 'results');
         $seed = $saved->int('seed');
-        $plan = Plan::fromState($saved);
+        $plan = Plan::fromState($saved, $objects);
         $groups = self::groupsById($plan);
 
         $games = [];
         foreach ($saved->maps('games') as $entry) {
-            $game = Game::fromState($entry, $groups);
+            $game = Game::fromState($entry, $plan, $groups);
             if (isset($games[$game->id])) {
                 throw $entry->invalid(sprintf('the state already has a game %s.', var_export($game->id, true)), 'id');
             }
@@ -91,7 +105,8 @@ final readonly class Tournament
                     'game',
                 );
             }
-            $results[$id] = Result::fromState($entry, $game, $groups[$game->group]->lowestScoreWins);
+            $group = $groups[$game->group];
+            $results[$id] = Result::fromState($entry, $game, $group->idsAt($game->spots), $group->lowestScoreWins);
         }
 
         return new self($plan, $seed, array_values($games), $results);
@@ -106,11 +121,9 @@ final readonly class Tournament
      * @throws InvalidStateException if an own rule saves something that wouldn't come back
      */
     public function toState() : array {
-        $spots = array_map(static fn (Group $group) : array => array_flip($group->entrants), self::groupsById($this->plan));
-
         $games = $results = [];
         foreach ($this->games as $game) {
-            $games[] = $game->toState($spots[$game->group]);
+            $games[] = $game->toState();
             if (isset($this->results[$game->id])) {
                 $results[] = $this->results[$game->id]->toState($game);
             }
@@ -166,7 +179,7 @@ final readonly class Tournament
     /**
      * @param Game|string $game the game or its id
      *
-     * @return null|Result null as long as the game is open
+     * @return null|Result null as long as the game is open; otherwise it has every entrant of the game, in their order
      */
     public function result(Game|string $game) : ?Result {
         return $this->results[$this->game($game)->id] ?? null;
@@ -183,7 +196,8 @@ final readonly class Tournament
     public function record(Game|string $game, Result $result) : self {
         $game = $this->game($game);
         $results = $this->results;
-        $results[$game->id] = $result->recordedFor($game, $this->group($game->group)->lowestScoreWins);
+        $group = $this->group($game->group);
+        $results[$game->id] = $result->recordedFor($game, $group->idsAt($game->spots), $group->lowestScoreWins);
 
         return new self($this->plan, $this->seed, $this->games, $results);
     }
@@ -213,7 +227,7 @@ final readonly class Tournament
             $played[] = [$game, $this->results[$game->id]];
         }
 
-        return new Table($group, $played);
+        return new Table($group, array_map($this->plan->entrant(...), $group->ids), $played);
     }
 
     /**
@@ -263,13 +277,13 @@ final readonly class Tournament
     /**
      * @return list<Game>
      */
-    private static function gamesOf(Group $group) : array {
-        $count = count($group->entrants);
+    private static function gamesOf(Plan $plan, Group $group) : array {
+        $count = count($group->ids);
 
         $games = [];
         foreach ($group->pairing->games($count) as $spots) {
             // The pairing can be the application's own
-            $entrants = Game::entrantsAt($group, $spots) ?? throw new InvalidPlanException(
+            $games[] = Game::at($plan, $group, $group->id . '-' . (count($games) + 1), $spots) ?? throw new InvalidPlanException(
                 sprintf(
                     'Group %s: its pairing made a game of the spots [%s], but a game needs two or more different spots from 0 to %d.',
                     var_export($group->id, true),
@@ -277,7 +291,6 @@ final readonly class Tournament
                     $count - 1,
                 )
             );
-            $games[] = new Game($group->id . '-' . (count($games) + 1), $group->id, $entrants);
         }
 
         return $games;

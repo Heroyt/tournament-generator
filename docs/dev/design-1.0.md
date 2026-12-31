@@ -1,6 +1,6 @@
 # Design of 1.0
 
-Decided on 29 and 30 December 2026. The words are defined in `GLOSSARY.md`, the reasons for the larger decisions are in `docs/adr/`. Where `options-2026-12.md` or `core-sketch-2026-12.md` differ, this page counts.
+Decided from 29 to 31 December 2026. The words are defined in `GLOSSARY.md`, the reasons for the larger decisions are in `docs/adr/`. Where `options-2026-12.md` or `core-sketch-2026-12.md` differ, this page counts.
 
 ## How it looks
 
@@ -14,7 +14,10 @@ $final = new Group('final', [new Best(1, from: $a), new Best(1, from: $b)], new 
 $plan = new Plan(new Round($a, $b), new Round($final));
 
 $tournament = Tournament::start($plan, seed: 2027);
-$tournament = $tournament->record($gameId, Result::scores(['red' => 5, 'blue' => 3]));
+$tournament = $tournament->record($gameId, new Result(
+    new SingleResult('red', score: 5),
+    new SingleResult('blue', score: 3),
+));
 $tournament->table($a);
 $tournament = $tournament->finishRound();
 ```
@@ -25,6 +28,7 @@ $tournament = $tournament->finishRound();
 - Rounds are strict steps. Categories run one after another by default, or in parallel if the tournament says so. A category that takes entrants from another one always waits for it.
 - With parallel categories, the application says which round it finishes.
 - Categories, rounds, groups and entrants have ids and no names.
+- An entrant is an object of the application with an id, or a plain id. Games, tables and results always give entrants back as objects, the application's own where it passed them.
 - An entrant can't move from one tournament to another. The application starts the next one with the table of the first.
 
 ## Rules are strategy objects
@@ -75,6 +79,7 @@ interface ProgressionRule
 
 ## Results and tables
 
+- A result has one object per entrant, with a score, a position, or both.
 - Positions decide a game. They're given directly or worked out from the scores, highest first unless the group says lowest first. Equal scores share a position.
 - Scores and points are whole numbers.
 - Default points: 3 and 0 for two entrants with 1 for a draw, 3, 2, 0 for three, 3, 2, 1, 0 for four. Above that they have to be given. They can be changed per group.
@@ -97,6 +102,7 @@ interface ProgressionRule
 ## Saving
 
 - The state is plain data with a version number. The application stores it as JSON or in its own tables.
+- Entrants are saved as ids only. The application passes its objects when loading.
 - Rules are saved with a type name and never with a class name.
 - 1.0 doesn't read exports of 0.x. The upgrade guide shows how to finish running tournaments on 0.6 and how to move a setup over.
 
