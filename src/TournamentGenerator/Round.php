@@ -17,4 +17,27 @@ final readonly class Round
         }
         $this->groups = array_values($groups);
     }
+
+    /**
+     * @internal
+     *
+     * @return array<string,mixed>
+     */
+    public function toState() : array {
+        return ['groups' => array_map(static fn (Group $group) : array => $group->toState(), $this->groups)];
+    }
+
+    /**
+     * @internal
+     */
+    public static function fromState(SavedState $state) : self {
+        $state->only('groups');
+        $groups = array_map(Group::fromState(...), $state->maps('groups'));
+
+        try {
+            return new self(...$groups);
+        } catch (InvalidPlanException $e) {
+            throw $state->invalid($e->getMessage(), 'groups', $e);
+        }
+    }
 }

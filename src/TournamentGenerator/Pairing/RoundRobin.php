@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace TournamentGenerator\Pairing;
 
 use TournamentGenerator\Exception\InvalidPlanException;
+use TournamentGenerator\SavedState;
 
 /**
  * Everyone against everyone.
@@ -21,6 +22,18 @@ final readonly class RoundRobin implements Pairing
         if ($passes < 1) {
             throw new InvalidPlanException("Everyone has to meet at least once, not {$passes} times.");
         }
+    }
+
+    public static function type() : string {
+        return 'round-robin';
+    }
+
+    public function toState() : array {
+        return ['passes' => $this->passes];
+    }
+
+    public static function fromState(SavedState $state) : static {
+        return new self($state->int('passes'));
     }
 
     /**

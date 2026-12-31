@@ -17,6 +17,7 @@ use TournamentGenerator\Pairing\RoundRobin;
 use TournamentGenerator\Plan;
 use TournamentGenerator\Result;
 use TournamentGenerator\Round;
+use TournamentGenerator\SavedState;
 use TournamentGenerator\Tournament;
 
 /**
@@ -310,6 +311,18 @@ final class ResultTest extends TestCase
         $pairing = new readonly class () implements Pairing {
             public function games(int $spots) : array {
                 return [[0, 1, 2]];
+            }
+
+            public static function type() : string {
+                return 'trio';
+            }
+
+            public function toState() : array {
+                return [];
+            }
+
+            public static function fromState(SavedState $state) : static {
+                return new self();
             }
         };
 

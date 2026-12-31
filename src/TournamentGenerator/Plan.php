@@ -41,4 +41,28 @@ final readonly class Plan
             }
         }
     }
+
+    /**
+     * @internal
+     *
+     * @return array<string,mixed> the part of the state that the plan makes up
+     */
+    public function toState() : array {
+        return ['rounds' => array_map(static fn (Round $round) : array => $round->toState(), $this->rounds)];
+    }
+
+    /**
+     * @internal
+     *
+     * @param SavedState $state the whole state
+     */
+    public static function fromState(SavedState $state) : self {
+        $rounds = array_map(Round::fromState(...), $state->maps('rounds'));
+
+        try {
+            return new self(...$rounds);
+        } catch (InvalidPlanException $e) {
+            throw $state->invalid($e->getMessage(), 'rounds', $e);
+        }
+    }
 }

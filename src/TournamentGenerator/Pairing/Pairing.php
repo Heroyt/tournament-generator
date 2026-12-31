@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 namespace TournamentGenerator\Pairing;
 
+use TournamentGenerator\Rule;
+
 /**
  * Decides who plays whom in a group.
  */
-interface Pairing
+interface Pairing extends Rule
 {
     /**
      * The games of a group, in the order they should be played.

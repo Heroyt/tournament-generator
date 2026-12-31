@@ -44,4 +44,38 @@ final readonly class Group
         }
         $this->entrants = array_values($entrants);
     }
+
+    /**
+     * @internal
+     *
+     * @return array<string,mixed> the pairing is still an object, Rules turns it into plain data
+     */
+    public function toState() : array {
+        return [
+            'id'              => $this->id,
+            'entrants'        => $this->entrants,
+            'pairing'         => $this->pairing,
+            'points'          => $this->points->toState(),
+            'lowestScoreWins' => $this->lowestScoreWins,
+        ];
+    }
+
+    /**
+     * @internal
+     */
+    public static function fromState(SavedState $state) : self {
+        $state->only('id', 'entrants', 'pairing', 'points', 'lowestScoreWins');
+        $id = $state->id('id');
+        $entrants = $state->ids('entrants');
+        $pairing = $state->rule('pairing', Pairing::class);
+        $points = Points::fromState($state->map('points'));
+        $lowestScoreWins = $state->bool('lowestScoreWins');
+
+        try {
+            return new self($id, $entrants, $pairing, $points, $lowestScoreWins);
+        } catch (InvalidPlanException $e) {
+            // Only the entrants can be refused here, the types of the rest are checked above
+            throw $state->invalid($e->getMessage(), 'entrants', $e);
+        }
+    }
 }

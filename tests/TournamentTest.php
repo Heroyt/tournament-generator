@@ -14,6 +14,7 @@ use TournamentGenerator\Pairing\Pairing;
 use TournamentGenerator\Pairing\RoundRobin;
 use TournamentGenerator\Plan;
 use TournamentGenerator\Round;
+use TournamentGenerator\SavedState;
 use TournamentGenerator\Tournament;
 
 /**
@@ -150,6 +151,18 @@ final class TournamentTest extends TestCase
 
             public function games(int $spots) : array {
                 return $this->games;
+            }
+
+            public static function type() : string {
+                return 'given';
+            }
+
+            public function toState() : array {
+                return ['games' => array_map(static fn (array $spots) : array => ['spots' => $spots], $this->games)];
+            }
+
+            public static function fromState(SavedState $state) : static {
+                return new self(array_map(static fn (SavedState $game) : array => $game->ints('spots'), $state->maps('games')));
             }
         };
     }

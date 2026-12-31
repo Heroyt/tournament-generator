@@ -1,0 +1,183 @@
+<?php
+
+declare(strict_types=1);
+
+namespace TournamentGenerator;
+
+use Throwable;
+use TournamentGenerator\Exception\InvalidStateException;
+
+/**
+ * A map or list in a saved state. Whatever is read from it is checked, and a refusal names the path in the state,
+ * for example rounds.0.groups.1.entrants.
+ */
+final readonly class SavedState
+{
+    /**
+     * @internal a tournament makes it from the array it's loaded from
+     *
+     * @param array<mixed> $data
+     */
+    public function __construct(
+        private array $data,
+        private Rules $rules,
+        private string $path = '',
+    ) {}
+
+    /**
+     * The value as it is, for what the other methods don't cover. Whoever reads it has to check it.
+     */
+    public function value(int|string $key) : mixed {
+        return array_key_exists($key, $this->data) ? $this->data[$key] : throw $this->invalid('is missing.', $key);
+    }
+
+    public function isNull(int|string $key) : bool {
+        return null === $this->value($key);
+    }
+
+    public function int(int|string $key) : int {
+        $value = $this->value($key);
+
+        return is_int($value) ? $value : throw $this->wrong($key, 'a whole number', $value);
+    }
+
+    public function string(int|string $key) : string {
+        $value = $this->value($key);
+
+        return is_string($value) ? $value : throw $this->wrong($key, 'a text', $value);
+    }
+
+    public function bool(int|string $key) : bool {
+        $value = $this->value($key);
+
+        return is_bool($value) ? $value : throw $this->wrong($key, 'true or false', $value);
+    }
+
+    /**
+     * An id of an entrant or a group.
+     */
+    public function id(int|string $key) : int|string {
+        $value = $this->value($key);
+
+        return is_int($value) || is_string($value) ? $value : throw $this->wrong($key, 'a whole number or a text', $value);
+    }
+
+    /**
+     * @return list<int>
+     */
+    public function ints(int|string $key) : array {
+        $list = $this->list($key);
+
+        return array_map($list->int(...), array_keys($list->data));
+    }
+
+    /**
+     * @return list<int|string>
+     */
+    public function ids(int|string $key) : array {
+        $list = $this->list($key);
+
+        return array_map($list->id(...), array_keys($list->data));
+    }
+
+    public function map(int|string $key) : self {
+        $value = $this->value($key);
+        if (!is_array($value) || !array_all($value, static fn (mixed $item, int|string $name) : bool => is_string($name))) {
+            throw $this->wrong($key, 'a map', $value);
+        }
+
+        return new self($value, $this->rules, $this->pathTo($key));
+    }
+
+    /**
+     * @return list<self> a list of maps
+     */
+    public function maps(int|string $key) : array {
+        $list = $this->list($key);
+
+        return array_map($list->map(...), array_keys($list->data));
+    }
+
+    /**
+     * The rule saved in the map at the key, made by the class that has its type name.
+     *
+     * @template T of Rule
+     *
+     * @param class-string<T> $kind what the rule has to be, for example a pairing
+     *
+     * @return T
+     */
+    public function rule(int|string $key, string $kind) : Rule {
+        $state = $this->map($key);
+        $type = $state->string('type');
+        $class = $this->rules->class($type) ?? throw $state->invalid(
+            sprintf('there is no rule of the type %s. An own rule class has to be passed when loading.', var_export($type, true)),
+            'type',
+        );
+        if (!is_a($class, $kind, true)) {
+            throw $state->invalid(sprintf("the rule %s can't be used here.", var_export($type, true)), 'type');
+        }
+
+        try {
+            $rule = $class::fromState($state);
+        } catch (InvalidStateException $e) {
+            throw $e;
+        } catch (Throwable $e) {
+            // The class can be the application's own, and it can throw anything
+            throw $state->invalid($e->getMessage(), previous: $e);
+        }
+        $state->refuseKeysBesides(['type' => $type] + $rule->toState());
+
+        return $rule;
+    }
+
+    /**
+     * Refuses every other key, so that a typo doesn't get lost.
+     */
+    public function only(string ...$keys) : void {
+        $this->refuseKeysBesides(array_flip($keys));
+    }
+
+    /**
+     * The exception that refuses this map or list, or the value at the key.
+     */
+    public function invalid(string $problem, int|string|null $key = null, ?Throwable $previous = null) : InvalidStateException {
+        $path = null === $key ? $this->path : $this->pathTo($key);
+
+        return new InvalidStateException("{$path}: {$problem}", previous: $previous);
+    }
+
+    /**
+     * @param array<mixed> $known
+     */
+    private function refuseKeysBesides(array $known) : void {
+        foreach ($this->data as $key => $value) {
+            if (!array_key_exists($key, $known)) {
+                throw $this->invalid('unknown key.', $key);
+            }
+            if (is_array($value) && is_array($known[$key])) {
+                new self($value, $this->rules, $this->pathTo($key))->refuseKeysBesides($known[$key]);
+            }
+        }
+    }
+
+    private function list(int|string $key) : self {
+        $value = $this->value($key);
+        if (!is_array($value) || !array_is_list($value)) {
+            throw $this->wrong($key, 'a list', $value);
+        }
+
+        return new self($value, $this->rules, $this->pathTo($key));
+    }
+
+    private function pathTo(int|string $key) : string {
+        return ltrim("{$this->path}.{$key}", '.');
+    }
+
+    private function wrong(int|string $key, string $expected, mixed $value) : InvalidStateException {
+        return $this->invalid(
+            sprintf('has to be %s, not %s.', $expected, is_scalar($value) ? var_export($value, true) : get_debug_type($value)),
+            $key,
+        );
+    }
+}

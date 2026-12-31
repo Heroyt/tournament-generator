@@ -62,6 +62,38 @@ final readonly class Result
     }
 
     /**
+     * A recorded result of the game as plain data, positions and scores in the order of its entrants.
+     *
+     * @internal
+     *
+     * @return array<string,mixed>
+     */
+    public function toState(Game $game) : array {
+        return [
+            'game'      => $game->id,
+            'positions' => array_map($this->position(...), $game->entrants),
+            'scores'    => null === $this->scores ? null : array_map($this->score(...), $game->entrants),
+        ];
+    }
+
+    /**
+     * The result of the game as it was saved, checked like one that's recorded.
+     *
+     * @internal
+     */
+    public static function fromState(SavedState $state, Game $game, bool $lowestScoreWins) : self {
+        $state->only('game', 'positions', 'scores');
+        $positions = self::byEntrant($state, 'positions', $game);
+        $scores = $state->isNull('scores') ? null : self::byEntrant($state, 'scores', $game);
+
+        try {
+            return self::positions($positions, $scores)->recordedFor($game, $lowestScoreWins);
+        } catch (InvalidResultException $e) {
+            throw $state->invalid($e->getMessage(), previous: $e);
+        }
+    }
+
+    /**
      * The result as it's recorded for a game: checked, and with the positions worked out.
      *
      * @internal
@@ -75,6 +107,21 @@ final readonly class Result
         self::checkPositions($game, $positions);
 
         return new self($positions, $scores);
+    }
+
+    /**
+     * @return array<int> the saved numbers, one for every entrant of the game
+     */
+    private static function byEntrant(SavedState $state, string $key, Game $game) : array {
+        $numbers = $state->ints($key);
+        if (count($numbers) !== count($game->entrants)) {
+            throw $state->invalid(
+                sprintf('game %s is for %d entrants, not %d.', $game->id, count($game->entrants), count($numbers)),
+                $key,
+            );
+        }
+
+        return array_combine($game->entrants, $numbers);
     }
 
     /**

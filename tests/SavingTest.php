@@ -1,0 +1,666 @@
+<?php
+
+declare(strict_types=1);
+
+namespace TournamentGenerator\Tests;
+
+use PHPUnit\Framework\Attributes\CoversNothing;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
+use PHPUnit\Framework\TestCase;
+use Random\Engine\Mt19937;
+use Random\Randomizer;
+use RangeException;
+use stdClass;
+use TournamentGenerator\Exception\TournamentException;
+use TournamentGenerator\Game;
+use TournamentGenerator\Group;
+use TournamentGenerator\Pairing\Pairing;
+use TournamentGenerator\Pairing\RoundRobin;
+use TournamentGenerator\Plan;
+use TournamentGenerator\Result;
+use TournamentGenerator\Round;
+use TournamentGenerator\Rule;
+use TournamentGenerator\SavedState;
+use TournamentGenerator\Table;
+use TournamentGenerator\Tournament;
+
+/**
+ * @internal
+ */
+#[CoversNothing]
+final class SavingTest extends TestCase
+{
+    /** Stands for "take the key out" in a changed state */
+    private const string REMOVED = '(removed)';
+
+    public function testTheSavedExampleOfVersion1Loads() : void {
+        $tournament = Tournament::fromState(self::example());
+
+        self::assertSame(2027, $tournament->seed);
+        self::assertSame(['A-1', 'A-2', '7-1', 'A-3', 'A-4', 'A-5', 'A-6'], self::ids($tournament->games()));
+        self::assertSame(['A-3', 'A-4', 'A-5', 'A-6'], self::ids($tournament->openGames()));
+        self::assertSame(
+            [[22, 1, 5, 3], ['23', 2, 2, 0], ['red', 2, 2, 0], ['blue', 4, 1, 1]],
+            self::standing($tournament->table('A')),
+        );
+        self::assertSame([['green', 1, 3, 58], [5, 2, 0, 61]], self::standing($tournament->table(7)));
+    }
+
+    public function testTheSavedExampleIsSavedAgainUnchanged() : void {
+        self::assertSame(self::example(), Tournament::fromState(self::example())->toState());
+    }
+
+    public function testALoadedTournamentGoesOn() : void {
+        $tournament = Tournament::fromState(self::example());
+
+        $tournament = $tournament->record('A-3', Result::scores(['23' => 4, 'blue' => 0]))->removeResult('A-1');
+
+        self::assertSame(['A-1', 'A-4', 'A-5', 'A-6'], self::ids($tournament->openGames('A')));
+        self::assertSame(['23', 1, 7, 4], self::standing($tournament->table('A'))[0]);
+    }
+
+    #[DataProvider('plans')]
+    public function testSavedAndLoadedAfterEveryResultEndsLikePlayedInOneGo(Plan $plan) : void {
+        $randomizer = new Randomizer(new Mt19937(2027));
+        $straight = Tournament::start($plan, seed: 2027);
+        $reloaded = self::reload($straight);
+
+        // Results don't have to come in the order of the games
+        foreach ($randomizer->shuffleArray($straight->games()) as $game) {
+            $result = self::randomResult($game, $randomizer);
+            $straight = $straight->record($game, $result);
+            $reloaded = self::reload($reloaded->record($game, $result));
+
+            self::assertSame(self::everything($straight, $plan), self::everything($reloaded, $plan));
+        }
+        self::assertSame([], $reloaded->openGames());
+    }
+
+    /**
+     * @return iterable<string,array{Plan}>
+     */
+    public static function plans() : iterable {
+        for ($count = 2; $count <= 9; ++$count) {
+            $entrants = range(1, $count);
+
+            yield "{$count} entrants" => [new Plan(new Round(new Group('A', $entrants, new RoundRobin())))];
+
+            yield "{$count} entrants, twice, lowest score wins" => [
+                new Plan(new Round(new Group('A', $entrants, new RoundRobin(2), lowestScoreWins: true))),
+            ];
+        }
+
+        yield 'two rounds with several groups' => [
+            new Plan(
+                new Round(
+                    new Group('A', [22, '23', 'red', 'blue'], new RoundRobin()),
+                    new Group(7, ['green', 5, 'pink'], new RoundRobin(3), lowestScoreWins: true),
+                ),
+                new Round(
+                    new Group('final', ['red', 22], new RoundRobin(3)),
+                    new Group('', ['23', 5, 'gold', 'gray', 'cyan'], new RoundRobin()),
+                ),
+            ),
+        ];
+    }
+
+    #[TestWith([22, 'A'])]
+    #[TestWith(['22', 'A'])]
+    #[TestWith(['red', 7])]
+    #[TestWith(['red', '7'])]
+    public function testEveryIdKeepsItsType(int|string $entrant, int|string $group) : void {
+        $plan = new Plan(new Round(new Group($group, [$entrant, 'other'], new RoundRobin())));
+
+        $tournament = self::reload(Tournament::start($plan)->record($group . '-1', Result::scores([$entrant => 2, 'other' => 1])));
+
+        $game = $tournament->games($group)[0];
+        self::assertSame($group, $game->group);
+        self::assertSame([$entrant, 'other'], $game->entrants);
+        self::assertSame($entrant, $tournament->table($group)->rows[0]->entrant);
+    }
+
+    public function testKeepsEverythingAboutTheGroups() : void {
+        $plan = new Plan(new Round(new Group('A', ['red', 'blue'], new RoundRobin(2), lowestScoreWins: true)));
+
+        $tournament = self::reload(Tournament::start($plan, seed: -5));
+
+        self::assertEquals($plan, $tournament->plan);
+        self::assertSame(-5, $tournament->seed);
+    }
+
+    public function testAnOwnPairingIsSavedByItsTypeNameAndLoadedIfItIsPassed() : void {
+        $pairing = self::chain(1);
+        $plan = new Plan(new Round(new Group('A', ['red', 'blue', 'gold'], $pairing)));
+        $tournament = Tournament::start($plan, seed: 1)->record('A-1', Result::scores(['blue' => 1, 'gold' => 0]));
+
+        $state = self::throughJson($tournament->toState());
+        $loaded = Tournament::fromState($state, rules: [$pairing::class]);
+
+        self::assertEquals($tournament, $loaded);
+        $json = json_encode($state, JSON_THROW_ON_ERROR);
+        self::assertStringContainsString('"pairing":{"type":"chain","first":1}', $json);
+        self::assertStringNotContainsString('anonymous', $json);
+        self::assertStringNotContainsString('\\', $json);
+    }
+
+    public function testRefusesAPairingThatIsNotPassed() : void {
+        $plan = new Plan(new Round(new Group('A', ['red', 'blue'], self::chain())));
+        $state = Tournament::start($plan)->toState();
+
+        self::assertRefused($state, "rounds.0.groups.0.pairing.type: there is no rule of the type 'chain'.");
+    }
+
+    public function testNeverCreatesAClassThatTheFileNames() : void {
+        $state = self::change(self::example(), 'rounds.0.groups.0.pairing.type', RoundRobin::class);
+
+        self::assertRefused($state, "there is no rule of the type 'TournamentGenerator\\\\Pairing\\\\RoundRobin'.");
+    }
+
+    public function testRefusesAnOwnRuleWithTheTypeNameOfABuiltInOne() : void {
+        $this->expectException(TournamentException::class);
+        $this->expectExceptionMessage("have the same type name 'round-robin'");
+        Tournament::fromState(self::example(), rules: [self::impostor()::class]);
+    }
+
+    public function testRefusesTwoOwnRulesWithTheSameTypeName() : void {
+        $this->expectException(TournamentException::class);
+        $this->expectExceptionMessage("have the same type name 'chain'");
+        Tournament::fromState(self::example(), rules: [self::chain()::class, self::otherChain()::class]);
+    }
+
+    public function testTakesTheSameRuleClassMoreThanOnce() : void {
+        $tournament = Tournament::fromState(self::example(), rules: [RoundRobin::class, RoundRobin::class]);
+
+        self::assertSame(self::example(), $tournament->toState());
+    }
+
+    public function testRefusesToSaveARuleThatWouldBeLoadedAsAnother() : void {
+        $plan = new Plan(new Round(new Group('A', ['red', 'blue'], self::impostor())));
+
+        $this->expectException(TournamentException::class);
+        $this->expectExceptionMessage("have the same type name 'round-robin'");
+        Tournament::start($plan)->toState();
+    }
+
+    public function testRefusesToSaveTwoRulesWithTheSameTypeName() : void {
+        $plan = new Plan(new Round(
+            new Group('A', ['red', 'blue'], self::chain()),
+            new Group('B', ['gold', 'gray'], self::otherChain()),
+        ));
+
+        $this->expectException(TournamentException::class);
+        $this->expectExceptionMessage("have the same type name 'chain'");
+        Tournament::start($plan)->toState();
+    }
+
+    /**
+     * @param array<string,mixed> $data
+     */
+    #[TestWith([['weight' => 1.5], 'rounds.0.groups.0.pairing.weight: a saved state can\'t hold float.'])]
+    #[TestWith([['by' => [new stdClass()]], 'rounds.0.groups.0.pairing.by.0: a saved state can\'t hold stdClass.'])]
+    #[TestWith([['seats' => [1 => 'red']], 'rounds.0.groups.0.pairing.seats: a map can\'t have the number 1 as a key.'])]
+    #[TestWith([['type' => 'other'], 'rounds.0.groups.0.pairing: the key \'type\' is taken by the type name of the rule.'])]
+    public function testRefusesToSaveWhatWouldNotComeBack(array $data, string $message) : void {
+        $plan = new Plan(new Round(new Group('A', ['red', 'blue'], self::keeping($data))));
+
+        $this->expectException(TournamentException::class);
+        $this->expectExceptionMessage($message);
+        Tournament::start($plan)->toState();
+    }
+
+    public function testSavesWhatAnOwnRuleKeeps() : void {
+        $data = ['lists' => [[0, 1], []], 'map' => ['a' => null, 'b' => true, 'c' => 'text'], 'empty' => []];
+        $pairing = self::keeping($data);
+        $plan = new Plan(new Round(new Group('A', ['red', 'blue'], $pairing)));
+        $state = self::throughJson(Tournament::start($plan)->toState());
+
+        $loaded = Tournament::fromState($state, rules: [$pairing::class]);
+
+        self::assertSame($state, $loaded->toState());
+    }
+
+    public function testRefusesAKeyThatAnOwnRuleDoesNotSave() : void {
+        $pairing = self::chain();
+        $plan = new Plan(new Round(new Group('A', ['red', 'blue'], $pairing)));
+        $state = self::change(Tournament::start($plan)->toState(), 'rounds.0.groups.0.pairing.frist', 1);
+
+        self::assertRefused($state, 'rounds.0.groups.0.pairing.frist: unknown key.', [$pairing::class]);
+    }
+
+    public function testRefusesAnUnknownKeyDeepInAnOwnRule() : void {
+        $pairing = self::listed([[0, 1]]);
+        $plan = new Plan(new Round(new Group('A', ['red', 'blue'], $pairing)));
+        $state = self::change(Tournament::start($plan)->toState(), 'rounds.0.groups.0.pairing.games.0.spost', [1, 0]);
+
+        self::assertRefused($state, 'rounds.0.groups.0.pairing.games.0.spost: unknown key.', [$pairing::class]);
+    }
+
+    #[TestWith([self::REMOVED, 'rounds.0.groups.0.pairing.first: is missing.'])]
+    #[TestWith(['1', "rounds.0.groups.0.pairing.first: has to be a whole number, not '1'."])]
+    #[TestWith([-1, 'rounds.0.groups.0.pairing: A chain cannot start before the first spot.'])]
+    public function testNamesThePathWhenAnOwnRuleCannotBeRead(int|string $first, string $message) : void {
+        $pairing = self::chain();
+        $plan = new Plan(new Round(new Group('A', ['red', 'blue'], $pairing)));
+        $state = self::change(Tournament::start($plan)->toState(), 'rounds.0.groups.0.pairing.first', $first);
+
+        self::assertRefused($state, $message, [$pairing::class]);
+    }
+
+    public function testRefusesARuleOfAnotherKind() : void {
+        $rule = self::notAPairing();
+        $state = self::change(self::example(), 'rounds.0.groups.0.pairing', ['type' => 'not-a-pairing']);
+
+        self::assertRefused($state, "rounds.0.groups.0.pairing.type: the rule 'not-a-pairing' can't be used here.", [$rule::class]);
+    }
+
+    #[DataProvider('damagedStates')]
+    public function testRefusesADamagedState(string $path, mixed $value, string $message) : void {
+        self::assertRefused(self::change(self::example(), $path, $value), $message);
+    }
+
+    /**
+     * @return iterable<string,array{string,mixed,string}> what is changed in the saved example, and the refusal
+     */
+    public static function damagedStates() : iterable {
+        yield 'no version' => ['version', self::REMOVED, 'version: is missing.'];
+
+        yield 'a newer version' => ['version', 2, 'version: the state has version 2, but this library only reads version 1.'];
+
+        yield 'a version as text' => ['version', '1', "version: the state has version '1', but"];
+
+        yield 'an unknown key' => ['sede', 1, 'sede: unknown key.'];
+
+        yield 'no seed' => ['seed', self::REMOVED, 'seed: is missing.'];
+
+        yield 'a seed with decimals' => ['seed', 1.5, 'seed: has to be a whole number, not 1.5.'];
+
+        yield 'rounds are no list' => ['rounds', 'A', "rounds: has to be a list, not 'A'."];
+
+        yield 'no rounds' => ['rounds', [], 'rounds: A plan needs at least one round.'];
+
+        yield 'a round is no map' => ['rounds.0', [1, 2], 'rounds.0: has to be a map, not array.'];
+
+        yield 'a round without groups' => ['rounds.0.groups', [], 'rounds.0.groups: A round needs at least one group.'];
+
+        yield 'a misspelled setting' => ['rounds.0.groups.0.lowestScoreWin', true, 'rounds.0.groups.0.lowestScoreWin: unknown key.'];
+
+        yield 'a group id that is no id' => ['rounds.0.groups.0.id', null, 'rounds.0.groups.0.id: has to be a whole number or a text, not null.'];
+
+        yield 'two groups with one id' => ['rounds.0.groups.1.id', 'A', "rounds: Group 'A': the plan already has a group with this id."];
+
+        yield 'entrants are no list' => ['rounds.0.groups.1.entrants', ['a' => 'red'], 'rounds.0.groups.1.entrants: has to be a list, not array.'];
+
+        yield 'an entrant that is no id' => ['rounds.0.groups.1.entrants.1', 5.5, 'rounds.0.groups.1.entrants.1: has to be a whole number or a text, not 5.5.'];
+
+        yield 'an entrant twice' => ['rounds.0.groups.1.entrants.1', 'green', "rounds.0.groups.1.entrants: Group 7 has the entrant 'green' twice."];
+
+        yield 'too few entrants' => ['rounds.0.groups.1.entrants', ['green'], 'rounds.0.groups.1.entrants: Group 7 needs at least two entrants, it has 1.'];
+
+        yield '22 and "22" in two groups' => ['rounds.0.groups.1.entrants.1', '22', "rounds: Group 7 has the entrant '22', but the plan also has 22."];
+
+        yield 'an unknown pairing' => ['rounds.0.groups.0.pairing.type', 'swiss', "rounds.0.groups.0.pairing.type: there is no rule of the type 'swiss'."];
+
+        yield 'a pairing without a type' => ['rounds.0.groups.0.pairing.type', self::REMOVED, 'rounds.0.groups.0.pairing.type: is missing.'];
+
+        yield 'an impossible pairing' => ['rounds.0.groups.0.pairing.passes', 0, 'rounds.0.groups.0.pairing: Everyone has to meet at least once, not 0 times.'];
+
+        yield 'a misspelled pairing setting' => ['rounds.0.groups.0.pairing.pases', 2, 'rounds.0.groups.0.pairing.pases: unknown key.'];
+
+        yield 'points without loss' => ['rounds.0.groups.0.points.loss', self::REMOVED, 'rounds.0.groups.0.points.loss: is missing.'];
+
+        yield 'unknown points' => ['rounds.0.groups.0.points.bonus', 1, 'rounds.0.groups.0.points.bonus: unknown key.'];
+
+        yield 'a number for yes or no' => ['rounds.0.groups.0.lowestScoreWins', 0, 'rounds.0.groups.0.lowestScoreWins: has to be true or false, not 0.'];
+
+        yield 'a game is no map' => ['games.0', 'A-1', "games.0: has to be a map, not 'A-1'."];
+
+        yield 'a game id that is no text' => ['games.0.id', 1, 'games.0.id: has to be a text, not 1.'];
+
+        yield 'two games with one id' => ['games.1.id', 'A-1', "games.1.id: the state already has a game 'A-1'."];
+
+        yield 'a game of an unknown group' => ['games.0.group', 'B', "games.0.group: the plan has no group 'B'."];
+
+        yield 'a group id of another type' => ['games.2.group', '7', "games.2.group: the plan has no group '7'."];
+
+        yield 'a spot out of range' => ['games.0.spots.1', 4, 'games.0.spots: a game needs two or more different spots from 0 to 3.'];
+
+        yield 'a negative spot' => ['games.0.spots.0', -1, 'games.0.spots: a game needs two or more different spots from 0 to 3.'];
+
+        yield 'a spot twice' => ['games.0.spots.1', 0, 'games.0.spots: a game needs two or more different spots from 0 to 3.'];
+
+        yield 'a game of one' => ['games.0.spots', [0], 'games.0.spots: a game needs two or more different spots from 0 to 3.'];
+
+        yield 'a spot as text' => ['games.0.spots.0', '0', "games.0.spots.0: has to be a whole number, not '0'."];
+
+        yield 'an unknown key in a game' => ['games.0.entrants', [22, 'blue'], 'games.0.entrants: unknown key.'];
+
+        yield 'a result of an unknown game' => ['results.0.game', 'A-9', "results.0.game: the state has no game 'A-9'."];
+
+        yield 'two results of one game' => ['results.1.game', 'A-1', "results.1.game: the state already has a result of game 'A-1'."];
+
+        yield 'positions for too many' => ['results.0.positions', [1, 2, 3], 'results.0.positions: game A-1 is for 2 entrants, not 3.'];
+
+        yield 'scores for too few' => ['results.0.scores', [3], 'results.0.scores: game A-1 is for 2 entrants, not 1.'];
+
+        yield 'no scores key' => ['results.1.scores', self::REMOVED, 'results.1.scores: is missing.'];
+
+        yield 'impossible positions' => ['results.0.positions', [2, 2], 'results.0: Game A-1: the positions 2, 2 are impossible.'];
+
+        yield 'a score with decimals' => ['results.0.scores.0', 1.5, 'results.0.scores.0: has to be a whole number, not 1.5.'];
+
+        yield 'an unknown key in a result' => ['results.0.winner', 22, 'results.0.winner: unknown key.'];
+
+        yield 'no results' => ['results', self::REMOVED, 'results: is missing.'];
+    }
+
+    /**
+     * Whatever is changed, the library answers with its own exception, or nothing of the change is lost.
+     */
+    public function testEveryChangedStateIsRefusedOrKeptAsItIs() : void {
+        $example = self::example();
+        $values = [self::REMOVED, null, true, -1, 0, 1, 999, 1.5, '', 'x', '22', [], [0], [1, 1], ['x' => 1], new stdClass()];
+        foreach (self::paths($example) as $path) {
+            foreach ($values as $value) {
+                $changed = self::change($example, $path, $value);
+
+                try {
+                    $saved = Tournament::fromState($changed)->toState();
+                } catch (TournamentException) {
+                    continue;
+                }
+                self::assertSame($changed, $saved, $path);
+            }
+        }
+    }
+
+    /**
+     * @param array<mixed>             $state
+     * @param list<class-string<Rule>> $rules
+     */
+    private static function assertRefused(array $state, string $message, array $rules = []) : void {
+        try {
+            Tournament::fromState($state, $rules);
+            self::fail('The state was loaded.');
+        } catch (TournamentException $e) {
+            self::assertStringContainsString($message, $e->getMessage());
+        }
+    }
+
+    /**
+     * @return array<mixed>
+     */
+    private static function example() : array {
+        $json = file_get_contents(__DIR__ . '/fixtures/state-version-1.json');
+        self::assertIsString($json);
+        $state = json_decode($json, true, flags: JSON_THROW_ON_ERROR);
+        self::assertIsArray($state);
+
+        return $state;
+    }
+
+    /**
+     * @param array<mixed> $state
+     *
+     * @return array<mixed>
+     */
+    private static function throughJson(array $state) : array {
+        $decoded = json_decode(json_encode($state, JSON_THROW_ON_ERROR), true, flags: JSON_THROW_ON_ERROR);
+        self::assertSame($state, $decoded);
+
+        return $state;
+    }
+
+    private static function reload(Tournament $tournament) : Tournament {
+        return Tournament::fromState(self::throughJson($tournament->toState()));
+    }
+
+    /**
+     * @return array<mixed> all that a tournament tells, the groups asked for with the objects of the first plan
+     */
+    private static function everything(Tournament $tournament, Plan $plan) : array {
+        $tables = $results = [];
+        foreach ($plan->rounds as $round) {
+            foreach ($round->groups as $group) {
+                $tables[] = self::standing($tournament->table($group));
+                $results[] = [self::ids($tournament->openGames($group)), self::ids($tournament->playedGames($group))];
+            }
+        }
+        foreach ($tournament->games() as $game) {
+            $result = $tournament->result($game);
+            foreach ($game->entrants as $entrant) {
+                $results[] = [$game->id, $entrant, $result?->position($entrant), $result?->score($entrant)];
+            }
+        }
+
+        return [$tournament->toState(), $tables, $results];
+    }
+
+    private static function randomResult(Game $game, Randomizer $randomizer) : Result {
+        [$a, $b] = $game->entrants;
+        $scores = [$a => $randomizer->getInt(0, 3), $b => $randomizer->getInt(0, 3)];
+
+        return match ($randomizer->getInt(0, 2)) {
+            0       => Result::scores($scores),
+            1       => Result::positions([$a => 1, $b => 2], $scores),
+            default => Result::positions([$a => 1, $b => 1]),
+        };
+    }
+
+    /**
+     * @return list<array{int|string,int,int,int}> entrant, rank, points and score of every row
+     */
+    private static function standing(Table $table) : array {
+        $rows = [];
+        foreach ($table->rows as $row) {
+            $rows[] = [$row->entrant, $row->rank, $row->points, $row->score];
+        }
+
+        return $rows;
+    }
+
+    /**
+     * @param list<Game> $games
+     *
+     * @return list<string>
+     */
+    private static function ids(array $games) : array {
+        return array_map(static fn (Game $game) : string => $game->id, $games);
+    }
+
+    /**
+     * @param array<mixed> $data
+     *
+     * @return iterable<string> the path of every value in the data
+     */
+    private static function paths(array $data, string $prefix = '') : iterable {
+        foreach ($data as $key => $value) {
+            yield $prefix . $key;
+
+            if (is_array($value)) {
+                yield from self::paths($value, $prefix . $key . '.');
+            }
+        }
+    }
+
+    /**
+     * @param array<mixed> $data
+     *
+     * @return array<mixed> the data with the value at the path replaced, or taken out if it's REMOVED
+     */
+    private static function change(array $data, string $path, mixed $value) : array {
+        [$key, $rest] = explode('.', $path, 2) + [1 => null];
+        if (null !== $rest) {
+            $inner = $data[$key];
+            self::assertIsArray($inner);
+            $data[$key] = self::change($inner, $rest, $value);
+        } elseif (self::REMOVED !== $value) {
+            $data[$key] = $value;
+        } elseif (array_is_list($data)) {
+            array_splice($data, (int) $key, 1);
+        } else {
+            unset($data[$key]);
+        }
+
+        return $data;
+    }
+
+    /**
+     * An own pairing: everybody meets the one in the next spot.
+     */
+    private static function chain(int $first = 0) : Pairing {
+        return new readonly class ($first) implements Pairing {
+            public function __construct(private int $first = 0) {
+                if ($first < 0) {
+                    throw new RangeException('A chain cannot start before the first spot.');
+                }
+            }
+
+            public static function type() : string {
+                return 'chain';
+            }
+
+            public function toState() : array {
+                return ['first' => $this->first];
+            }
+
+            public static function fromState(SavedState $state) : static {
+                return new self($state->int('first'));
+            }
+
+            public function games(int $spots) : array {
+                $games = [];
+                for ($spot = $this->first; $spot < $spots - 1; ++$spot) {
+                    $games[] = [$spot, $spot + 1];
+                }
+
+                return $games;
+            }
+        };
+    }
+
+    private static function otherChain() : Pairing {
+        return new readonly class () implements Pairing {
+            public static function type() : string {
+                return 'chain';
+            }
+
+            public function toState() : array {
+                return [];
+            }
+
+            public static function fromState(SavedState $state) : static {
+                return new self();
+            }
+
+            public function games(int $spots) : array {
+                return [[0, 1]];
+            }
+        };
+    }
+
+    /**
+     * An own pairing that takes the name of a built-in one.
+     */
+    private static function impostor() : Pairing {
+        return new readonly class () implements Pairing {
+            public static function type() : string {
+                return 'round-robin';
+            }
+
+            public function toState() : array {
+                return [];
+            }
+
+            public static function fromState(SavedState $state) : static {
+                return new self();
+            }
+
+            public function games(int $spots) : array {
+                return [[0, 1]];
+            }
+        };
+    }
+
+    /**
+     * An own pairing that saves whatever it's given.
+     *
+     * @param array<string,mixed> $data
+     */
+    private static function keeping(array $data) : Pairing {
+        return new readonly class ($data) implements Pairing {
+            /**
+             * @param array<string,mixed> $data
+             */
+            public function __construct(private array $data = []) {}
+
+            public static function type() : string {
+                return 'keeping';
+            }
+
+            public function toState() : array {
+                return $this->data;
+            }
+
+            public static function fromState(SavedState $state) : static {
+                return new self([
+                    'lists' => $state->value('lists'),
+                    'map'   => $state->value('map'),
+                    'empty' => $state->value('empty'),
+                ]);
+            }
+
+            public function games(int $spots) : array {
+                return [[0, 1]];
+            }
+        };
+    }
+
+    /**
+     * An own pairing with a fixed list of games.
+     *
+     * @param list<list<int>> $games
+     */
+    private static function listed(array $games) : Pairing {
+        return new readonly class ($games) implements Pairing {
+            /**
+             * @param list<list<int>> $games
+             */
+            public function __construct(private array $games = []) {}
+
+            public static function type() : string {
+                return 'listed';
+            }
+
+            public function toState() : array {
+                return ['games' => array_map(static fn (array $spots) : array => ['spots' => $spots], $this->games)];
+            }
+
+            public static function fromState(SavedState $state) : static {
+                return new self(
+                    array_map(static fn (SavedState $game) : array => $game->ints('spots'), $state->maps('games'))
+                );
+            }
+
+            public function games(int $spots) : array {
+                return $this->games;
+            }
+        };
+    }
+
+    private static function notAPairing() : Rule {
+        return new readonly class () implements Rule {
+            public static function type() : string {
+                return 'not-a-pairing';
+            }
+
+            public function toState() : array {
+                return [];
+            }
+
+            public static function fromState(SavedState $state) : static {
+                return new self();
+            }
+        };
+    }
+}
