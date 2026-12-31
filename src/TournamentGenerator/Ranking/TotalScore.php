@@ -1,0 +1,33 @@
+<?php
+
+declare(strict_types=1);
+
+namespace TournamentGenerator\Ranking;
+
+use Closure;
+use TournamentGenerator\SavedState;
+use TournamentGenerator\TableRow;
+
+/**
+ * The higher score ranks higher, or the lower one where the lowest score wins.
+ */
+final readonly class TotalScore implements RankingRule
+{
+    public static function type() : string {
+        return 'total-score';
+    }
+
+    public function toState() : array {
+        return [];
+    }
+
+    public static function fromState(SavedState $state) : static {
+        return new self();
+    }
+
+    public function comparison(LevelEntrants $level) : Closure {
+        $direction = $level->lowestScoreWins ? -1 : 1;
+
+        return static fn (TableRow $a, TableRow $b) : int => $direction * ($b->score <=> $a->score);
+    }
+}

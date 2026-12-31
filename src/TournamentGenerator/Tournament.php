@@ -14,6 +14,7 @@ use TournamentGenerator\Exception\InvalidStateException;
 use TournamentGenerator\Exception\UnknownGameException;
 use TournamentGenerator\Exception\UnknownGroupException;
 use TournamentGenerator\Order\GameOrder;
+use TournamentGenerator\Ranking\Ranker;
 
 /**
  * A plan that has started.
@@ -92,7 +93,7 @@ final readonly class Tournament
                 'version',
             );
         }
-        $saved->only('version', 'seed', 'gameOrder', 'rounds', 'games', 'results', 'finishedRounds');
+        $saved->only('version', 'seed', 'gameOrder', 'rankingRules', 'rounds', 'games', 'results', 'finishedRounds');
         $seed = $saved->int('seed');
         $plan = Plan::fromState($saved, $objects);
 
@@ -395,24 +396,22 @@ final readonly class Tournament
     }
 
     /**
-     * The table of a group, as the results so far make it. A group with open spots has rows only for those who are
-     * known already, so it's empty as long as nobody is.
+     * The table of a group, as the results so far make it, ordered by its ranking rules. A group with open spots has
+     * rows only for those who are known already, so it's empty as long as nobody is.
      */
     public function table(Group|int|string $group) : Table {
         $group = $this->group($group);
-        $entrants = [];
+        $entrants = $ids = [];
         foreach ($this->lineups[$group->id] as $id) {
             if (!$id instanceof OpenSpot) {
+                $ids[] = $id;
                 $entrants[] = $this->plan->entrant($id);
             }
         }
         // A group with an open spot has no results, so the spots of the played games fit the entrants
-        $played = [];
-        foreach ($this->playedGames($group) as $game) {
-            $played[] = [$game, $this->results[$game->id]];
-        }
+        $ranker = new Ranker($group, $this->seed, $entrants, $ids, $this->playedGames($group), $this->results);
 
-        return Table::of($group, $entrants, $played);
+        return new Table($ranker->rows($group->rankingRules ?? $this->plan->rankingRules));
     }
 
     /**

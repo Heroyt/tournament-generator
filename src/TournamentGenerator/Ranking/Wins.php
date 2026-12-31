@@ -1,0 +1,31 @@
+<?php
+
+declare(strict_types=1);
+
+namespace TournamentGenerator\Ranking;
+
+use Closure;
+use TournamentGenerator\SavedState;
+use TournamentGenerator\TableRow;
+
+/**
+ * More wins rank higher.
+ */
+final readonly class Wins implements RankingRule
+{
+    public static function type() : string {
+        return 'wins';
+    }
+
+    public function toState() : array {
+        return [];
+    }
+
+    public static function fromState(SavedState $state) : static {
+        return new self();
+    }
+
+    public function comparison(LevelEntrants $level) : Closure {
+        return static fn (TableRow $a, TableRow $b) : int => $b->wins <=> $a->wins;
+    }
+}

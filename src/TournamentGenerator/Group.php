@@ -7,6 +7,7 @@ namespace TournamentGenerator;
 use TournamentGenerator\Exception\InvalidPlanException;
 use TournamentGenerator\Pairing\Pairing;
 use TournamentGenerator\Progression\ProgressionRule;
+use TournamentGenerator\Ranking\RankingRule;
 
 final readonly class Group
 {
@@ -44,8 +45,17 @@ final readonly class Group
     public array $ruleSpots;
 
     /**
+     * What decides the order in its table, null if the ranking rules of the plan do.
+     *
+     * @var null|list<RankingRule>
+     */
+    public ?array $rankingRules;
+
+    /**
      * @param array<Entrant|int|ProgressionRule|string> $entrants        in the order of their seeding, strongest first
      * @param bool                                      $lowestScoreWins for races and the like
+     * @param null|array<RankingRule>                   $rankingRules    applied one after another, instead of all those
+     *                                                                   of the plan
      */
     public function __construct(
         public int|string $id,
@@ -53,7 +63,17 @@ final readonly class Group
         public Pairing $pairing,
         public Points $points = new Points(),
         public bool $lowestScoreWins = false,
+        ?array $rankingRules = null,
     ) {
+        if ([] === $rankingRules) {
+            throw new InvalidPlanException(
+                sprintf(
+                    'Group %s has an empty list of ranking rules. It needs at least one, or none to use those of the plan.',
+                    var_export($id, true),
+                )
+            );
+        }
+        $this->rankingRules = null === $rankingRules ? null : array_values($rankingRules);
         // The keys only find an id again, they can't tell 22 from "22"
         $seen = $objects = $entries = $spots = $ruleSpots = [];
         foreach ($entrants as $given) {
@@ -99,6 +119,7 @@ final readonly class Group
             'pairing'         => $this->pairing,
             'points'          => $this->points->toState(),
             'lowestScoreWins' => $this->lowestScoreWins,
+            'rankingRules'    => $this->rankingRules,
         ];
     }
 
@@ -108,7 +129,7 @@ final readonly class Group
      * @param array<Entrant> $objects the application's objects, by id
      */
     public static function fromState(SavedState $state, array $objects) : self {
-        $state->only('id', 'entrants', 'pairing', 'points', 'lowestScoreWins');
+        $state->only('id', 'entrants', 'pairing', 'points', 'lowestScoreWins', 'rankingRules');
         $id = $state->id('id');
         // An object takes the place of the saved id and keeps its type, so that saving again changes nothing
         $entrants = array_map(
@@ -121,11 +142,13 @@ final readonly class Group
         $points = Points::fromState($state->map('points'));
         $lowestScoreWins = $state->bool('lowestScoreWins');
 
+        $rankingRules = $state->isNull('rankingRules') ? null : $state->rules('rankingRules', RankingRule::class);
+
         try {
-            return new self($id, $entrants, $pairing, $points, $lowestScoreWins);
+            return new self($id, $entrants, $pairing, $points, $lowestScoreWins, $rankingRules);
         } catch (InvalidPlanException $e) {
-            // Only the entrants can be refused here, the types of the rest are checked above
-            throw $state->invalid($e->getMessage(), 'entrants', $e);
+            // Only the entrants and an empty list of rules can be refused here, the types of the rest are checked above
+            throw $state->invalid($e->getMessage(), [] === $rankingRules ? 'rankingRules' : 'entrants', $e);
         }
     }
 

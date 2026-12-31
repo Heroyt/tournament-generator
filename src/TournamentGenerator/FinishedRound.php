@@ -69,7 +69,11 @@ final readonly class FinishedRound
                     continue;
                 }
                 $swapped = $rows;
-                [$swapped[$i - 1], $swapped[$i]] = [$rows[$i], $rows[$i - 1]];
+                // What separated a row from the one above belongs to its place
+                [$swapped[$i - 1], $swapped[$i]] = [
+                    $rows[$i]->ranked($rank, $rows[$i - 1]->separatedBy),
+                    $rows[$i - 1]->ranked($rank, $rows[$i]->separatedBy),
+                ];
                 $others = [$id => new Table(array_values($swapped))] + $tables;
 
                 $before = $after = [];

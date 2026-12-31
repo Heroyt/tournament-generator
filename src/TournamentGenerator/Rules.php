@@ -10,6 +10,13 @@ use TournamentGenerator\Order\TakingTurns;
 use TournamentGenerator\Pairing\GamesPerEntrant;
 use TournamentGenerator\Pairing\RoundRobin;
 use TournamentGenerator\Progression\Best;
+use TournamentGenerator\Ranking\DirectEncounter;
+use TournamentGenerator\Ranking\DrawingByLot;
+use TournamentGenerator\Ranking\PointsPerGame;
+use TournamentGenerator\Ranking\ScorePerGame;
+use TournamentGenerator\Ranking\TotalPoints;
+use TournamentGenerator\Ranking\TotalScore;
+use TournamentGenerator\Ranking\Wins;
 
 /**
  * The rule classes by their type names, and the way rules become plain data.
@@ -25,6 +32,13 @@ final readonly class Rules
         TakingTurns::class,
         GroupAfterGroup::class,
         Best::class,
+        TotalPoints::class,
+        PointsPerGame::class,
+        TotalScore::class,
+        ScorePerGame::class,
+        Wins::class,
+        DirectEncounter::class,
+        DrawingByLot::class,
     ];
 
     /** @var array<class-string<Rule>> by type name */

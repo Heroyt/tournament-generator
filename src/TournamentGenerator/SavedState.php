@@ -131,6 +131,21 @@ final readonly class SavedState
         );
     }
 
+    /**
+     * A list of rules.
+     *
+     * @template T of Rule
+     *
+     * @param class-string<T> $kind what the rules have to be
+     *
+     * @return list<T>
+     */
+    public function rules(int|string $key, string $kind) : array {
+        $list = $this->list($key);
+
+        return array_map(static fn (int|string $i) : Rule => $list->rule($i, $kind), array_keys($list->data));
+    }
+
     public function map(int|string $key) : self {
         $value = $this->value($key);
         if (!is_array($value) || !array_all($value, static fn (mixed $item, int|string $name) : bool => is_string($name))) {

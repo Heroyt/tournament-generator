@@ -22,6 +22,12 @@ use TournamentGenerator\Pairing\Pairing;
 use TournamentGenerator\Pairing\RoundRobin;
 use TournamentGenerator\Plan;
 use TournamentGenerator\Points;
+use TournamentGenerator\Ranking\DirectEncounter;
+use TournamentGenerator\Ranking\DrawingByLot;
+use TournamentGenerator\Ranking\PointsPerGame;
+use TournamentGenerator\Ranking\TotalPoints;
+use TournamentGenerator\Ranking\TotalScore;
+use TournamentGenerator\Ranking\Wins;
 use TournamentGenerator\Result;
 use TournamentGenerator\Round;
 use TournamentGenerator\Rule;
@@ -52,6 +58,23 @@ final class SavingTest extends TestCase
         self::assertSame([['green', 1, 3, 58], [5, 2, 0, 61]], self::standing($tournament->table(7)));
         // The two share the first position of a game of three: (5 + 3) / 2
         self::assertSame([['gold', 1, 4, 9], ['gray', 1, 4, 9], ['cyan', 3, 0, 4]], self::standing($tournament->table('T')));
+    }
+
+    public function testTheSavedExampleKeepsTheRankingRulesOfItsGroups() : void {
+        $tournament = Tournament::fromState(self::example());
+
+        // Group 7 has rules of its own, the winner leads by wins before the score is looked at
+        self::assertInstanceOf(Wins::class, $tournament->table(7)->rows[1]->separatedBy);
+        self::assertInstanceOf(PointsPerGame::class, $tournament->table('A')->rows[1]->separatedBy);
+        self::assertInstanceOf(TotalPoints::class, $tournament->table('T')->rows[2]->separatedBy);
+    }
+
+    public function testASavedTournamentDrawsTheSameLot() : void {
+        $table = Tournament::fromState(self::finishedExample())->table('low');
+
+        // Neither has played, so only the lot is between them
+        self::assertSame([['red', 1, 0, 0], ['gold', 2, 0, 0]], self::standing($table));
+        self::assertInstanceOf(DrawingByLot::class, $table->rows[1]->separatedBy);
     }
 
     public function testTheSavedExampleIsSavedAgainUnchanged() : void {
@@ -319,6 +342,15 @@ final class SavingTest extends TestCase
                 ];
             }
         }
+
+        $a = new Group('A', range(1, 5), new RoundRobin(), rankingRules: [new Wins(), new DirectEncounter(), new DrawingByLot()]);
+
+        yield 'ranking rules of the plan and of a group' => [
+            new Plan(
+                new Round($a, new Group('B', range(6, 9), new RoundRobin(), lowestScoreWins: true)),
+                new Round(new Group('C', ['green', 'red'], new RoundRobin())),
+            )->withRankingRules(new TotalPoints(), new TotalScore(), new DrawingByLot()),
+        ];
 
         yield 'two rounds with several groups' => [
             new Plan(
@@ -625,6 +657,28 @@ final class SavingTest extends TestCase
         yield 'too few entrants' => ['rounds.0.groups.1.entrants', ['green'], 'rounds.0.groups.1.entrants: Group 7 needs at least two entrants, it has 1.'];
 
         yield '22 and "22" in two groups' => ['rounds.0.groups.1.entrants.1', '22', "rounds: Group 7 has the entrant '22', but the plan also has 22."];
+
+        yield 'no ranking rules' => ['rankingRules', self::REMOVED, 'rankingRules: is missing.'];
+
+        yield 'an empty list of ranking rules' => ['rankingRules', [], 'rankingRules: A plan needs at least one ranking rule.'];
+
+        yield 'an unknown ranking rule' => ['rankingRules.1.type', 'coin', "rankingRules.1.type: there is no rule of the type 'coin'."];
+
+        yield 'a pairing as a ranking rule' => [
+            'rankingRules.0',
+            ['type' => 'round-robin', 'passes' => 1, 'entrantsPerGame' => 2],
+            "rankingRules.0.type: the rule 'round-robin' can't be used here.",
+        ];
+
+        yield 'a setting that a ranking rule does not have' => ['rankingRules.0.cap', 3, 'rankingRules.0.cap: unknown key.'];
+
+        yield 'a group without its ranking rules' => ['rounds.0.groups.0.rankingRules', self::REMOVED, 'rounds.0.groups.0.rankingRules: is missing.'];
+
+        yield 'a group with an empty list of ranking rules' => [
+            'rounds.0.groups.1.rankingRules',
+            [],
+            'rounds.0.groups.1.rankingRules: Group 7 has an empty list of ranking rules.',
+        ];
 
         yield 'an unknown pairing' => ['rounds.0.groups.0.pairing.type', 'swiss', "rounds.0.groups.0.pairing.type: there is no rule of the type 'swiss'."];
 

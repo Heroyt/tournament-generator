@@ -9,6 +9,9 @@ use TournamentGenerator\Exception\InvalidPlanException;
 use TournamentGenerator\Order\GameOrder;
 use TournamentGenerator\Order\TakingTurns;
 use TournamentGenerator\Progression\ProgressionRule;
+use TournamentGenerator\Ranking\PointsPerGame;
+use TournamentGenerator\Ranking\RankingRule;
+use TournamentGenerator\Ranking\ScorePerGame;
 
 /**
  * What will be played, without games or results.
@@ -20,6 +23,14 @@ final class Plan
 
     /** How the games of a round are ordered. It's only ever set on a plan that nobody else has yet. */
     public private(set) GameOrder $gameOrder;
+
+    /**
+     * What decides the order in the tables of groups without rules of their own. It's only ever set on a plan that
+     * nobody else has yet.
+     *
+     * @var list<RankingRule>
+     */
+    public private(set) array $rankingRules;
 
     /**
      * @internal
@@ -40,6 +51,7 @@ final class Plan
         }
         $this->rounds = array_values($rounds);
         $this->gameOrder = new TakingTurns();
+        $this->rankingRules = [new PointsPerGame(), new ScorePerGame()];
 
         $groups = $roundOf = [];
         foreach ($this->rounds as $number => $round) {
@@ -120,6 +132,23 @@ final class Plan
     }
 
     /**
+     * @param RankingRule ...$rules what decides the order in the tables of groups without rules of their own, one after
+     *                              another; by default points per game and then score per game
+     *
+     * @return self the plan with these rules, this one stays as it is
+     */
+    #[NoDiscard]
+    public function withRankingRules(RankingRule ...$rules) : self {
+        if ([] === $rules) {
+            throw new InvalidPlanException('A plan needs at least one ranking rule.');
+        }
+        $plan = clone $this;
+        $plan->rankingRules = array_values($rules);
+
+        return $plan;
+    }
+
+    /**
      * The object that stands for an entrant of the plan in everything a tournament gives: the first one of the
      * application with this id, in the order of the plan.
      *
@@ -186,8 +215,9 @@ final class Plan
      */
     public function toState() : array {
         return [
-            'gameOrder' => $this->gameOrder,
-            'rounds'    => array_map(static fn (Round $round) : array => $round->toState(), $this->rounds),
+            'gameOrder'    => $this->gameOrder,
+            'rankingRules' => $this->rankingRules,
+            'rounds'       => array_map(static fn (Round $round) : array => $round->toState(), $this->rounds),
         ];
     }
 
@@ -209,9 +239,18 @@ final class Plan
         }
 
         try {
-            return new self(...$rounds)->withGameOrder($order);
+            $plan = new self(...$rounds)->withGameOrder($order);
         } catch (InvalidPlanException $e) {
             throw $state->invalid($e->getMessage(), 'rounds', $e);
+        }
+
+        // A rule of the plan can refer to any of its groups
+        $rankingRules = $state->withGroups($groups)->rules('rankingRules', RankingRule::class);
+
+        try {
+            return $plan->withRankingRules(...$rankingRules);
+        } catch (InvalidPlanException $e) {
+            throw $state->invalid($e->getMessage(), 'rankingRules', $e);
         }
     }
 

@@ -2,6 +2,7 @@
     "version": 1,
     "seed": 2027,
     "gameOrder": {"type": "taking-turns"},
+    "rankingRules": [{"type": "points-per-game"}, {"type": "score-per-game"}],
     "rounds": [
         {
             "groups": [
@@ -10,21 +11,24 @@
                     "entrants": [22, "23", "red", "blue"],
                     "pairing": {"type": "round-robin", "passes": 1, "entrantsPerGame": 2},
                     "points": {"win": 5, "draw": 2, "loss": 1, "second": 2, "third": 1, "largerGames": []},
-                    "lowestScoreWins": false
+                    "lowestScoreWins": false,
+                    "rankingRules": null
                 },
                 {
                     "id": 7,
                     "entrants": ["green", 5],
                     "pairing": {"type": "round-robin", "passes": 1, "entrantsPerGame": 2},
                     "points": {"win": 3, "draw": 1, "loss": 0, "second": 2, "third": 1, "largerGames": []},
-                    "lowestScoreWins": true
+                    "lowestScoreWins": true,
+                    "rankingRules": [{"type": "wins"}, {"type": "total-score"}]
                 },
                 {
                     "id": "T",
                     "entrants": ["gold", "gray", "cyan"],
                     "pairing": {"type": "round-robin", "passes": 1, "entrantsPerGame": 3},
                     "points": {"win": 5, "draw": 1, "loss": 0, "second": 3, "third": 1, "largerGames": [[7, 5, 3, 1, 0]]},
-                    "lowestScoreWins": false
+                    "lowestScoreWins": false,
+                    "rankingRules": [{"type": "total-points"}, {"type": "total-score"}, {"type": "direct-encounter"}]
                 }
             ]
         }
