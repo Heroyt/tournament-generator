@@ -10,6 +10,7 @@ use TournamentGenerator\TableRow;
 
 /**
  * The higher score ranks higher, or the lower one where the lowest score wins. Across groups it's the score per game.
+ * In a table over groups of which only some say that the lowest score wins, it separates nobody.
  */
 final readonly class TotalScore implements RankingRule
 {

@@ -18,12 +18,15 @@ final readonly class LevelEntrants
 {
     public int $seed;
 
-    /** Whether the lowest score wins in the group */
-    public bool $lowestScoreWins;
+    /**
+     * Whether the lowest score wins. It's null in a table over groups of which only some say so: their scores can't be
+     * compared, so a rule that looks at scores has to separate nobody.
+     */
+    public ?bool $lowestScoreWins;
 
     /**
-     * Whether they're of different groups, and compared by what each has in the own group. Groups can differ in size,
-     * so only numbers per game are fair then. They have no games among them.
+     * Whether the table is over several groups, or compares entrants of different groups. Groups can differ in size, so
+     * only numbers per game are fair then.
      */
     public bool $acrossGroups;
 
@@ -35,7 +38,7 @@ final readonly class LevelEntrants
      */
     public function __construct(public array $rows, private Ranker $ranker) {
         $this->seed = $ranker->seed;
-        $this->lowestScoreWins = $ranker->group->lowestScoreWins;
+        $this->lowestScoreWins = $ranker->lowestScoreWins;
         $this->acrossGroups = $ranker->acrossGroups;
     }
 
@@ -95,5 +98,15 @@ final readonly class LevelEntrants
      */
     public function lots() : array {
         return array_map(fn (TableRow $row) : string => $this->ranker->lot($row->entrant), $this->rows);
+    }
+
+    /**
+     * How far each of them got, in a table over several groups: the higher the number, the further, and equal numbers
+     * are equally far, see GotFurther. Elsewhere it's 0 for all, as who gets further follows from those tables.
+     *
+     * @return list<int> in the order of $rows
+     */
+    public function progress() : array {
+        return $this->ranker->progress($this->rows);
     }
 }

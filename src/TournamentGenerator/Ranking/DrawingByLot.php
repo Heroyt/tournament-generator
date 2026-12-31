@@ -10,7 +10,8 @@ use TournamentGenerator\TableRow;
 
 /**
  * The lot decides, so nobody stays level. It follows from the seed, the group and the entrant: the same tournament
- * always draws the same order, whatever the results. Across groups everyone keeps the lot drawn in the own group.
+ * always draws the same order, whatever the results. Across groups everyone keeps the lot drawn in the own group, in a
+ * table over several groups the one of the first of them in the plan that they're in.
  */
 final readonly class DrawingByLot implements RankingRule
 {

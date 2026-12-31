@@ -35,6 +35,10 @@ final readonly class ScoreDifference implements RankingRule
         foreach ($level->rows as $row) {
             $difference[spl_object_id($row->entrant)] = 0;
         }
+        // Scores of groups with other winners can't be compared
+        if (null === $level->lowestScoreWins) {
+            return static fn () : int => 0;
+        }
         $direction = $level->lowestScoreWins ? -1 : 1;
         foreach ($level->games() as $game) {
             $result = $level->result($game);

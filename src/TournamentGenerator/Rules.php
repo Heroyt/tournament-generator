@@ -15,6 +15,7 @@ use TournamentGenerator\Progression\Matching;
 use TournamentGenerator\Progression\Rest;
 use TournamentGenerator\Ranking\DirectEncounter;
 use TournamentGenerator\Ranking\DrawingByLot;
+use TournamentGenerator\Ranking\GotFurther;
 use TournamentGenerator\Ranking\PointsPerGame;
 use TournamentGenerator\Ranking\ScorePerGame;
 use TournamentGenerator\Ranking\TotalPoints;
@@ -45,6 +46,7 @@ final readonly class Rules
         Wins::class,
         DirectEncounter::class,
         DrawingByLot::class,
+        GotFurther::class,
     ];
 
     /** @var array<class-string<Rule>> by type name */

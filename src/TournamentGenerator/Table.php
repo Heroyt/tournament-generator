@@ -5,12 +5,15 @@ declare(strict_types=1);
 namespace TournamentGenerator;
 
 /**
- * The ranking of the entrants of a group, calculated from the results of its games.
+ * The ranking of the entrants of a group, or over several groups, calculated from the results of their games.
  *
  * Entrants are ordered by the ranking rules of the group, or of the plan if the group has none. Without a choice these
  * are points and then score, both per game. So it makes no difference to those who have played equally often, and it's
  * fair to those who haven't. Those whom the rules leave level can be separated by deciding games, and after those by
  * an order by hand. Deciding games count for nothing else.
+ *
+ * A table over several groups, see Tournament::tableOver(), has ranking rules of its own and no deciding games or orders
+ * by hand: those only count within their groups.
  */
 final readonly class Table
 {

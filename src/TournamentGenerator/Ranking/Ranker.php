@@ -15,36 +15,52 @@ use TournamentGenerator\SingleResult;
 use TournamentGenerator\TableRow;
 
 /**
- * Makes the rows of a table of a group: counts the results, ranks the entrants by ranking rules and then applies what
- * settles the ties that are left. It also ranks rows that entrants of different groups have in their own tables.
+ * Makes the rows of a table: counts the results, ranks the entrants by ranking rules and then applies what settles the
+ * ties that are left. The table is of one group or over several of them, and it also ranks rows that entrants of
+ * different groups have in their own tables.
  *
  * @internal
  */
 final readonly class Ranker
 {
-    /** Whether the entrants are of different groups, and so have no games among each other */
+    /** Whether the entrants are of several groups, which can differ in size */
     public bool $acrossGroups;
 
+    /** Whether the lowest score wins, null if it does in only some of the groups */
+    public ?bool $lowestScoreWins;
+
     /**
-     * @param list<Entrant>        $entrants by spot of the group, which is the order of their seeding
-     * @param list<int|string>     $ids      their ids as they were when the tournament started
-     * @param list<Game>           $games    the played games of the group, without the deciding ones
-     * @param array<string,Result> $results  by the id of the game, at least those of the played games
-     * @param list<Game>           $deciding the played deciding games of the group
-     * @param list<int|string>     $groups   only for entrants of different groups: the id of the group of each, by spot;
-     *                                       $group is then one of them
+     * @param array<Group>                $groups    those whose games count or whose entrants are compared, by id
+     * @param list<Entrant>               $entrants  in the order of their seeding, which in one group is by spot
+     * @param list<int|string>            $ids       their ids as they were when the tournament started
+     * @param list<Game>                  $games     the played games of the groups, without the deciding ones
+     * @param array<string,Result>        $results   by the id of the game, at least those of the played games
+     * @param list<Game>                  $deciding  the played deciding games, only in the table of a group
+     * @param list<int|string>            $groupOf   only for entrants of several groups: the id of the group in which
+     *                                               each one's lot is drawn, by spot
+     * @param null|Closure():list<int>    $progress  only in a table over several groups: how far each one got, by spot
+     * @param list<array{int|string,int}> $standings only for GotFurther: each one's group of the last round they're in
+     *                                               and the rank in its table, by spot
      */
     public function __construct(
-        public Group $group,
+        private array $groups,
         public int $seed,
         private array $entrants,
         private array $ids,
-        public array $games,
-        public array $results,
+        public array $games = [],
+        public array $results = [],
         private array $deciding = [],
-        private array $groups = [],
+        private array $groupOf = [],
+        private ?Closure $progress = null,
+        private array $standings = [],
     ) {
-        $this->acrossGroups = [] !== $groups;
+        $this->acrossGroups = [] !== $groupOf;
+        $lowest = array_filter($groups, static fn (Group $group) : bool => $group->lowestScoreWins);
+        $this->lowestScoreWins = match (count($lowest)) {
+            0              => false,
+            count($groups) => true,
+            default        => null,
+        };
     }
 
     /**
@@ -65,16 +81,21 @@ final readonly class Ranker
      * @return list<TableRow> best first, level entrants in the order they came in
      */
     public function ranked(array $rows, array $rules, array $orders = []) : array {
-        foreach ($rules as $rule) {
+        foreach ($rules as $n => $rule) {
             $rows = $this->separateAll(
                 $rows,
                 fn (array $level) : Closure => $rule->comparison(new LevelEntrants($level, $this)),
                 $rule,
             );
+            // The order of the groups has to be kept by all that follows, so the rules after it can't apply on their own.
+            // Only tables over several groups have standings, and those have neither deciding games nor orders by hand.
+            if ($rule instanceof GotFurther && [] !== $this->standings) {
+                return $this->keepingGroupOrder($rows, $rule, array_slice($rules, $n + 1));
+            }
         }
         if ([] !== $this->deciding) {
             // A ranker of its own, so that no ranking rule ever sees a deciding game
-            $decider = new self($this->group, $this->seed, $this->entrants, $this->ids, $this->deciding, $this->results);
+            $decider = new self($this->groups, $this->seed, $this->entrants, $this->ids, $this->deciding, $this->results);
             $rows = $this->separateAll($rows, $decider->byDecidingGames(...), new DecidingGames());
         }
         foreach ($orders as $order) {
@@ -85,12 +106,16 @@ final readonly class Ranker
     }
 
     /**
-     * @param list<Game> $games played ones of the group
+     * @param list<Game> $games played ones of the groups
      *
-     * @return list<TableRow> what every entrant has from these games, by spot and not ranked yet
+     * @return list<TableRow> what every entrant has from these games, in the order of the seeding and not ranked yet
      */
     public function count(array $games) : array {
         $played = $wins = $seconds = $thirds = $draws = $losses = $points = $score = array_fill(0, count($this->entrants), 0);
+        $indexOf = [];
+        foreach ($this->entrants as $i => $entrant) {
+            $indexOf[spl_object_id($entrant)] = $i;
+        }
         foreach ($games as $game) {
             $result = $this->results[$game->id];
             // A recorded result has a position for everyone
@@ -98,7 +123,9 @@ final readonly class Ranker
                 array_map(static fn (SingleResult $single) : int => (int) $single->position, $result->results)
             );
             $size = count($game->spots);
-            foreach ($game->spots as $i => $spot) {
+            foreach ($game->entrants as $i => $entrant) {
+                // A played game has no open spot
+                $spot = $indexOf[spl_object_id($entrant)];
                 $single = $result->results[$i];
                 $position = (int) $single->position;
                 ++$played[$spot];
@@ -114,7 +141,7 @@ final readonly class Ranker
                 } else {
                     ++$losses[$spot];
                 }
-                $points[$spot] += $this->group->points->earned($size, $position, $sharers[$position]);
+                $points[$spot] += $this->groups[$game->group]->points->earned($size, $position, $sharers[$position]);
                 $score[$spot] += $single->score ?? 0;
             }
         }
@@ -141,10 +168,104 @@ final readonly class Ranker
     public function lot(Entrant $entrant) : string {
         $spot = (int) array_search($entrant, $this->entrants, true);
 
-        $group = $this->groups[$spot] ?? $this->group->id;
+        // In the table of a group there is only that one, by whose id it's kept
+        $group = $this->groupOf[$spot] ?? array_key_first($this->groups);
 
         // The one drawn in the group of the entrant, also when it's compared across groups
         return hash('sha256', "{$this->seed} {$group} {$this->ids[$spot]}");
+    }
+
+    /**
+     * @param list<TableRow> $rows
+     *
+     * @return list<int> how far each of them got, 0 where the table can't tell
+     */
+    public function progress(array $rows) : array {
+        $progress = null === $this->progress ? [] : ($this->progress)();
+
+        return array_map(
+            fn (TableRow $row) : int => $progress[(int) array_search($row->entrant, $this->entrants, true)] ?? 0,
+            $rows,
+        );
+    }
+
+    /**
+     * The rest of a ranking from GotFurther on. Those who share a rank now got equally far, and every group of their
+     * last round keeps the order of its table: of each group only the best not yet ranked are compared by the following
+     * rules, and the best of those come next.
+     *
+     * @param list<TableRow>    $rows  ranked up to GotFurther
+     * @param list<RankingRule> $rules those after it
+     *
+     * @return list<TableRow>
+     */
+    private function keepingGroupOrder(array $rows, GotFurther $by, array $rules) : array {
+        $standingOf = [];
+        foreach ($this->entrants as $i => $entrant) {
+            $standingOf[spl_object_id($entrant)] = $this->standings[$i];
+        }
+        $levels = [];
+        foreach ($rows as $row) {
+            $levels[$row->rank][] = $row;
+        }
+        $rows = [];
+        foreach ($levels as $level) {
+            array_push($rows, ...$this->merged($level, $standingOf, $by, $rules));
+        }
+
+        return $rows;
+    }
+
+    /**
+     * @param non-empty-list<TableRow>     $level      rows that share a rank, in the order of their seeding
+     * @param array<array{int|string,int}> $standingOf group and rank there, by the object of the entrant
+     * @param list<RankingRule>            $rules
+     *
+     * @return list<TableRow>
+     */
+    private function merged(array $level, array $standingOf, GotFurther $by, array $rules) : array {
+        if (1 === count($level)) {
+            return $level;
+        }
+        $first = $level[0]->rank;
+        $separatedBy = $level[0]->separatedBy;
+        $merged = $heldBack = [];
+        $boundary = null;
+        while ([] !== $level) {
+            $best = [];
+            foreach ($level as $row) {
+                [$group, $rank] = $standingOf[spl_object_id($row->entrant)];
+                $best[$group] = min($best[$group] ?? $rank, $rank);
+            }
+            $heads = [];
+            foreach ($level as $row) {
+                [$group, $rank] = $standingOf[spl_object_id($row->entrant)];
+                if ($rank === $best[$group]) {
+                    $heads[spl_object_id($row->entrant)] = $row->ranked(1, null);
+                }
+            }
+            $ranked = $this->ranked(array_values($heads), $rules);
+            $top = array_values(array_filter($ranked, static fn (TableRow $row) : bool => 1 === $row->rank));
+            // Who was compared before was put lower by a following rule, everyone else by the order of the own group
+            if ([] !== $merged) {
+                $separatedBy = array_any($top, static fn (TableRow $row) : bool => isset($heldBack[spl_object_id($row->entrant)]))
+                    ? $boundary
+                    : $by;
+            }
+            $rank = $first + count($merged);
+            $taken = [];
+            foreach ($top as $i => $row) {
+                $merged[] = $row->ranked($rank, 0 === $i ? $separatedBy : null);
+                $taken[spl_object_id($row->entrant)] = true;
+            }
+            $boundary = ($ranked[count($top)] ?? null)?->separatedBy;
+            $heldBack = array_diff_key($heads, $taken);
+            $level = array_values(
+                array_filter($level, static fn (TableRow $row) : bool => !isset($taken[spl_object_id($row->entrant)]))
+            );
+        }
+
+        return $merged;
     }
 
     /**

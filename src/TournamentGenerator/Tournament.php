@@ -12,12 +12,16 @@ use TournamentGenerator\Exception\InvalidPlanException;
 use TournamentGenerator\Exception\InvalidResultException;
 use TournamentGenerator\Exception\InvalidSettlementException;
 use TournamentGenerator\Exception\InvalidStateException;
+use TournamentGenerator\Exception\InvalidTableException;
 use TournamentGenerator\Exception\UnknownGameException;
 use TournamentGenerator\Exception\UnknownGroupException;
 use TournamentGenerator\Order\GameOrder;
 use TournamentGenerator\Progression\BestAcross;
 use TournamentGenerator\Progression\Selection;
+use TournamentGenerator\Ranking\GotFurther;
+use TournamentGenerator\Ranking\HowFar;
 use TournamentGenerator\Ranking\Ranker;
+use TournamentGenerator\Ranking\RankingRule;
 
 /**
  * A plan that has started.
@@ -651,6 +655,59 @@ final readonly class Tournament
     }
 
     /**
+     * The table over several groups, calculated when it's asked for: one row for every entrant who is known in one of
+     * them, with what they have from the games of all of them that they're in, counted by the points of each game's
+     * group. Deciding games don't count. Entrants have played different numbers of games, so the rules compare per game.
+     *
+     * $tournament->tableOver() is the table over the whole tournament, $tournament->tableOver($plan->rounds[0]) the one
+     * over a round and $tournament->tableOver(['A', 'B', 'final']) the one over chosen groups.
+     *
+     * The order in which the groups are named changes nothing: level entrants are in the order of the groups in the
+     * plan and of their seeding there. Orders by hand only count within the tables of their groups, which GotFurther
+     * takes over.
+     *
+     * @param null|array<Group|int|string>|Round $over         the groups, all of a round, or null for the whole
+     *                                                         tournament
+     * @param null|array<RankingRule>            $rankingRules for this table, applied one after another; by default
+     *                                                         those of the plan, over the whole tournament with
+     *                                                         GotFurther before them unless they place it themselves
+     *
+     * @throws UnknownGroupException
+     * @throws InvalidTableException if no group or no ranking rule is given, or a group twice
+     */
+    public function tableOver(Round|array|null $over = null, ?array $rankingRules = null) : Table {
+        if ([] === $rankingRules) {
+            throw new InvalidTableException('A table needs at least one ranking rule, or none to use those of the plan.');
+        }
+        if (null === $over) {
+            $groups = $this->plan->groups;
+            if (null === $rankingRules) {
+                $rankingRules = $this->plan->rankingRules;
+                if (!array_any($rankingRules, static fn (RankingRule $rule) : bool => $rule instanceof GotFurther)) {
+                    array_unshift($rankingRules, new GotFurther());
+                }
+            }
+        } else {
+            $chosen = [];
+            foreach ($over instanceof Round ? $over->groups : $over as $given) {
+                $group = $this->group($given);
+                if (isset($chosen[$group->id])) {
+                    throw new InvalidTableException(
+                        sprintf('A table over several groups names group %s twice.', var_export($group->id, true))
+                    );
+                }
+                $chosen[$group->id] = $group;
+            }
+            if ([] === $chosen) {
+                throw new InvalidTableException('A table over several groups needs at least one group.');
+            }
+            $groups = array_intersect_key($this->plan->groups, $chosen);
+        }
+
+        return $this->rankedOver($groups, array_values($rankingRules ?? $this->plan->rankingRules));
+    }
+
+    /**
      * How long the tournament takes, one game after another, with the breaks in between. Between the last game of a
      * round and the first of the next, only the break between rounds counts. The order of games changes nothing.
      *
@@ -742,9 +799,107 @@ final readonly class Tournament
             }
         }
         // A group with an open spot has no results, so the spots of the played games fit the entrants
-        $ranker = new Ranker($group, $this->seed, $entrants, $ids, $games, $this->results, $decidingGames);
+        $ranker = new Ranker([$group->id => $group], $this->seed, $entrants, $ids, $games, $this->results, $decidingGames);
 
         return new Table($ranker->rows($group->rankingRules ?? $this->plan->rankingRules, $orders));
+    }
+
+    /**
+     * @param array<Group>      $groups       by id, in the order of the plan
+     * @param list<RankingRule> $rankingRules
+     */
+    private function rankedOver(array $groups, array $rankingRules) : Table {
+        $known = [];
+        foreach ($groups as $group) {
+            foreach ($this->lineups[$group->id] as $id) {
+                if (!$id instanceof OpenSpot) {
+                    $known[$id] ??= [$id, $group->id];
+                }
+            }
+        }
+        $ids = array_column($known, 0);
+        $entrants = array_map($this->plan->entrant(...), $ids);
+        // Who got how far is a matter of the whole tournament, whichever groups the table is over
+        $last = [];
+        foreach ($this->plan->rounds as $round) {
+            foreach ($round->groups as $group) {
+                foreach ($this->lineups[$group->id] as $id) {
+                    if (!$id instanceof OpenSpot) {
+                        $last[$id] = $group->id;
+                    }
+                }
+            }
+        }
+        $standings = $tables = [];
+        if (array_any($rankingRules, static fn (RankingRule $rule) : bool => $rule instanceof GotFurther)) {
+            foreach ($ids as $i => $id) {
+                $group = $last[$id];
+                if (!isset($tables[$group])) {
+                    foreach ($this->table($group)->rows as $row) {
+                        $tables[$group][spl_object_id($row->entrant)] = $row->rank;
+                    }
+                }
+                $standings[] = [$group, $tables[$group][spl_object_id($entrants[$i])]];
+            }
+        }
+        // Only worked out if a rule asks for it, and only once
+        $progress = null;
+        $howFar = function () use (&$progress, $ids, $last) : array {
+            if (null === $progress) {
+                $far = $this->howFar();
+                $progress = array_map(static fn (int|string $id) : int => $far[$last[$id]], $ids);
+            }
+
+            return $progress;
+        };
+        $games = array_values(
+            array_filter(
+                $this->playedGames(),
+                static fn (Game $game) : bool => !$game->deciding && isset($groups[$game->group]),
+            )
+        );
+        $ranker = new Ranker(
+            $groups,
+            $this->seed,
+            $entrants,
+            $ids,
+            $games,
+            $this->results,
+            groupOf: array_column($known, 1),
+            progress: $howFar,
+            standings: $standings,
+        );
+
+        return new Table($ranker->rows($rankingRules));
+    }
+
+    /**
+     * @return array<int> how far each group is, by id, the higher the further, see HowFar
+     */
+    private function howFar() : array {
+        $places = [];
+        foreach ($this->finished as $round => $done) {
+            // The order of a table is the one in which its entrants moved on, however its ties were settled
+            $placeOf = [];
+            foreach ($this->plan->rounds[$round]->groups as $group) {
+                foreach ($this->table($group)->rows as $position => $row) {
+                    $placeOf[spl_object_id($row->entrant)] = [$group->id, $position];
+                }
+            }
+            foreach ($this->plan->progressions->rulesAfter($round) as $n => [$group]) {
+                foreach ($done->moved[$n] as $id) {
+                    $places[$group->id][] = $placeOf[spl_object_id($this->plan->entrant($id))];
+                }
+            }
+        }
+
+        return HowFar::of(
+            array_map(
+                static fn (Round $round) : array => array_map(static fn (Group $group) : int|string => $group->id, $round->groups),
+                $this->plan->rounds,
+            ),
+            $places,
+        );
     }
 
     /**
@@ -780,14 +935,15 @@ final readonly class Tournament
                 }
             }
         }
-        $entrants = $ids = $groups = $unranked = [];
+        $entrants = $ids = $groupOf = $groups = $unranked = [];
         foreach ($rows as $row) {
-            [$groups[], $ids[]] = $places[spl_object_id($row->entrant)];
+            [$group, $ids[]] = $places[spl_object_id($row->entrant)];
+            $groupOf[] = $group;
+            $groups[$group] = $this->group($group);
             $entrants[] = $row->entrant;
             $unranked[] = $row->ranked(1, null);
         }
-        // Only groups in which the same scores are good are compared, so any of them stands for all
-        $ranker = new Ranker($this->group($groups[0]), $this->seed, $entrants, $ids, [], [], [], $groups);
+        $ranker = new Ranker($groups, $this->seed, $entrants, $ids, groupOf: $groupOf);
 
         return $ranker->ranked($unranked, $this->plan->rankingRules, $orders);
     }

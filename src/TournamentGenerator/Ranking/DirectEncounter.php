@@ -11,7 +11,8 @@ use TournamentGenerator\TableRow;
 /**
  * The points per game earned in the games among the level entrants rank them, and those who stay level are compared
  * again by the games among only them, until none of them can be separated. A game of three or more counts only if all
- * who play in it are level. Without a game among them it's 0 per game, so it separates nobody across groups.
+ * who play in it are level. Without a game among them it's 0 per game, so it separates nobody. In a table over several
+ * groups, the games among them of all those groups count.
  */
 final readonly class DirectEncounter implements RankingRule
 {

@@ -10,7 +10,7 @@ use TournamentGenerator\TableRow;
 
 /**
  * The higher score per game ranks higher, or the lower one where the lowest score wins. Without a game it's 0 per
- * game.
+ * game. In a table over groups of which only some say that the lowest score wins, it separates nobody.
  */
 final readonly class ScorePerGame implements RankingRule
 {
@@ -27,6 +27,9 @@ final readonly class ScorePerGame implements RankingRule
     }
 
     public function comparison(LevelEntrants $level) : Closure {
+        if (null === $level->lowestScoreWins) {
+            return static fn () : int => 0;
+        }
         $direction = $level->lowestScoreWins ? -1 : 1;
 
         // Averages are compared by cross multiplication, which is exact, unlike floats
