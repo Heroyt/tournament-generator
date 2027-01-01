@@ -64,11 +64,18 @@ final readonly class SavedTournament
     /**
      * See Tournament::fromState().
      *
-     * @param array<mixed>              $data
      * @param array<class-string<Rule>> $rules
      * @param array<Entrant>            $entrants
      */
-    public static function read(array $data, array $rules, array $entrants) : State {
+    public static function read(mixed $data, array $rules, array $entrants) : State {
+        if (!is_array($data)) {
+            throw new InvalidStateException(
+                sprintf(
+                    'A saved state is an array, as json_decode() gives it with associative: true, not %s.',
+                    get_debug_type($data),
+                )
+            );
+        }
         $objects = [];
         foreach ($entrants as $entrant) {
             $id = $entrant->id();

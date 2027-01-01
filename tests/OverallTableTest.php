@@ -864,7 +864,6 @@ final class OverallTableTest extends TestCase
      */
     private static function playRound(Tournament $tournament, array $margins = []) : Tournament {
         foreach ($tournament->playableGames() as $game) {
-            self::assertTrue($game->allEntrantsKnown());
             $ids = array_map(static fn (Entrant $entrant) : int|string => $entrant->id(), $game->entrants);
             self::assertNotEmpty($ids);
             $winner = min($ids);
@@ -909,9 +908,10 @@ final class OverallTableTest extends TestCase
         return array_map(static fn (TableRow $row) : array => [$row->entrant->id(), $row->rank], $table->rows);
     }
 
+    /**
+     * @param Game<Entrant> $game
+     */
     private static function resultOf(Game $game, Randomizer $randomizer) : Result {
-        self::assertTrue($game->allEntrantsKnown());
-
         return new Result(...array_map(
             static fn (Entrant $entrant) : SingleResult => new SingleResult($entrant, score: $randomizer->getInt(0, 3)),
             $game->entrants,
@@ -927,7 +927,7 @@ final class OverallTableTest extends TestCase
         foreach ($results as $scores) {
             $game = array_find(
                 $tournament->playableGames(),
-                static fn (Game $game) : bool => $game->allEntrantsKnown() && [] === array_diff(
+                static fn (Game $game) : bool => [] === array_diff(
                     array_map(static fn (Entrant $entrant) : int|string => $entrant->id(), $game->entrants),
                     array_keys($scores),
                 ),

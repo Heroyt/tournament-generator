@@ -146,7 +146,6 @@ final class SavingTest extends TestCase
     public function testALoadedTournamentWithAFinishedRoundGoesOn() : void {
         $tournament = Tournament::fromState(self::finishedExample());
         foreach ($tournament->playableGames() as $game) {
-            self::assertTrue($game->allEntrantsKnown());
             [$first, $second] = $game->entrants;
             $tournament = $tournament->record($game, new Result(new SingleResult($first, 1), new SingleResult($second, 0)));
         }
@@ -772,6 +771,15 @@ final class SavingTest extends TestCase
         $state = self::change(Tournament::start($plan)->toState(), 'rounds.0.groups.0.points.largerGames', []);
 
         self::assertRefused($state, "games.0.spots: Group 'A': game 'A-1': There are no points for a game of 5 entrants");
+    }
+
+    /**
+     * fromState() takes whatever json_decode() gives, so what isn't an array is refused like any damaged state.
+     */
+    public function testRefusesAStateThatWasNotDecodedToAnArray() : void {
+        $this->expectException(TournamentException::class);
+        $this->expectExceptionMessage('with associative: true, not stdClass.');
+        Tournament::fromState(json_decode((string) json_encode(self::example())));
     }
 
     public function testNeverCreatesAClassThatTheFileNames() : void {

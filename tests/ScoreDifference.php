@@ -42,7 +42,6 @@ final readonly class ScoreDifference implements RankingRule
         $direction = $level->lowestScoreWins ? -1 : 1;
         foreach ($level->games() as $game) {
             $result = $level->result($game);
-            assert($game->allEntrantsKnown());
             foreach ($game->entrants as $entrant) {
                 foreach ($game->entrants as $other) {
                     $margin = $direction * (($result->score($entrant) ?? 0) - ($result->score($other) ?? 0));

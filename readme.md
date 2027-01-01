@@ -281,7 +281,7 @@ composer phpstan   # PHPStan at its highest level
 composer cs        # code style, "composer cbf" fixes it
 ```
 
-GitHub Actions runs the same three checks on every push to `1.x` and on every pull request against it. A test runs the PHP code of this readme and compares what it prints.
+GitHub Actions runs the same three checks on every push to `1.x` and on every pull request against it. A test runs the PHP code of this readme, compares what it prints and checks it with PHPStan at its highest level.
 
 ## License
 

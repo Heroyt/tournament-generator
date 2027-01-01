@@ -6,15 +6,22 @@ namespace TournamentGenerator;
 
 use Closure;
 use TournamentGenerator\Exception\InvalidPlanException;
+use TournamentGenerator\Progression\ProgressionRule;
 
 /**
  * A part of a tournament with its own rounds, for example beginners and advanced.
+ *
+ * @template-covariant TGiven of Entrant|int|string|ProgressionRule = Entrant|int|string|ProgressionRule what the
+ *     entrant lists of its groups hold, see Group
  */
 final readonly class Category
 {
     /** @var list<Round> in the order they're played */
     public array $rounds;
 
+    /**
+     * @param Round<TGiven> ...$rounds
+     */
     public function __construct(
         public int|string $id,
         Round ...$rounds,

@@ -17,6 +17,11 @@ use TournamentGenerator\Ranking\ScorePerGame;
 
 /**
  * What will be played, without games or results.
+ *
+ * The template is the entrants of its groups, without the progression rules: Plan<Team>, Plan<string> with plain ids.
+ * It's only for static analysis, which takes it from the rounds.
+ *
+ * @template-covariant TGiven of Entrant|int|string = Entrant|int|string
  */
 final class Plan
 {
@@ -69,7 +74,8 @@ final class Plan
     private readonly array $roundNames;
 
     /**
-     * @param Category|Round ...$parts rounds, or categories with their own rounds, never both
+     * @param Category<ProgressionRule|TGiven>|Round<ProgressionRule|TGiven> ...$parts rounds, or categories with their
+     *                                                                                 own rounds, never both
      */
     public function __construct(Round|Category ...$parts) {
         if ([] === $parts) {
@@ -214,7 +220,7 @@ final class Plan
      * By default the categories run one after the other, in the order of the plan. In parallel, a round only waits for
      * the round before it in its category and for the rounds its groups take entrants from.
      *
-     * @return self the plan with its categories running in parallel, this one stays as it is
+     * @return self<TGiven> the plan with its categories running in parallel, this one stays as it is
      */
     #[NoDiscard]
     public function withParallelCategories() : self {
@@ -256,7 +262,7 @@ final class Plan
     /**
      * @param GameOrder $order how the games of a round are ordered, by default the groups take turns
      *
-     * @return self the plan with this order, this one stays as it is
+     * @return self<TGiven> the plan with this order, this one stays as it is
      */
     #[NoDiscard]
     public function withGameOrder(GameOrder $order) : self {
@@ -270,7 +276,7 @@ final class Plan
      * @param RankingRule ...$rules what decides the order in the tables of groups without rules of their own, one after
      *                              another; by default points per game and then score per game
      *
-     * @return self the plan with these rules, this one stays as it is
+     * @return self<TGiven> the plan with these rules, this one stays as it is
      */
     #[NoDiscard]
     public function withRankingRules(RankingRule ...$rules) : self {

@@ -1,0 +1,128 @@
+<?php
+
+declare(strict_types=1);
+
+namespace TournamentGenerator\Tests;
+
+use function PHPStan\Testing\assertType;
+
+use TournamentGenerator\Exception\CannotFinishRoundException;
+use TournamentGenerator\Group;
+use TournamentGenerator\Pairing\RoundRobin;
+use TournamentGenerator\Plan;
+use TournamentGenerator\Progression\Best;
+use TournamentGenerator\Ranking\TotalPoints;
+use TournamentGenerator\Result;
+use TournamentGenerator\Round;
+use TournamentGenerator\SingleResult;
+use TournamentGenerator\Tournament;
+
+/**
+ * What PHPStan knows about the entrants of a tournament. Nothing runs this file, "composer phpstan" checks it.
+ */
+final class EntrantTypes
+{
+    /**
+     * @param list<Team> $teams
+     */
+    public static function anOwnClass(array $teams, Result $result) : void {
+        $group = new Group('A', $teams, new RoundRobin());
+        $tournament = Tournament::start(new Plan(new Round($group)));
+        assertType('TournamentGenerator\Tournament<TournamentGenerator\Tests\Team>', $tournament);
+        assertType('list<TournamentGenerator\Tests\Team>', $tournament->playingFewer($group));
+
+        $tournament = $tournament->record('A-1', $result)->removeResult('A-1');
+        $tournament = $tournament->orderByHand($group, $teams, 'drawn')->addDecidingGame($group, $teams);
+        $tournament = $tournament->removeDecidingGame('A-4')->finishRound();
+        assertType('TournamentGenerator\Tournament<TournamentGenerator\Tests\Team>', $tournament);
+    }
+
+    public static function plainIds() : void {
+        $tournament = Tournament::start(new Plan(new Round(new Group('A', ['ann', 'bob'], new RoundRobin()))));
+        assertType('TournamentGenerator\Tournament<TournamentGenerator\SimpleEntrant>', $tournament);
+        assertType('TournamentGenerator\SimpleEntrant', $tournament->table('A')->rows[0]->entrant);
+
+        $numbered = Tournament::start(new Plan(new Round(new Group('A', range(1, 7), new RoundRobin()))));
+        assertType('TournamentGenerator\Tournament<TournamentGenerator\SimpleEntrant>', $numbered);
+    }
+
+    /**
+     * @param list<list<Team>> $pools
+     */
+    public static function aFinalFedByRules(array $pools) : void {
+        $groups = [];
+        foreach ($pools as $number => $teams) {
+            $groups[] = new Group($number, $teams, new RoundRobin());
+        }
+        $final = new Group('final', [new Best(1, from: $groups[0])], new RoundRobin());
+        $plan = new Plan(new Round(...$groups), new Round($final));
+        assertType('TournamentGenerator\Plan<TournamentGenerator\Tests\Team>', $plan);
+        assertType(
+            'TournamentGenerator\Tournament<TournamentGenerator\Tests\Team>',
+            Tournament::start($plan->withRankingRules(new TotalPoints())),
+        );
+    }
+
+    /**
+     * Nothing is claimed that the plan doesn't say: a plan without a type can hold objects of any class.
+     */
+    public static function aPlanWithoutAType(Plan $plan) : void {
+        assertType('TournamentGenerator\Tournament<TournamentGenerator\Entrant>', Tournament::start($plan));
+    }
+
+    /**
+     * @param list<Team> $teams
+     */
+    public static function afterLoading(string $json, array $teams) : void {
+        $state = json_decode($json, true, flags: JSON_THROW_ON_ERROR);
+        assertType(
+            'TournamentGenerator\Tournament<TournamentGenerator\Tests\Team>',
+            Tournament::fromState($state, entrants: $teams),
+        );
+        assertType('TournamentGenerator\Tournament<TournamentGenerator\SimpleEntrant>', Tournament::fromState($state));
+    }
+
+    /**
+     * @param list<Team> $teams
+     */
+    public static function tables(array $teams) : void {
+        $tournament = Tournament::start(new Plan(new Round(new Group('A', $teams, new RoundRobin()))));
+        assertType('list<TournamentGenerator\TableRow<TournamentGenerator\Tests\Team>>', $tournament->table('A')->rows);
+        assertType('list<TournamentGenerator\TableRow<TournamentGenerator\Tests\Team>>', $tournament->tableOver()->rows);
+        assertType('list<list<TournamentGenerator\Tests\Team>>', $tournament->table('A')->ties());
+    }
+
+    /**
+     * Only the games that may be in a later round can have open spots.
+     *
+     * @param list<Team> $teams
+     */
+    public static function games(array $teams) : void {
+        $tournament = Tournament::start(new Plan(new Round(new Group('A', $teams, new RoundRobin()))));
+        $known = 'list<TournamentGenerator\Game<TournamentGenerator\Tests\Team>>';
+        assertType($known, $tournament->playableGames());
+        assertType($known, $tournament->playedGames());
+        assertType($known, $tournament->decidingGamesNotCounting());
+
+        $open = 'list<TournamentGenerator\Game<TournamentGenerator\OpenSpot|TournamentGenerator\Tests\Team>>';
+        assertType($open, $tournament->games());
+        assertType($open, $tournament->openGames());
+
+        foreach ($tournament->games() as $game) {
+            if ($game->allEntrantsKnown()) {
+                assertType('list<TournamentGenerator\Tests\Team>', $game->entrants);
+            }
+        }
+        foreach ($tournament->playableGames() as $game) {
+            [$home, $away] = $game->entrants;
+            $tournament = $tournament->record($game, new Result(new SingleResult($home), new SingleResult($away)));
+            assertType('TournamentGenerator\Tests\Team', $home);
+        }
+
+        try {
+            assertType('TournamentGenerator\Tournament<TournamentGenerator\Tests\Team>', $tournament->finishRound());
+        } catch (CannotFinishRoundException $e) {
+            assertType('list<TournamentGenerator\Game<TournamentGenerator\Entrant>>', $e->openGames);
+        }
+    }
+}

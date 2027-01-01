@@ -6,17 +6,23 @@ namespace TournamentGenerator;
 
 use TournamentGenerator\Exception\InvalidPlanException;
 
+/**
+ * The template says who can be among the entrants: Game<Team> is a game between teams, Game<Team|OpenSpot> one in
+ * which a team may not be known yet.
+ *
+ * @template-covariant TEntrant of Entrant|OpenSpot = Entrant|OpenSpot
+ */
 final readonly class Game
 {
     /**
      * @internal a tournament makes its games
      *
-     * @param string                 $id       the group's id and the number of the game in the group, for example "A-3"
-     * @param int|string             $group    id of the group
-     * @param list<Entrant|OpenSpot> $entrants who meet, with an open spot where nobody is known yet
-     * @param list<int>              $spots    the spots of the group that meet, in the order of the entrants
-     * @param bool                   $deciding whether it was added to settle a tie: it only orders those who are level,
-     *                                         and counts for nothing else
+     * @param string         $id       the group's id and the number of the game in the group, for example "A-3"
+     * @param int|string     $group    id of the group
+     * @param list<TEntrant> $entrants who meet, with an open spot where nobody is known yet
+     * @param list<int>      $spots    the spots of the group that meet, in the order of the entrants
+     * @param bool           $deciding whether it was added to settle a tie: it only orders those who are level,
+     *                                 and counts for nothing else
      */
     public function __construct(
         public string $id,

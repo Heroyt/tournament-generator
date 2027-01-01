@@ -9,6 +9,12 @@ use TournamentGenerator\Pairing\Pairing;
 use TournamentGenerator\Progression\ProgressionRule;
 use TournamentGenerator\Ranking\RankingRule;
 
+/**
+ * The template is what the entrant list holds: entrant objects, plain ids and progression rules. Nobody has to write it,
+ * static analysis takes the class of the entrants from it, see Tournament.
+ *
+ * @template-covariant TGiven of Entrant|int|string|ProgressionRule = Entrant|int|string|ProgressionRule
+ */
 final readonly class Group
 {
     /**
@@ -34,10 +40,9 @@ final readonly class Group
     public ?array $rankingRules;
 
     /**
-     * @param array<Entrant|int|ProgressionRule|string> $entrants        in the order of their seeding, strongest first
-     * @param bool                                      $lowestScoreWins for races and the like
-     * @param null|array<RankingRule>                   $rankingRules    applied one after another, instead of all those
-     *                                                                   of the plan
+     * @param array<TGiven>           $entrants        in the order of their seeding, strongest first
+     * @param bool                    $lowestScoreWins for races and the like
+     * @param null|array<RankingRule> $rankingRules    applied one after another, instead of all those of the plan
      */
     public function __construct(
         public int|string $id,

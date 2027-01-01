@@ -148,8 +148,8 @@ final readonly class Schedule
     }
 
     /**
-     * @return list<Entrant> who has fewer games in the group than others there, without the deciding ones; in the order
-     *                       of their seeding, without open spots
+     * @return array<int,Entrant> who has fewer games in the group than others there, without the deciding ones, by their
+     *                            spot, which is the order of their seeding; without open spots
      */
     public function playingFewer(Group $group) : array {
         $lineup = $this->state->lineups->byGroup[$group->id];
@@ -167,7 +167,7 @@ final readonly class Schedule
         $fewer = [];
         foreach ($lineup as $spot => $id) {
             if ($games[$spot] < $most && !$id instanceof OpenSpot) {
-                $fewer[] = $this->state->plan->entrant($id);
+                $fewer[$spot] = $this->state->plan->entrant($id);
             }
         }
 

@@ -34,6 +34,11 @@ use TournamentGenerator\Tournament\Ties;
  * category and all rounds its groups take entrants from are finished; until then its category waits.
  *
  * A group whose number of entrants depends on results is open: it gets its games when its round starts.
+ *
+ * The template is the class of the entrants in its games and tables. Nobody has to write it: static analysis takes it
+ * from the entrant lists of the plan, plain ids are SimpleEntrants there, or from the objects passed to fromState().
+ *
+ * @template-covariant TEntrant of Entrant = Entrant
  */
 final readonly class Tournament
 {
@@ -47,7 +52,12 @@ final readonly class Tournament
     }
 
     /**
-     * @param null|int $seed everything that's left to chance follows from it, one is picked if it isn't given
+     * @template TGiven of Entrant|int|string
+     *
+     * @param Plan<TGiven> $plan
+     * @param null|int     $seed everything that's left to chance follows from it, one is picked if it isn't given
+     *
+     * @return self<(TGiven is int|string ? SimpleEntrant : TGiven)>
      *
      * @throws InvalidPlanException if a category takes entrants from one that's only played after it
      */
@@ -57,7 +67,7 @@ final readonly class Tournament
         $seed ??= new Randomizer()->getInt(0, 0x7FFFFFFF);
         $lineups = $plan->progressions->lineups([]);
 
-        return new self(
+        return self::of(
             new State($plan, $seed, new Lineups($plan, $lineups), Schedule::start($plan, $seed, $lineups))
         );
     }
@@ -65,17 +75,29 @@ final readonly class Tournament
     /**
      * The tournament that was saved with toState(). Its games are taken from the state, not made again.
      *
-     * @param array<mixed>              $state
+     * @template TPassed of Entrant = SimpleEntrant
+     *
+     * @param mixed                     $state    what toState() gave, for example from json_decode() with associative: true
      * @param array<class-string<Rule>> $rules    the application's own rule classes
-     * @param array<Entrant>            $entrants the application's objects, matched by their ids: none, or one for every
+     * @param array<TPassed>            $entrants the application's objects, matched by their ids: none, or one for every
      *                                            entrant of the state. Others among them are ignored. Without any,
      *                                            every entrant comes back as a SimpleEntrant
+     *
+     * @return self<(TPassed is never ? SimpleEntrant : TPassed)>
      *
      * @throws InvalidStateException if the state is damaged, or of a version or with a rule that isn't known, if two of
      *                               the passed entrants have the same id, or if some are passed but not all of them
      */
-    public static function fromState(array $state, array $rules = [], array $entrants = []) : self {
-        return new self(SavedTournament::read($state, $rules, $entrants));
+    public static function fromState(mixed $state, array $rules = [], array $entrants = []) : self {
+        return self::of(SavedTournament::read($state, $rules, $entrants));
+    }
+
+    /**
+     * Makes a tournament without a claim about the class of its entrants: a state doesn't know it, so each public way
+     * in says it in its return type.
+     */
+    private static function of(State $state) : self {
+        return new self($state);
     }
 
     /**
@@ -132,7 +154,7 @@ final readonly class Tournament
      * @param null|Category|int|string $category whose round to finish; it has to be named if several rounds are being
      *                                           played
      *
-     * @return self the tournament after the round; this one stays as it is
+     * @return self<TEntrant> the tournament after the round; this one stays as it is
      *
      * @throws AmbiguousRoundException    if several rounds are being played and no category is named
      * @throws CannotFinishRoundException while games of the round are open, if a tie decides who moves on or into which
@@ -146,7 +168,7 @@ final readonly class Tournament
      */
     #[NoDiscard]
     public function finishRound(Category|int|string|null $category = null) : self {
-        return new self(new RoundFinisher($this->state)->finish($category));
+        return self::of(new RoundFinisher($this->state)->finish($category));
     }
 
     /**
@@ -184,7 +206,7 @@ final readonly class Tournament
      *
      * @param null|Category|Group|int|string $of only the games of this group or category, or with this id
      *
-     * @return list<Game>
+     * @return list<Game<OpenSpot|TEntrant>>
      */
     public function games(Group|Category|int|string|null $of = null) : array {
         return $this->state->games($of);
@@ -193,10 +215,13 @@ final readonly class Tournament
     /**
      * Who has fewer games in a group than others there, for example because the number of games didn't work out evenly.
      *
-     * @return list<Entrant> in the order of their seeding; those with an open spot are listed once they're known
+     * @return list<TEntrant> in the order of their seeding; those with an open spot are listed once they're known
      */
     public function playingFewer(Group|int|string $group) : array {
-        return new Schedule($this->state)->playingFewer($this->state->group($group));
+        /** @var array<int,TEntrant> $fewer the schedule doesn't know their class, they are those of the plan */
+        $fewer = new Schedule($this->state)->playingFewer($this->state->group($group));
+
+        return array_values($fewer);
     }
 
     /**
@@ -212,11 +237,11 @@ final readonly class Tournament
      * @param array<Entrant|int|string>      $entrants all who are level with each other, best first
      * @param string                         $reason   why, not empty
      *
-     * @return self the tournament with the order, this one stays as it is
+     * @return self<TEntrant> the tournament with the order, this one stays as it is
      */
     #[NoDiscard]
     public function orderByHand(Group|Category|int|string|null $group, array $entrants, string $reason) : self {
-        return new self(new Ties($this->state)->orderByHand($group, $entrants, $reason));
+        return self::of(new Ties($this->state)->orderByHand($group, $entrants, $reason));
     }
 
     /**
@@ -233,14 +258,14 @@ final readonly class Tournament
      *
      * @param array<Entrant|int|string> $entrants two or more who are level with each other
      *
-     * @return self the tournament with the game, listed after the others of the round; this one stays as it is
+     * @return self<TEntrant> the tournament with the game, listed after the others of the round; this one stays as it is
      *
      * @throws InvalidPlanException if the group has no points for a game of so many entrants, or the tournament would
      *                              have too many games
      */
     #[NoDiscard]
     public function addDecidingGame(Group|int|string $group, array $entrants) : self {
-        return new self(new Ties($this->state)->addDecidingGame($group, $entrants));
+        return self::of(new Ties($this->state)->addDecidingGame($group, $entrants));
     }
 
     /**
@@ -248,16 +273,16 @@ final readonly class Tournament
      *
      * @param Game|string $game the game or its id
      *
-     * @return self the tournament without the game, this one stays as it is
+     * @return self<TEntrant> the tournament without the game, this one stays as it is
      */
     #[NoDiscard]
     public function removeDecidingGame(Game|string $game) : self {
-        return new self(new Ties($this->state)->removeDecidingGame($game));
+        return self::of(new Ties($this->state)->removeDecidingGame($game));
     }
 
     /**
-     * @return list<Game> the deciding games that change nothing, because the ranking rules alone, without the deciding
-     *                    games, separate their entrants by now; they don't have to be played
+     * @return list<Game<TEntrant>> the deciding games that change nothing, because the ranking rules alone, without the deciding
+     *                              games, separate their entrants by now; they don't have to be played
      */
     public function decidingGamesNotCounting() : array {
         return new Ties($this->state)->decidingGamesNotCounting();
@@ -266,7 +291,7 @@ final readonly class Tournament
     /**
      * @param null|Category|Group|int|string $of only the games of this group or category, or with this id
      *
-     * @return list<Game> the games without a result, of all rounds, in the order they should be played
+     * @return list<Game<OpenSpot|TEntrant>> the games without a result, of all rounds, in the order they should be played
      */
     public function openGames(Group|Category|int|string|null $of = null) : array {
         return array_values(
@@ -279,13 +304,15 @@ final readonly class Tournament
      *
      * @param null|Category|Group|int|string $of only the games of this group or category, or with this id
      *
-     * @return list<Game> in the order they should be played
+     * @return list<Game<TEntrant>> in the order they should be played
      */
     public function playableGames(Group|Category|int|string|null $of = null) : array {
+        // From the state, not from openGames(): these have no open spots
         return array_values(
             array_filter(
-                $this->openGames($of),
-                fn (Game $game) : bool => in_array($this->plan->roundOf($game->group), $this->state->current, true),
+                $this->state->games($of),
+                fn (Game $game) : bool => !isset($this->state->results[$game->id])
+                    && in_array($this->plan->roundOf($game->group), $this->state->current, true),
             )
         );
     }
@@ -293,11 +320,11 @@ final readonly class Tournament
     /**
      * @param null|Category|Group|int|string $of only the games of this group or category, or with this id
      *
-     * @return list<Game> the games with a result, in the order of the games, not in which they were played
+     * @return list<Game<TEntrant>> the games with a result, in the order of the games, not in which they were played
      */
     public function playedGames(Group|Category|int|string|null $of = null) : array {
         return array_values(
-            array_filter($this->games($of), fn (Game $game) : bool => isset($this->state->results[$game->id]))
+            array_filter($this->state->games($of), fn (Game $game) : bool => isset($this->state->results[$game->id]))
         );
     }
 
@@ -315,11 +342,11 @@ final readonly class Tournament
      *
      * @param Game|string $game the game or its id
      *
-     * @return self the tournament with the result, this one stays as it is
+     * @return self<TEntrant> the tournament with the result, this one stays as it is
      */
     #[NoDiscard]
     public function record(Game|string $game, Result $result) : self {
-        return new self(new Results($this->state)->record($game, $result));
+        return self::of(new Results($this->state)->record($game, $result));
     }
 
     /**
@@ -328,17 +355,19 @@ final readonly class Tournament
      *
      * @param Game|string $game the game or its id
      *
-     * @return self the tournament without the result, this one stays as it is
+     * @return self<TEntrant> the tournament without the result, this one stays as it is
      */
     #[NoDiscard]
     public function removeResult(Game|string $game) : self {
-        return new self(new Results($this->state)->remove($game));
+        return self::of(new Results($this->state)->remove($game));
     }
 
     /**
      * The table of a group, as the results so far make it, ordered by its ranking rules, then by its deciding games and
      * its orders by hand. A group with open spots has rows only for those who are known already, so it's empty as long
      * as nobody is.
+     *
+     * @return Table<TEntrant>
      */
     public function table(Group|int|string $group) : Table {
         return new TableBuilder($this->state)->of($this->state->group($group));
@@ -369,6 +398,8 @@ final readonly class Tournament
      *                                                                             default those of the plan, over a category or the
      *                                                                             whole tournament with GotFurther before them
      *                                                                             unless they place it themselves
+     *
+     * @return Table<TEntrant>
      *
      * @throws UnknownCategoryException
      * @throws UnknownGroupException

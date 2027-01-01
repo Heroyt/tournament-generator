@@ -6,12 +6,20 @@ namespace TournamentGenerator;
 
 use Closure;
 use TournamentGenerator\Exception\InvalidPlanException;
+use TournamentGenerator\Progression\ProgressionRule;
 
+/**
+ * @template-covariant TGiven of Entrant|int|string|ProgressionRule = Entrant|int|string|ProgressionRule what the
+ *     entrant lists of its groups hold, see Group
+ */
 final readonly class Round
 {
     /** @var list<Group> */
     public array $groups;
 
+    /**
+     * @param Group<TGiven> ...$groups
+     */
     public function __construct(Group ...$groups) {
         if ([] === $groups) {
             throw new InvalidPlanException('A round needs at least one group.');

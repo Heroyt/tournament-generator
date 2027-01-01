@@ -14,20 +14,22 @@ namespace TournamentGenerator;
  *
  * A table over several groups, see Tournament::tableOver(), has ranking rules of its own and no deciding games or orders
  * by hand: those only count within their groups.
+ *
+ * @template-covariant TEntrant of Entrant = Entrant the class of its entrants
  */
 final readonly class Table
 {
     /**
      * @internal a tournament gives its tables
      *
-     * @param list<TableRow> $rows best first, level entrants in the order of their seeding
+     * @param list<TableRow<TEntrant>> $rows best first, level entrants in the order of their seeding
      */
     public function __construct(public array $rows) {}
 
     /**
      * @internal to see whether a tie decides anything
      *
-     * @return list<TableRow> the rows with two level ones the other way round
+     * @return list<TableRow<TEntrant>> the rows with two level ones the other way round
      */
     public function exchanged(int $a, int $b) : array {
         $rows = $this->rows;
@@ -42,6 +44,8 @@ final readonly class Table
 
     /**
      * @internal as an order by hand of every tie leaves the table, if it keeps the order of the rows
+     *
+     * @return self<TEntrant>
      */
     public function apart() : self {
         return new self(array_map(
@@ -54,7 +58,7 @@ final readonly class Table
     /**
      * Who is level with whom: nothing has decided between the entrants of one tie, although one row comes first.
      *
-     * @return list<list<Entrant>> the entrants of each tie, best tie first
+     * @return list<list<TEntrant>> the entrants of each tie, best tie first
      */
     public function ties() : array {
         $ranks = [];

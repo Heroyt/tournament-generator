@@ -806,8 +806,8 @@ final class CategoryTest extends TestCase
         self::assertSame(['Ada', 'Bo', 'Cy', 'Dan'], self::entrantsIn($tournament, 'elite', ['Ada', 'Bo', 'Cy', 'Dan']));
         foreach ($tournament->playableGames() as $game) {
             $tournament = $tournament->record($game, new Result(
-                new SingleResult($game->entrants[0] instanceof Entrant ? $game->entrants[0] : 'nobody', score: 2),
-                new SingleResult($game->entrants[1] instanceof Entrant ? $game->entrants[1] : 'nobody', score: 1),
+                new SingleResult($game->entrants[0], score: 2),
+                new SingleResult($game->entrants[1], score: 1),
             ));
         }
 

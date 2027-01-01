@@ -238,8 +238,7 @@ final class RankingTest extends TestCase
 
         $results = [];
         $played = $start;
-        foreach ($random->shuffleArray($start->games()) as $game) {
-            self::assertTrue($game->allEntrantsKnown());
+        foreach ($random->shuffleArray($start->playableGames()) as $game) {
             [$first, $second] = $game->entrants;
             // A wrong result first, then the right one
             $played = $played->record($game, new Result(new SingleResult($first, 9), new SingleResult($second, 0)));
@@ -320,7 +319,6 @@ final class RankingTest extends TestCase
         $tournament = Tournament::start($plan, 2027);
         // Every game is drawn
         foreach ($tournament->playableGames() as $game) {
-            self::assertTrue($game->allEntrantsKnown());
             [$first, $second] = $game->entrants;
             $tournament = $tournament->record($game, new Result(new SingleResult($first, 1), new SingleResult($second, 1)));
         }
@@ -432,7 +430,6 @@ final class RankingTest extends TestCase
         )->withRankingRules(new TotalPoints(), new DrawingByLot());
         $tournament = Tournament::start($plan, 7);
         foreach ($tournament->playableGames() as $game) {
-            self::assertTrue($game->allEntrantsKnown());
             [$first, $second] = $game->entrants;
             $tournament = $tournament->record($game, new Result(new SingleResult($first, 1), new SingleResult($second, 0)));
         }
@@ -452,7 +449,7 @@ final class RankingTest extends TestCase
             $game = array_find(
                 $tournament->playableGames(),
                 static function ($game) use ($names) : bool {
-                    $ids = $game->allEntrantsKnown() ? self::ids($game->entrants) : [];
+                    $ids = self::ids($game->entrants);
                     sort($ids);
 
                     return $ids === $names;

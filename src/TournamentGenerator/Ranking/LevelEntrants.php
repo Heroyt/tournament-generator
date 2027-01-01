@@ -47,7 +47,7 @@ final readonly class LevelEntrants
      * The games among them: the played ones in which nobody else plays. A game of three or more counts only if all who
      * play in it are level.
      *
-     * @return list<Game> in the order of the games
+     * @return list<Game<Entrant>> in the order of the games
      */
     public function games() : array {
         $level = [];

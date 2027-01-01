@@ -6,6 +6,9 @@ namespace TournamentGenerator;
 
 use TournamentGenerator\Ranking\RankingRule;
 
+/**
+ * @template-covariant TEntrant of Entrant = Entrant the class of the entrant
+ */
 final readonly class TableRow
 {
     /**
@@ -13,6 +16,7 @@ final readonly class TableRow
      * draw, a position held alone is a win if it's first, a loss if it's last or below third, and otherwise a second
      * or third.
      *
+     * @param TEntrant                                   $entrant
      * @param int                                        $rank        level entrants share it, the ranks they fill after
      *                                                                that are left out
      * @param int                                        $games       how many games the entrant has played, without the
@@ -40,7 +44,7 @@ final readonly class TableRow
     /**
      * @internal
      *
-     * @return self the same counts at this place of a table
+     * @return self<TEntrant> the same counts at this place of a table
      */
     public function ranked(int $rank, DecidingGames|OrderByHand|RankingRule|null $separatedBy) : self {
         return new self(

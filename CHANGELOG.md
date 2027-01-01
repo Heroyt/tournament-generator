@@ -10,6 +10,8 @@
 - Messages show text ids with quotes and whole-number ids without, game ids too: `Game 'A-1'`.
 - A value in the entrant list of a group that is neither an entrant nor an id throws `InvalidPlanException`, not a `TypeError`.
 - The refusals of a tie across groups and of entrants of several groups in one group say how to order them by hand.
+- PHPStan knows the class of your entrants in tables and games, without any annotation: `Tournament<Team>`, `Table<Team>`, `Game<Team>`. Only the games of `games()` and `openGames()` can have open spots. A check like `instanceof Team`, `instanceof Entrant` or `allEntrantsKnown()` that you needed before may now be reported as always true, remove it.
+- `Tournament::fromState()` takes what `json_decode()` gives. Something that isn't an array throws `InvalidStateException`, not a `TypeError`.
 
 ## 1.0.0-alpha.1 (2027-01-01)
 
