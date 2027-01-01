@@ -10,6 +10,7 @@ use TournamentGenerator\Exception\AmbiguousRoundException;
 use TournamentGenerator\Exception\CannotFinishRoundException;
 use TournamentGenerator\Exception\CannotReopenRoundException;
 use TournamentGenerator\Exception\InvalidCancellationException;
+use TournamentGenerator\Exception\InvalidGameChangeException;
 use TournamentGenerator\Exception\InvalidPlanException;
 use TournamentGenerator\Exception\InvalidResultException;
 use TournamentGenerator\Exception\InvalidStateException;
@@ -18,8 +19,10 @@ use TournamentGenerator\Exception\UnknownCategoryException;
 use TournamentGenerator\Exception\UnknownGameException;
 use TournamentGenerator\Exception\UnknownGroupException;
 use TournamentGenerator\Ranking\RankingRule;
+use TournamentGenerator\Tournament\Additions;
 use TournamentGenerator\Tournament\Cancellations;
 use TournamentGenerator\Tournament\Lineups;
+use TournamentGenerator\Tournament\Moves;
 use TournamentGenerator\Tournament\Results;
 use TournamentGenerator\Tournament\RoundFinisher;
 use TournamentGenerator\Tournament\RoundReopener;
@@ -34,6 +37,7 @@ use TournamentGenerator\Tournament\Ties;
  *
  * Its rounds are played one after the other: only the current one takes results, and finishing it moves entrants on.
  * A round that was finished too early can be reopened.
+ * Games of a current round can be added by hand and removed again, and games that haven't been played can be moved.
  * A tie that no ranking rule could break is settled by deciding games or by an order by hand. A game that won't be
  * played is cancelled, and a round can be stopped with games still open.
  *
@@ -156,7 +160,8 @@ final readonly class Tournament
      * Closes a current round: its results can't be changed anymore, and entrants move on by the rules. Deciding games
      * that don't have to be played anymore are removed. Open groups of the rounds that start now get their games. With
      * parallel categories, or if there are new games, what comes after the last played game is ordered anew by the
-     * plan's order of games: the games of all current rounds together, then those of the rounds after them. A round
+     * plan's order of games: the games of all current rounds together, then those of the rounds after them, deciding
+     * and added games after the others of their rounds. The moves made with moveGame() are then repeated. A round
      * without games can be finished at once.
      *
      * @param null|Category|int|string $category        whose round to finish; it has to be named if several rounds are
@@ -192,23 +197,24 @@ final readonly class Tournament
      * before stay cancelled, and deciding games that finishing removed are back. Only rounds that couldn't start before
      * it was finished are touched. Finishing it again with the same results gives the same tournament.
      *
-     * If another category finished a round since, the games that weren't played are ordered anew instead of getting
-     * their old order back, by the plan's order of games. A state of version 1 doesn't say what finishing changed
-     * besides who moved on: a deciding game it removed stays gone, and the games are ordered anew if the categories run
-     * in parallel or open groups lose their games.
+     * If another category finished a round since, or if a game was moved since, the games that weren't played are
+     * ordered anew instead of getting their old order back, by the plan's order of games, and the moves by hand that
+     * are left are repeated. A state of version 1 doesn't say what finishing changed besides who moved on: a deciding game it removed stays gone, and the games are ordered
+     * anew if the categories run in parallel or open groups lose their games.
      *
      * Ids: a game keeps its id. Games of open groups are numbered by their pairing again, so one that was only there
      * between finishing and reopening can come back under its id: it was never played, and with the same results it's
-     * the same game. With other results an open group can have another number of games. The numbers of deciding games
-     * are never used again for another game, but a number that a game of the pairing leaves free can be given to a
-     * deciding game added later.
+     * the same game. With other results an open group can have another number of games. The numbers of deciding and
+     * added games are never used again for another game, but a number that a game of the pairing leaves free can be
+     * given to a deciding or added game later.
      *
      * @param null|Category|int|string $category    whose last finished round to reopen. Without it, the round finished
      *                                              last; it has to be named if categories run in parallel and several
      *                                              have finished rounds
      * @param bool                     $dropChanges drops what was done by hand in the rounds that couldn't start before
-     *                                              this one was finished: cancelled games, deciding games and orders
-     *                                              by hand. Without it, reopening is refused while there's any
+     *                                              this one was finished: cancelled games, deciding games, added games,
+     *                                              orders by hand, and moves of their games made since this one was
+     *                                              finished. Without it, reopening is refused while there's any
      *
      * @return self<TEntrant> the tournament with the round reopened; this one stays as it is
      *
@@ -255,6 +261,82 @@ final readonly class Tournament
     #[NoDiscard]
     public function restoreGame(Game|string $game) : self {
         return self::of(new Cancellations($this->state)->restore($game));
+    }
+
+    /**
+     * Adds a game between entrants of one group of a current round. It counts in the table like the games of the
+     * pairing, and finishing the round waits for its result. It gets an id that no game had, with the highest number
+     * of its group, and it's played after the games of the current rounds; moveGame() puts it elsewhere. As far as the
+     * group's points allow it, it can have another number of entrants than the other games.
+     *
+     * Who plays in a game can't be changed. To change it, cancel the game and add another one:
+     *
+     *     $tournament = $tournament
+     *         ->cancelGame('A-3', 'The blue team is stuck in traffic.')
+     *         ->addGame('A', ['red', 'green']);
+     *
+     * @param array<Entrant|int|string> $entrants two or more different ones of the group
+     *
+     * @return self<TEntrant> the tournament with the game, this one stays as it is
+     *
+     * @throws UnknownGroupException
+     * @throws InvalidGameChangeException if the group's round isn't being played, an entrant isn't in the group or is
+     *                                    named twice, there are fewer than two, the group has no points for a game of so
+     *                                    many, or there's no room for another game
+     */
+    #[NoDiscard]
+    public function addGame(Group|int|string $group, array $entrants) : self {
+        return self::of(new Additions($this->state)->add($group, $entrants));
+    }
+
+    /**
+     * Removes a game that was added with addGame() and has no result, also a cancelled one, as if it had never been
+     * there: for a game added by mistake. cancelGame() keeps it and says why it wasn't played. Its id isn't used again.
+     *
+     * @param Game|string $game the game or its id
+     *
+     * @return self<TEntrant> the tournament without the game, this one stays as it is
+     *
+     * @throws UnknownGameException
+     * @throws InvalidGameChangeException if the game wasn't added by hand, has a result or is in a finished round
+     */
+    #[NoDiscard]
+    public function removeGame(Game|string $game) : self {
+        return self::of(new Additions($this->state)->remove($game));
+    }
+
+    /**
+     * Moves a game that hasn't been played and isn't cancelled before another one, or to the end. Only the order
+     * changes, and no rest between games is kept. A game of a later round can be moved too, but a game is never played
+     * before one of a round that its round waits for: moved to the end, it goes as far as that allows.
+     *
+     * Where the tournament orders games anew, when a round is finished with parallel categories or new games of open
+     * groups, or when one is reopened, it repeats the moves in the order they were made. Adding a game doesn't order
+     * anything anew. A move isn't repeated while the moved game is cancelled or behind a played one, and not at all once
+     * the game it was put before is removed, played or in a finished round, see movedGamesNotCounting().
+     *
+     * @param Game|string      $game   the game or its id
+     * @param null|Game|string $before the game it's played before, or its id; null to move it to the end
+     *
+     * @return self<TEntrant> the tournament with the game moved, this one stays as it is
+     *
+     * @throws UnknownGameException
+     * @throws InvalidGameChangeException if the game has a result or is cancelled, if the other one is over or is the
+     *                                    game itself, or if the game would pass one whose round waits for its round or
+     *                                    the other way round
+     */
+    #[NoDiscard]
+    public function moveGame(Game|string $game, Game|string|null $before = null) : self {
+        return self::of(new Moves($this->state)->move($game, $before));
+    }
+
+    /**
+     * @return list<Game<OpenSpot|TEntrant>> the open games that were moved before a game that's removed, played or in a
+     *                                       finished round by now: they stay where they are until the games are ordered
+     *                                       anew, then they're placed by the plan's order or by an earlier move
+     */
+    public function movedGamesNotCounting() : array {
+        return new Moves($this->state)->notCounting();
     }
 
     /**
@@ -312,7 +394,9 @@ final readonly class Tournament
     }
 
     /**
-     * Who has fewer games in a group than others there, for example because the number of games didn't work out evenly.
+     * Who has fewer games in a group than its pairing gives others there, for example because the number of games
+     * didn't work out evenly or a game was cancelled. Deciding games don't count. An added game makes up for a missing
+     * one, but an added game of others never makes somebody fall behind.
      *
      * @return list<TEntrant> in the order of their seeding; those with an open spot are listed once they're known
      */

@@ -29,15 +29,18 @@ final readonly class State
     /** @var list<OrderByHand> those among the changes, whether they count or not */
     public array $orders;
 
+    /** @var list<MovedGame> those among the changes, in the order of time */
+    public array $moves;
+
     /**
      * @param list<Game>               $games       in the order they should be played
      * @param array<string,Result>     $results     by the id of the game, only of played games
      * @param array<int,FinishedRound> $finished    by the index of the round, in the order they were finished
      * @param list<Change>             $changes     what was done by hand and still applies, in the order of time
-     * @param array<int>               $gameNumbers the highest number a deciding game ever had, by the id of the group,
-     *                                              only of groups that had one
+     * @param array<int>               $gameNumbers the highest number a game added by hand ever had, by the id of the
+     *                                              group, only of groups that had one
      * @param array<list<int>>         $taken       by the id of the group: numbers that no game of the pairing gets,
-     *                                              because deciding games had them before a round was reopened; only of
+     *                                              because games added by hand had them before a round was reopened; only of
      *                                              open groups, see Tournament::reopenRound()
      */
     public function __construct(
@@ -54,6 +57,9 @@ final readonly class State
         $this->current = $plan->currentRounds($finished);
         $this->orders = array_values(
             array_filter($changes, static fn (Change $change) : bool => $change instanceof OrderByHand)
+        );
+        $this->moves = array_values(
+            array_filter($changes, static fn (Change $change) : bool => $change instanceof MovedGame)
         );
     }
 
@@ -81,6 +87,19 @@ final readonly class State
             $changes ?? $this->changes,
             $gameNumbers ?? $this->gameNumbers,
             $this->taken,
+        );
+    }
+
+    /**
+     * The number of the next game added by hand to the group: above every game there is and every one added by hand
+     * there was, so that no id is used again. After a reopened round, games of the pairing can have larger numbers than
+     * those, which they skipped.
+     */
+    public function nextNumber(Group $group) : int {
+        return 1 + max(
+            0,
+            $this->gameNumbers[$group->id] ?? 0,
+            ...array_map(static fn (Game $game) : int => $game->number(), $this->games($group)),
         );
     }
 

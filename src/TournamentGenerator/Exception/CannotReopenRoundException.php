@@ -25,6 +25,9 @@ final class CannotReopenRoundException extends RuntimeException implements Tourn
      * @param list<Game<Entrant|OpenSpot>> $cancelledGames the games of those rounds that were cancelled by hand
      * @param list<Game<Entrant>>          $decidingGames  the deciding games that were added to those rounds
      * @param list<OrderByHand>            $orders         the orders by hand of those rounds
+     * @param list<Game<Entrant>>          $addedGames     the games that were added to those rounds
+     * @param list<Game<Entrant|OpenSpot>> $movedGames     the games whose moves by hand, made since the round was
+     *                                                     finished, would be dropped
      */
     public function __construct(
         string $message,
@@ -33,6 +36,8 @@ final class CannotReopenRoundException extends RuntimeException implements Tourn
         public readonly array $cancelledGames = [],
         public readonly array $decidingGames = [],
         public readonly array $orders = [],
+        public readonly array $addedGames = [],
+        public readonly array $movedGames = [],
     ) {
         parent::__construct($message);
     }

@@ -28,7 +28,8 @@ final readonly class SavedChanges
      *                                                   changes that added them stay
      * @param array<string,Result>             $results  by the id of the game
      *
-     * @return array{list<Change>,array<Game>} the changes, and the games with what they say about them
+     * @return array{list<Change>,array<Game>} the changes, and the games with what they say about them; whether the
+     *                                         games named by moves were there is checked later
      */
     public static function read(
         SavedState $saved,
@@ -40,7 +41,7 @@ final readonly class SavedChanges
         array $removed,
         array $results,
     ) : array {
-        $changes = $orders = $added = [];
+        $changes = $orders = $added = $moved = [];
         foreach ($saved->maps('changes') as $place => $entry) {
             if (isset($paths[$place])) {
                 $entry = $entry->at($paths[$place]);
@@ -69,8 +70,56 @@ final readonly class SavedChanges
                             'game',
                         );
                     }
+                    if (isset($moved[$game->id])) {
+                        throw $entry->invalid(
+                            sprintf('game %s is moved, the change that adds it has to come first.', Id::shown($game->id)),
+                            'game',
+                        );
+                    }
                     $added[$game->id] = true;
                     $changes[] = new AddedDecidingGame($game->id);
+
+                    break;
+
+                case AddedGame::KIND:
+                    $entry->only('change', 'game');
+                    $game = self::game($entry, $games);
+                    $name = Id::shown($game->id);
+                    $round = $plan->roundOf($game->group);
+                    $problem = match (true) {
+                        !$plan->hasStarted($round, $finished) => "game {$name} is in {$plan->roundName($round)}, which hasn't started.",
+                        $game->deciding                      => "game {$name} is a deciding one.",
+                        $game->added                         => "game {$name} is added already.",
+                        null !== $game->cancelReason          => "game {$name} is cancelled, the change that adds it has to come first.",
+                        isset($moved[$game->id])             => "game {$name} is moved, the change that adds it has to come first.",
+                        default                               => null,
+                    };
+                    if (null !== $problem) {
+                        throw $entry->invalid($problem, 'game');
+                    }
+                    $games[$game->id] = $game->asAdded();
+                    $changes[] = new AddedGame($game->id);
+
+                    break;
+
+                case MovedGame::KIND:
+                    $entry->only('change', 'game', 'before', 'finished');
+                    $game = self::game($entry, $games + $removed);
+                    $before = $entry->isNull('before') ? null : $entry->string('before');
+                    if ($before === $game->id) {
+                        throw $entry->invalid("a game isn't moved before itself.", 'before');
+                    }
+                    $rounds = $entry->ints('finished');
+                    foreach ($rounds as $i => $round) {
+                        if (!isset($finished[$round]) || array_search($round, $rounds, true) !== $i) {
+                            throw $entry->invalid(
+                                sprintf('%d has to be a different finished round.', $round),
+                                "finished.{$i}",
+                            );
+                        }
+                    }
+                    $moved[$game->id] = true;
+                    $changes[] = new MovedGame($game->id, $before, $rounds);
 
                     break;
 

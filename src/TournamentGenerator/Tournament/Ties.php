@@ -134,13 +134,7 @@ final readonly class Ties
         $this->tieToSettle($group, array_map($this->state->plan->entrant(...), $ids));
 
         $lineup = $this->state->lineups->byGroup[$group->id];
-        // Above every game there is and every deciding game there was: after a reopened round, games of the pairing
-        // can have larger numbers than the deciding ones, which they skipped
-        $number = 1 + max(
-            0,
-            $this->state->gameNumbers[$group->id] ?? 0,
-            ...array_map(static fn (Game $game) : int => $game->number(), $this->state->games($group)),
-        );
+        $number = $this->state->nextNumber($group);
         if ($number > Limits::GAME_NUMBER) {
             throw new InvalidSettlementException(
                 sprintf(
@@ -171,7 +165,12 @@ final readonly class Ties
         $game = $this->state->game($game);
         if (!$game->deciding) {
             throw new InvalidSettlementException(
-                sprintf("Game %s isn't a deciding game, only those can be removed.", Id::shown($game->id))
+                sprintf(
+                    $game->added
+                        ? "Game %s isn't a deciding game, removeGame() removes it."
+                        : "Game %s isn't a deciding game, only those can be removed.",
+                    Id::shown($game->id),
+                )
             );
         }
         $this->refuseSettling($this->state->group($game->group));

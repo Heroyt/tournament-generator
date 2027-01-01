@@ -124,12 +124,12 @@ final readonly class SavedTournament
 
         $games = self::games($saved, $plan, $lineups, $finished);
         $removed = self::removedGames($entries, $finished, $games);
-        $all = [...array_values($games), ...array_values($removed)];
-        [$gameNumbers, $taken] = self::gameNumbers($saved, $plan, $all, $finished);
         $results = self::results($saved, $plan, $lineups, $games, $finished);
         [$changes, $games] = SavedChanges::read($saved, $paths, $plan, $lineups->byGroup, $finished, $games, $removed, $results);
+        // Only now the games say whether they were added, which the numbers depend on
+        [$gameNumbers, $taken] = self::gameNumbers($saved, $plan, [...array_values($games), ...array_values($removed)], $finished);
         self::refuseOpenInFinished($saved, $plan, $games, $results, $finished);
-        self::refuseWrongRecords($entries, $finished, $plan, $games, $removed, $gameNumbers);
+        self::refuseWrongRecords($saved, $entries, $finished, $plan, $games, $removed, $gameNumbers, $changes);
 
         return new State(
             $plan,
@@ -169,23 +169,26 @@ final readonly class SavedTournament
     }
 
     /**
-     * What finished rounds remember has to fit the games.
+     * What finished rounds and moves by hand remember has to fit the games.
      *
      * @param array<int,SavedState>    $entries     by the index of each finished round
      * @param array<int,FinishedRound> $finished
      * @param array<Game>              $games       by id, with what the changes say about them
      * @param array<Game>              $removed     by id
      * @param array<int>               $gameNumbers
+     * @param list<Change>             $changes
      */
     private static function refuseWrongRecords(
+        SavedState $saved,
         array $entries,
         array $finished,
         Plan $plan,
         array $games,
         array $removed,
         array $gameNumbers,
+        array $changes,
     ) : void {
-        // A game that's remembered can have been a deciding one that was removed since
+        // A game that's remembered can have been one added by hand that was removed since
         $wasThere = static function (string $id) use ($plan, $games, $removed, $gameNumbers) : bool {
             if (isset($games[$id]) || isset($removed[$id])) {
                 return true;
@@ -199,6 +202,20 @@ final readonly class SavedTournament
                 && (int) $number > 0
                 && (int) $number <= $gameNumbers[$group];
         };
+        foreach ($changes as $place => $change) {
+            $before = $change instanceof MovedGame ? $change->before : null;
+            if (null === $before || $wasThere($before)) {
+                continue;
+            }
+            // The games of an open group can be gone after a round was reopened
+            $group = substr($before, 0, (int) strrpos($before, '-'));
+            if (!isset($plan->groups[$group]) || !$plan->progressions->isOpen($group)) {
+                throw $saved->invalid(
+                    sprintf('the state has no game %s.', Id::shown($before)),
+                    "changes.{$place}.before",
+                );
+            }
+        }
         foreach ($finished as $round => $done) {
             foreach ($done->cancelled as $i => $id) {
                 $game = $games[$id] ?? null;
@@ -356,11 +373,11 @@ final readonly class SavedTournament
      * @return array{array<int>,array<list<int>>} State::$gameNumbers and State::$taken
      */
     private static function gameNumbers(SavedState $saved, Plan $plan, array $games, array $finished) : array {
-        $highest = $deciding = [];
+        $highest = $byHand = [];
         foreach ($games as $game) {
             $highest[$game->group] = max($highest[$game->group] ?? 1, $game->number());
-            if ($game->deciding) {
-                $deciding[$game->group] = max($deciding[$game->group] ?? 1, $game->number());
+            if ($game->deciding || $game->added) {
+                $byHand[$game->group] = max($byHand[$game->group] ?? 1, $game->number());
             }
         }
         $numbers = $taken = [];
@@ -384,9 +401,9 @@ final readonly class SavedTournament
 
             // Games of the pairing of an open group can have larger numbers, as they skip the taken ones
             $least = match (true) {
-                $skips   => $deciding[$id] ?? 1,
+                $skips   => $byHand[$id] ?? 1,
                 $started => $highest[$id] ?? 1,
-                // Without games yet there's only a number if a deciding game was removed, so a larger one than any
+                // Without games yet there's only a number if a game added by hand was removed, so a larger one than any
                 default => ($highest[$id] ?? 0) + 1,
             };
             $last = $entry->int('last');
@@ -409,9 +426,13 @@ final readonly class SavedTournament
         }
 
         foreach ($games as $game) {
-            if ($game->deciding && !isset($numbers[$game->group])) {
+            if (($game->deciding || $game->added) && !isset($numbers[$game->group])) {
                 throw $saved->invalid(
-                    sprintf('game %s is a deciding one, but the number of its group is missing.', Id::shown($game->id)),
+                    sprintf(
+                        'game %s is %s, but the number of its group is missing.',
+                        Id::shown($game->id),
+                        $game->deciding ? 'a deciding one' : 'an added one',
+                    ),
                     'gameNumbers',
                 );
             }
@@ -442,7 +463,7 @@ final readonly class SavedTournament
             throw $entry->invalid(sprintf('the numbers have to end with the last one, %d.', $last), 'taken');
         }
         foreach ($games as $game) {
-            if (!$game->deciding && $game->group === $group && in_array($game->number(), $taken, true)) {
+            if (!$game->deciding && !$game->added && $game->group === $group && in_array($game->number(), $taken, true)) {
                 throw $entry->invalid(sprintf('game %s has one of these numbers.', Id::shown($game->id)), 'taken');
             }
         }

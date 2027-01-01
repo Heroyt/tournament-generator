@@ -21,8 +21,8 @@ use TournamentGenerator\Order\TakingTurns;
 use TournamentGenerator\Plan;
 
 /**
- * The games of a tournament and the order they should be played in: which there are, where new ones go and what follows
- * from their number. A played game never moves, nor what's before it.
+ * The games of a tournament and the order they should be played in: which there are, where new ones go, how far one
+ * can be moved and what follows from their number. Ordering anew never moves a played game, nor what's before it.
  *
  * @internal
  */
@@ -89,7 +89,7 @@ final readonly class Schedule
         }
 
         try {
-            return $this->arrangedAnew($done, $created, $games);
+            return $this->arrangedAnew($done, $created, $games, $this->state->moves);
         } catch (InvalidPlanException $e) {
             throw new CannotFinishRoundException(
                 sprintf("%s can't be finished. %s", ucfirst($plan->roundName($finished)), $e->getMessage())
@@ -106,17 +106,25 @@ final readonly class Schedule
      * @param list<array{Game,null|string}> $removed the removed deciding games, see FinishedRound
      * @param array<int,FinishedRound>      $done    the rounds that are still finished
      * @param list<Game>                    $games   those that are left, with who plays in them by now
-     * @param bool                          $dropped whether games of open groups are gone
+     * @param bool                          $dropped whether games of open groups or moves by hand are gone
+     * @param list<MovedGame>               $moves   the moves by hand that are left, as they were made
      *
      * @return list<Game>
      *
      * @throws InvalidPlanException if a tournament can't have so many games
      */
-    public function afterReopening(?array $order, array $removed, array $done, array $games, bool $dropped) : array {
+    public function afterReopening(
+        ?array $order,
+        array $removed,
+        array $done,
+        array $games,
+        bool $dropped,
+        array $moves,
+    ) : array {
         if (null === $order) {
             array_push($games, ...array_column($removed, 0));
             if ($this->state->plan->parallelCategories || $dropped) {
-                return $this->arrangedAnew($done, [], $games);
+                return $this->arrangedAnew($done, [], $games, $moves);
             }
         } else {
             $games = $this->inOrder($order, $games);
@@ -125,7 +133,10 @@ final readonly class Schedule
                     ? -1
                     : array_find_key($games, static fn (Game $other) : bool => $other->id === $after);
                 // The game before it can be a deciding one that was removed by hand since
-                array_splice($games, null === $previous ? $this->placeToAdd($done, $games) : $previous + 1, 0, [$game]);
+                $games = $this->putIn($game, null === $previous ? $this->placeToAdd($done, $games) : $previous + 1, $done, $games);
+            }
+            if ([] !== $order) {
+                $games = $this->behindAwaited($order, $done, $games);
             }
         }
         Limits::refuseTooMany($games);
@@ -158,23 +169,25 @@ final readonly class Schedule
      * @param array<int,FinishedRound> $done    all finished rounds
      * @param array<list<Game>>        $created the games that are new, by the id of their group
      * @param list<Game>               $games   those there are already
+     * @param list<MovedGame>          $moves   the moves by hand, as they were made
      *
      * @return list<Game> all of them, what comes after the last played game ordered again: first the games of all current
-     *                    rounds together, then those of the rounds after them
+     *                    rounds together, then those of the rounds after them. Deciding and added games come after the
+     *                    others of their rounds, and the moves by hand are repeated.
      *
      * @throws InvalidPlanException if a tournament can't have so many games
      */
-    private function arrangedAnew(array $done, array $created, array $games) : array {
+    private function arrangedAnew(array $done, array $created, array $games, array $moves) : array {
         $plan = $this->state->plan;
         $from = $this->afterLastPlayed($games);
         $depths = $plan->depths($done);
-        $own = $deciding = $sides = $cancelled = [];
+        $own = $byHand = $sides = $cancelled = [];
         for ($place = $from; $place < count($games); ++$place) {
             $game = $games[$place];
             if (null !== $game->cancelReason) {
                 $cancelled[$place] = $game;
-            } elseif ($game->deciding) {
-                $deciding[$depths[$plan->roundOf($game->group)]][] = $game;
+            } elseif ($game->deciding || $game->added) {
+                $byHand[$depths[$plan->roundOf($game->group)]][] = $game;
             } else {
                 $own[$game->group][] = $game;
             }
@@ -193,7 +206,7 @@ final readonly class Schedule
         ksort($sides);
         $blocks = [];
         foreach ($sides as $depth => $groups) {
-            $blocks[] = [$groups, $deciding[$depth] ?? []];
+            $blocks[] = [$groups, $byHand[$depth] ?? []];
         }
         $ordered = array_slice($games, 0, $from);
         foreach (self::arranged($plan, $blocks, 0 === $from ? null : $games[$from - 1]) as $game) {
@@ -207,18 +220,148 @@ final readonly class Schedule
         array_push($ordered, ...array_values($cancelled));
         Limits::refuseTooMany($ordered);
 
-        return $ordered;
+        return $this->repeated($moves, $done, $ordered);
     }
 
     /**
-     * @return list<Game> the games with one more: after those of the current rounds, but not before a played one
+     * The moves by hand made again, one after the other. One is left out if the moved game is played, cancelled or
+     * behind a played one by now, or if the game it was put before is gone or over. A game never goes before the last
+     * played one, which ordering anew keeps as it was, nor further than window() allows.
+     *
+     * @param list<MovedGame>          $moves as they were made
+     * @param array<int,FinishedRound> $done  the finished rounds
+     * @param list<Game>               $games
+     *
+     * @return list<Game>
+     */
+    private function repeated(array $moves, array $done, array $games) : array {
+        $from = $this->afterLastPlayed($games);
+        foreach ($moves as $move) {
+            $place = self::placeOf($move->game, $games);
+            if (null === $place || $place < $from || !$this->state->isOpen($games[$place])) {
+                continue;
+            }
+            $before = null === $move->before ? null : self::placeOf($move->before, $games);
+            if (null !== $move->before && (null === $before || $this->isOver($games[$before], $done))) {
+                continue;
+            }
+            [$game] = array_splice($games, $place, 1);
+            [$first, $last] = $this->window($game, $done, $games);
+            $target = null === $before ? $last : ($before > $place ? $before - 1 : $before);
+            array_splice($games, max($first, $from, min($target, $last)), 0, [$game]);
+        }
+
+        return $games;
+    }
+
+    /**
+     * Whether nothing can be played before the game anymore: it has a result or its round is finished.
+     *
+     * @param array<int,FinishedRound> $done the finished rounds
+     */
+    public function isOver(Game $game, array $done) : bool {
+        return isset($this->state->results[$game->id]) || isset($done[$this->state->plan->roundOf($game->group)]);
+    }
+
+    /**
+     * Where a game can be played: after all games of the rounds its round waits for, and before all games of the rounds
+     * that wait for its round. Games of finished rounds are over and don't matter.
+     *
+     * @param array<int,FinishedRound> $done  the finished rounds
+     * @param list<Game>               $games without the game itself
+     *
+     * @return array{int,int} the first and the last place among the others that the game can be put at
+     */
+    public function window(Game $game, array $done, array $games) : array {
+        $plan = $this->state->plan;
+        $round = $plan->roundOf($game->group);
+        $waiting = $plan->dependentRounds($round);
+        $awaited = array_filter(
+            array_keys($plan->rounds),
+            static fn (int $other) : bool => isset($plan->dependentRounds($other)[$round]),
+        );
+        $awaited = array_flip($awaited);
+
+        $first = 0;
+        foreach ($games as $place => $other) {
+            $otherRound = $plan->roundOf($other->group);
+            if (isset($done[$otherRound])) {
+                continue;
+            }
+            if (isset($waiting[$otherRound])) {
+                return [$first, $place];
+            }
+            if (isset($awaited[$otherRound])) {
+                $first = $place + 1;
+            }
+        }
+
+        return [$first, count($games)];
+    }
+
+    /**
+     * @param list<Game> $games
+     */
+    private static function placeOf(string $id, array $games) : ?int {
+        return array_find_key($games, static fn (Game $game) : bool => $game->id === $id);
+    }
+
+    /**
+     * @return list<Game> the games with one more: after those of the current rounds, but not before a played one, and
+     *                    after the others of its own round, also where they were moved
      *
      * @throws InvalidPlanException if a tournament can't have so many games
      */
     public function adding(Game $game) : array {
+        $plan = $this->state->plan;
         $games = $this->state->games;
-        array_splice($games, $this->placeToAdd($this->state->finished, $games), 0, [$game]);
+        $round = $plan->roundOf($game->group);
+        $place = $this->placeToAdd($this->state->finished, $games);
+        foreach ($games as $i => $other) {
+            if ($plan->roundOf($other->group) === $round) {
+                $place = max($place, $i + 1);
+            }
+        }
+        $games = $this->putIn($game, $place, $this->state->finished, $games);
         Limits::refuseTooMany($games);
+
+        return $games;
+    }
+
+    /**
+     * A game added since a round was finished isn't in the old order, which can have put games of later rounds in front
+     * of it.
+     *
+     * @param list<string>             $order ids of the games in the old order
+     * @param array<int,FinishedRound> $done  the finished rounds
+     * @param list<Game>               $games
+     *
+     * @return list<Game>
+     */
+    private function behindAwaited(array $order, array $done, array $games) : array {
+        $named = array_flip($order);
+        foreach ($games as $game) {
+            // Only an open one: a played or cancelled one can be behind a later round for other reasons, and stays
+            if (($game->deciding || $game->added) && !isset($named[$game->id]) && $this->state->isOpen($game)) {
+                $place = (int) self::placeOf($game->id, $games);
+                array_splice($games, $place, 1);
+                $games = $this->putIn($game, $place, $done, $games);
+            }
+        }
+
+        return $games;
+    }
+
+    /**
+     * @param array<int,FinishedRound> $done  the finished rounds
+     * @param list<Game>               $games
+     *
+     * @return list<Game> the games with one more at the place, or as near to it as window() allows: a game moved by
+     *                    hand can have games of later rounds in front of the usual places
+     */
+    private function putIn(Game $game, int $place, array $done, array $games) : array {
+        [$first, $last] = $this->window($game, $done, $games);
+        array_splice($games, max($first, min($place, $last)), 0, [$game]);
 
         return $games;
     }
@@ -240,22 +383,25 @@ final readonly class Schedule
     }
 
     /**
-     * @return array<int,Entrant> who has fewer games in the group than others there, without the deciding and the
-     *                            cancelled ones, by their spot, which is the order of their seeding; without open spots
+     * @return array<int,Entrant> who has fewer games in the group than its pairing gives others there, by their spot,
+     *                            which is the order of their seeding; without open spots. Deciding and cancelled games
+     *                            don't count. An added game makes up for a missing one, but nobody falls behind
+     *                            because others got one.
      */
     public function playingFewer(Group $group) : array {
         $lineup = $this->state->lineups->byGroup[$group->id];
-        $games = array_fill(0, count($lineup), 0);
+        $games = $paired = array_fill(0, count($lineup), 0);
         foreach ($this->state->games($group) as $game) {
             if ($game->deciding || null !== $game->cancelReason) {
                 continue;
             }
             foreach ($game->spots as $spot) {
                 ++$games[$spot];
+                $paired[$spot] += $game->added ? 0 : 1;
             }
         }
 
-        $most = max([0, ...$games]);
+        $most = max([0, ...$paired]);
         $fewer = [];
         foreach ($lineup as $spot => $id) {
             if ($games[$spot] < $most && !$id instanceof OpenSpot) {

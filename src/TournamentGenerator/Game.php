@@ -25,6 +25,8 @@ final readonly class Game
      *                                     and counts for nothing else
      * @param null|string    $cancelReason why it was cancelled and won't be played, null if it isn't cancelled; a
      *                                     cancelled game counts for nobody
+     * @param bool           $added        whether the organiser added it with addGame(): it counts like the games of
+     *                                     the pairing, and it can be removed again
      */
     public function __construct(
         public string $id,
@@ -33,6 +35,7 @@ final readonly class Game
         public array $spots,
         public bool $deciding = false,
         public ?string $cancelReason = null,
+        public bool $added = false,
     ) {}
 
     /**
@@ -41,7 +44,16 @@ final readonly class Game
      * @return self<TEntrant> the same game, cancelled for the reason or, with null, not cancelled
      */
     public function withCancelReason(?string $cancelReason) : self {
-        return new self($this->id, $this->group, $this->entrants, $this->spots, $this->deciding, $cancelReason);
+        return new self($this->id, $this->group, $this->entrants, $this->spots, $this->deciding, $cancelReason, $this->added);
+    }
+
+    /**
+     * @internal
+     *
+     * @return self<TEntrant> the same game as one that was added by hand
+     */
+    public function asAdded() : self {
+        return new self($this->id, $this->group, $this->entrants, $this->spots, $this->deciding, $this->cancelReason, true);
     }
 
     /**
