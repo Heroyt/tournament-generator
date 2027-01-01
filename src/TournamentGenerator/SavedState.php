@@ -48,6 +48,15 @@ final readonly class SavedState
     }
 
     /**
+     * The same map, named by another path in refusals: where it was before the state was converted.
+     *
+     * @internal
+     */
+    public function at(string $path) : self {
+        return new self($this->data, $this->rules, $path, $this->groups, $this->find);
+    }
+
+    /**
      * @internal
      */
     public function has(int|string $key) : bool {

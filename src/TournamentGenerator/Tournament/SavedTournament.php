@@ -12,7 +12,6 @@ use TournamentGenerator\FinishedRound;
 use TournamentGenerator\Game;
 use TournamentGenerator\Id;
 use TournamentGenerator\Limits;
-use TournamentGenerator\OrderByHand;
 use TournamentGenerator\Plan;
 use TournamentGenerator\Progression\ProgressionRule;
 use TournamentGenerator\Result;
@@ -56,7 +55,7 @@ final readonly class SavedTournament
             'games'          => $games,
             'gameNumbers'    => $gameNumbers,
             'results'        => $results,
-            'ordersByHand'   => array_map(static fn (OrderByHand $order) : array => $order->toState(), $state->orders),
+            'changes'        => array_map(static fn (Change $change) : array => $change->toState(), $state->changes),
             'finishedRounds' => $finished,
         ]);
     }
@@ -87,8 +86,9 @@ final readonly class SavedTournament
             $objects[$id] = $entrant;
         }
 
+        $paths = [];
         if (1 === ($data['version'] ?? null)) {
-            $data = Version1::toVersion2($data);
+            [$data, $paths] = Version1::toVersion2($data);
         }
         $saved = new SavedState($data, new Rules($rules));
         self::refuseOtherVersions($saved);
@@ -101,7 +101,7 @@ final readonly class SavedTournament
             ...['games',
                 'gameNumbers',
                 'results',
-                'ordersByHand',
+                'changes',
                 'finishedRounds'],
         );
         $seed = $saved->int('seed');
@@ -120,17 +120,10 @@ final readonly class SavedTournament
         $games = self::games($saved, $plan, $lineups, $finished);
         $gameNumbers = self::gameNumbers($saved, $plan, $games, $finished);
         $results = self::results($saved, $plan, $lineups, $games, $finished);
+        [$changes, $games] = SavedChanges::read($saved, $paths, $plan, $lineups->byGroup, $finished, $games, $results);
+        self::refuseOpenInFinished($saved, $plan, $games, $results, $finished);
 
-        $orders = [];
-        foreach ($saved->maps('ordersByHand') as $entry) {
-            $order = OrderByHand::fromState($entry, $plan, $lineups->byGroup, $finished);
-            if (array_any($orders, $order->isOfSameEntrants(...))) {
-                throw $entry->invalid('the state already has an order of these entrants.', 'entrants');
-            }
-            $orders[] = $order;
-        }
-
-        return new State($plan, $seed, $lineups, array_values($games), $results, $finished, $orders, $gameNumbers);
+        return new State($plan, $seed, $lineups, array_values($games), $results, $finished, $changes, $gameNumbers);
     }
 
     private static function refuseOtherVersions(SavedState $state) : void {
@@ -296,7 +289,7 @@ final readonly class SavedTournament
     }
 
     /**
-     * The saved results. Every game of a finished round has to have one.
+     * The saved results.
      *
      * @param array<Game>              $games    the saved ones, by id
      * @param array<int,FinishedRound> $finished
@@ -330,16 +323,31 @@ final readonly class SavedTournament
             );
         }
 
+        return $results;
+    }
+
+    /**
+     * Every game of a finished round has a result or is cancelled.
+     *
+     * @param array<Game>              $games    by id, with what the changes say about them
+     * @param array<string,Result>     $results  by the id of the game
+     * @param array<int,FinishedRound> $finished
+     */
+    private static function refuseOpenInFinished(
+        SavedState $saved,
+        Plan $plan,
+        array $games,
+        array $results,
+        array $finished,
+    ) : void {
         foreach ($games as $game) {
             $round = $plan->roundOf($game->group);
-            if (isset($finished[$round]) && !isset($results[$game->id])) {
+            if (isset($finished[$round]) && null === $game->cancelReason && !isset($results[$game->id])) {
                 throw $saved->invalid(
                     sprintf('%s is finished, but game %s has no result.', $plan->roundName($round), Id::shown($game->id)),
                     'finishedRounds',
                 );
             }
         }
-
-        return $results;
     }
 }

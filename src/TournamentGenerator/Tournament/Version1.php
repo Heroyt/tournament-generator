@@ -6,6 +6,9 @@ namespace TournamentGenerator\Tournament;
 
 use Closure;
 use TournamentGenerator\Exception\InvalidStateException;
+use TournamentGenerator\OrderByHand;
+use TournamentGenerator\Rules;
+use TournamentGenerator\SavedState;
 use TournamentGenerator\SharedPosition;
 
 /**
@@ -21,15 +24,51 @@ final readonly class Version1
     /**
      * @param array<mixed> $state of version 1
      *
-     * @return array<mixed> the same tournament as a state of version 2
+     * @return array{array<mixed>,array<int,string>} the same tournament as a state of version 2, and where the entries of
+     *                                               its list of changes were in version 1, by their place in the list, so
+     *                                               that a refusal can name what's in the state that was passed
      *
-     * @throws InvalidStateException if it already has a key that version 1 didn't know
+     * @throws InvalidStateException if it already has a key that version 1 didn't know, or its orders by hand aren't a
+     *                               list of maps
      */
     public static function toVersion2(array $state) : array {
         $state['version'] = 2;
         $state = self::each($state, 'categories', self::rounds(...));
 
-        return self::rounds($state);
+        return self::changes(self::rounds($state));
+    }
+
+    /**
+     * Version 2 has one list of all that was done by hand, in the order of time. Version 1 had the deciding games among
+     * the games and the orders by hand in a list of their own, without an order between the two: the deciding games come
+     * first, in the order of the games, then the orders by hand in their order.
+     *
+     * @param array<mixed> $state
+     *
+     * @return array{array<mixed>,array<int,string>}
+     */
+    private static function changes(array $state) : array {
+        // The orders have to be a list of maps before they can be moved
+        $saved = new SavedState($state, new Rules());
+        $saved->maps('ordersByHand');
+        $orders = $saved->value('ordersByHand');
+        assert(is_array($orders));
+        $changes = $paths = [];
+        $games = $state['games'] ?? null;
+        foreach (is_array($games) ? $games : [] as $game) {
+            // A game that isn't shaped as expected is refused before the changes are read
+            if (is_array($game) && true === ($game['deciding'] ?? null)) {
+                $changes[] = ['change' => AddedDecidingGame::KIND, 'game' => $game['id'] ?? null];
+            }
+        }
+        foreach ($orders as $i => $order) {
+            assert(is_array($order));
+            $paths[count($changes)] = "ordersByHand.{$i}";
+            $changes[] = self::add($order, 'change', OrderByHand::KIND, "ordersByHand.{$i}.");
+        }
+        unset($state['ordersByHand']);
+
+        return [self::add($state, 'changes', $changes, ''), $paths];
     }
 
     /**

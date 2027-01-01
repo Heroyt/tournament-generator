@@ -21,7 +21,7 @@ use TournamentGenerator\Tie;
 use TournamentGenerator\Tournament\Lineups;
 
 /**
- * Lets the rules of a round select, its games must all be played.
+ * Lets the rules of a round select, its games must all be played or cancelled.
  *
  * Level entrants are in a table of a group, or among those a rule compares across groups. A tie decides something if
  * the level entrants in another order would not all move into the same groups, and then the round is refused. If it

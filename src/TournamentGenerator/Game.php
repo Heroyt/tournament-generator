@@ -17,12 +17,14 @@ final readonly class Game
     /**
      * @internal a tournament makes its games
      *
-     * @param string         $id       the group's id and the number of the game in the group, for example "A-3"
-     * @param int|string     $group    id of the group
-     * @param list<TEntrant> $entrants who meet, with an open spot where nobody is known yet
-     * @param list<int>      $spots    the spots of the group that meet, in the order of the entrants
-     * @param bool           $deciding whether it was added to settle a tie: it only orders those who are level,
-     *                                 and counts for nothing else
+     * @param string         $id           the group's id and the number of the game in the group, for example "A-3"
+     * @param int|string     $group        id of the group
+     * @param list<TEntrant> $entrants     who meet, with an open spot where nobody is known yet
+     * @param list<int>      $spots        the spots of the group that meet, in the order of the entrants
+     * @param bool           $deciding     whether it was added to settle a tie: it only orders those who are level,
+     *                                     and counts for nothing else
+     * @param null|string    $cancelReason why it was cancelled and won't be played, null if it isn't cancelled; a
+     *                                     cancelled game counts for nobody
      */
     public function __construct(
         public string $id,
@@ -30,7 +32,17 @@ final readonly class Game
         public array $entrants,
         public array $spots,
         public bool $deciding = false,
+        public ?string $cancelReason = null,
     ) {}
+
+    /**
+     * @internal
+     *
+     * @return self<TEntrant> the same game, cancelled for the reason or, with null, not cancelled
+     */
+    public function withCancelReason(?string $cancelReason) : self {
+        return new self($this->id, $this->group, $this->entrants, $this->spots, $this->deciding, $cancelReason);
+    }
 
     /**
      * @internal

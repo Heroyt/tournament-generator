@@ -25,6 +25,15 @@ final readonly class Results
             throw new InvalidResultException(sprintf('Game %s is in %s', Id::shown($game->id), $this->state->notStarted($round)));
         }
         $this->refuseFinished($game);
+        if (null !== $game->cancelReason) {
+            throw new InvalidResultException(
+                sprintf(
+                    'Game %s is cancelled, it takes no result. Bring it back with restoreGame() first.',
+                    Id::shown($game->id),
+                ),
+                $game,
+            );
+        }
         $results = $this->state->results;
         $results[$game->id] = $result->recordedFor(
             $game,

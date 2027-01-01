@@ -276,8 +276,8 @@ final class SavingTest extends TestCase
         $state = Tournament::start(new Plan(new Round($a), new Round($b)))->toState();
 
         $ordered = $state;
-        $ordered['ordersByHand'] = [['group' => 'B', 'entrants' => ['gold', 'gray'], 'reason' => 'Early.']];
-        self::assertRefused($ordered, "ordersByHand.0.group: group 'B' is in round 2, which hasn't started.");
+        $ordered['changes'] = [['change' => 'orderByHand', 'group' => 'B', 'entrants' => ['gold', 'gray'], 'reason' => 'Early.']];
+        self::assertRefused($ordered, "changes.0.group: group 'B' is in round 2, which hasn't started.");
 
         $decided = self::change($state, 'games.1.deciding', true);
         self::assertRefused($decided, "games.1.group: group 'B' is in round 2, which hasn't started.");

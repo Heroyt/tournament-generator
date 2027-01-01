@@ -26,11 +26,14 @@ final readonly class State
     /** @var list<int> the indices of the rounds that are being played, in the order of the categories */
     public array $current;
 
+    /** @var list<OrderByHand> those among the changes, whether they count or not */
+    public array $orders;
+
     /**
      * @param list<Game>               $games       in the order they should be played
      * @param array<string,Result>     $results     by the id of the game, only of played games
      * @param array<int,FinishedRound> $finished    by the index of the round, in the order they were finished
-     * @param list<OrderByHand>        $orders      in the order they were set, whether they count or not
+     * @param list<Change>             $changes     what was done by hand and still applies, in the order of time
      * @param array<int>               $gameNumbers the highest number a game ever had, by the id of the group, only of
      *                                              groups that had a deciding game
      */
@@ -41,10 +44,13 @@ final readonly class State
         public array $games,
         public array $results = [],
         public array $finished = [],
-        public array $orders = [],
+        public array $changes = [],
         public array $gameNumbers = [],
     ) {
         $this->current = $plan->currentRounds($finished);
+        $this->orders = array_values(
+            array_filter($changes, static fn (Change $change) : bool => $change instanceof OrderByHand)
+        );
     }
 
     /**
@@ -52,13 +58,13 @@ final readonly class State
      *
      * @param null|list<Game>           $games
      * @param null|array<string,Result> $results
-     * @param null|list<OrderByHand>    $orders
+     * @param null|list<Change>         $changes
      * @param null|array<int>           $gameNumbers
      */
     public function with(
         ?array $games = null,
         ?array $results = null,
-        ?array $orders = null,
+        ?array $changes = null,
         ?array $gameNumbers = null,
     ) : self {
         return new self(
@@ -68,8 +74,30 @@ final readonly class State
             $games ?? $this->games,
             $results ?? $this->results,
             $this->finished,
-            $orders ?? $this->orders,
+            $changes ?? $this->changes,
             $gameNumbers ?? $this->gameNumbers,
+        );
+    }
+
+    /**
+     * Whether the game still waits for a result: it has none and isn't cancelled.
+     */
+    public function isOpen(Game $game) : bool {
+        return null === $game->cancelReason && !isset($this->results[$game->id]);
+    }
+
+    /**
+     * @return list<Change> those that stay when these games are gone
+     */
+    public function changesWithout(Game ...$games) : array {
+        return array_values(
+            array_filter(
+                $this->changes,
+                static fn (Change $change) : bool => !array_any(
+                    $games,
+                    static fn (Game $game) : bool => $change->isOfGame($game->id),
+                ),
+            )
         );
     }
 

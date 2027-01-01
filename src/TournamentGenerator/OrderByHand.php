@@ -6,6 +6,8 @@ namespace TournamentGenerator;
 
 use Closure;
 use TournamentGenerator\Progression\BestAcross;
+use TournamentGenerator\Tournament\Change;
+use TournamentGenerator\Tournament\Reason;
 
 /**
  * An order of level entrants that the organiser set, and why: of a group, or of entrants of different groups whom a
@@ -19,8 +21,11 @@ use TournamentGenerator\Progression\BestAcross;
  * only some of them in another one. While an order counts, it also orders such a smaller tie, unless that one has an
  * order of its own.
  */
-final readonly class OrderByHand
+final readonly class OrderByHand implements Change
 {
+    /** The kind of change in a saved state */
+    public const string KIND = 'orderByHand';
+
     /**
      * @internal a tournament makes it
      *
@@ -101,7 +106,20 @@ final readonly class OrderByHand
     public function toState() : array {
         $round = null === $this->group ? ['round' => $this->round] : [];
 
-        return ['group' => $this->group, ...$round, 'entrants' => $this->ids, 'reason' => $this->reason];
+        return [
+            'change'   => self::KIND,
+            'group'    => $this->group,
+            ...$round,
+            'entrants' => $this->ids,
+            'reason'   => $this->reason,
+        ];
+    }
+
+    /**
+     * @internal
+     */
+    public function isOfGame(string $game) : bool {
+        return false;
     }
 
     /**
@@ -114,7 +132,7 @@ final readonly class OrderByHand
      */
     public static function fromState(SavedState $state, Plan $plan, array $lineups, array $finished) : self {
         $across = $state->isNull('group');
-        $state->only('group', 'entrants', 'reason', ...($across ? ['round'] : []));
+        $state->only('change', 'group', 'entrants', 'reason', ...($across ? ['round'] : []));
         $group = $across ? null : $state->startedGroup('group', $plan, $finished);
         $round = $across ? self::comparingRound($state, $plan, $finished) : null;
         $ids = $state->ids('entrants');
@@ -139,11 +157,9 @@ final readonly class OrderByHand
             $state->checkMembers($ids, $lineups[$group->id], 'group ' . Id::shown($group->id), 'entrants');
         }
         $reason = $state->string('reason');
-        if ('' === trim($reason)) {
-            throw $state->invalid('an order by hand needs a reason.', 'reason');
-        }
-        if (1 !== preg_match('//u', $reason)) {
-            throw $state->invalid('the reason of an order by hand has to be valid UTF-8 text.', 'reason');
+        $problem = Reason::problem($reason, 'an order by hand');
+        if (null !== $problem) {
+            throw $state->invalid($problem, 'reason');
         }
 
         return new self($group?->id, array_map($plan->entrant(...), $ids), $reason, $ids, $round);

@@ -51,11 +51,9 @@ final readonly class Ties
             $this->refuseSettling($group);
             $subject = sprintf('Group %s', Id::shown($group->id));
         }
-        if ('' === trim($reason)) {
-            throw new InvalidSettlementException("{$subject}: an order by hand needs a reason.");
-        }
-        if (1 !== preg_match('//u', $reason)) {
-            throw new InvalidSettlementException("{$subject}: the reason of an order by hand has to be valid UTF-8 text.");
+        $problem = Reason::problem($reason, 'an order by hand');
+        if (null !== $problem) {
+            throw new InvalidSettlementException("{$subject}: {$problem}");
         }
         $round = null === $group ? $this->roundAcross($category, $entrants) : $this->state->plan->roundOf($group->id);
         $ids = null === $group ? $this->membersOfRound($round, $entrants) : $this->membersOf($group, $entrants);
@@ -76,11 +74,14 @@ final readonly class Ties
         }
 
         $order = new OrderByHand($group?->id, $chosen, $reason, $ids, null === $group ? $round : null);
-        $orders = array_values(
-            array_filter($this->state->orders, static fn (OrderByHand $other) : bool => !$order->isOfSameEntrants($other))
+        $changes = array_values(
+            array_filter(
+                $this->state->changes,
+                static fn (Change $other) : bool => !$other instanceof OrderByHand || !$order->isOfSameEntrants($other),
+            )
         );
 
-        return $this->state->with(orders: [...$orders, $order]);
+        return $this->state->with(changes: [...$changes, $order]);
     }
 
     /**
@@ -153,7 +154,11 @@ final readonly class Ties
         $gameNumbers = $this->state->gameNumbers;
         $gameNumbers[$group->id] = $number;
 
-        return $this->state->with(games: new Schedule($this->state)->adding($game), gameNumbers: $gameNumbers);
+        return $this->state->with(
+            games: new Schedule($this->state)->adding($game),
+            changes: [...$this->state->changes, new AddedDecidingGame($game->id)],
+            gameNumbers: $gameNumbers,
+        );
     }
 
     /**
@@ -175,27 +180,30 @@ final readonly class Ties
 
         return $this->state->with(
             games: array_values(array_filter($this->state->games, static fn (Game $other) : bool => $other !== $game)),
+            changes: $this->state->changesWithout($game),
         );
     }
 
     /**
-     * @return list<Game> the deciding games that change nothing
+     * @return list<Game> the deciding games that change nothing, without the cancelled ones
      */
     public function decidingGamesNotCounting() : array {
         return array_values(
             array_filter(
                 $this->state->games,
-                fn (Game $game) : bool => $game->deciding && !$this->isLevel($game),
+                fn (Game $game) : bool => $game->deciding && null === $game->cancelReason && null === $this->levelIn($game),
             )
         );
     }
 
     /**
-     * Whether those who play in a deciding game are level by the ranking rules alone, without any deciding game. Only
-     * then it decides between them, and has to be played.
+     * Who is level with those who play in a deciding game, by the ranking rules alone, without any deciding game. Only
+     * if they're level it decides between them, and has to be played.
+     *
+     * @return null|list<Entrant> null if they aren't level
      */
-    public function isLevel(Game $game) : bool {
-        return null !== self::tieOf($this->tiesOf($this->state->group($game->group), deciding: false), $game->entrants);
+    public function levelIn(Game $game) : ?array {
+        return self::tieOf($this->tiesOf($this->state->group($game->group), deciding: false), $game->entrants);
     }
 
     /**

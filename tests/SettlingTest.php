@@ -449,8 +449,8 @@ final class SettlingTest extends TestCase
         self::assertSame([['red', 1], ['blue', 2], ['gold', 3]], self::standing($settled->table('A')));
         self::assertSame([], $settled->ordersByHandNotCounting());
         self::assertSame(
-            [['group' => 'A', 'entrants' => ['red', 'blue'], 'reason' => 'A mistake, sorry.']],
-            $settled->toState()['ordersByHand'],
+            [['change' => 'orderByHand', 'group' => 'A', 'entrants' => ['red', 'blue'], 'reason' => 'A mistake, sorry.']],
+            $settled->toState()['changes'],
         );
     }
 

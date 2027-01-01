@@ -288,7 +288,7 @@ final class LimitsTest extends TestCase
                     ->orderByHand('A', [1, 2], 'Coin.')
                     ->toState()
                 ;
-                self::set($state, ['ordersByHand', 0, 'reason'], "M\xfcnze");
+                self::set($state, ['changes', 0, 'reason'], "M\xfcnze");
 
                 return Tournament::fromState($state);
             },

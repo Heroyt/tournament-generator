@@ -90,9 +90,12 @@ final readonly class Schedule
 
         $from = $this->afterLastPlayed($games);
         $depths = $plan->depths($done);
-        $own = $deciding = $sides = [];
-        foreach (array_slice($games, $from) as $game) {
-            if ($game->deciding) {
+        $own = $deciding = $sides = $cancelled = [];
+        for ($place = $from; $place < count($games); ++$place) {
+            $game = $games[$place];
+            if (null !== $game->cancelReason) {
+                $cancelled[$place] = $game;
+            } elseif ($game->deciding) {
                 $deciding[$depths[$plan->roundOf($game->group)]][] = $game;
             } else {
                 $own[$game->group][] = $game;
@@ -114,8 +117,16 @@ final readonly class Schedule
         foreach ($sides as $depth => $groups) {
             $blocks[] = [$groups, $deciding[$depth] ?? []];
         }
-        $before = array_slice($games, 0, $from);
-        $ordered = [...$before, ...self::arranged($plan, $blocks, [] === $before ? null : $before[$from - 1])];
+        $ordered = array_slice($games, 0, $from);
+        foreach (self::arranged($plan, $blocks, 0 === $from ? null : $games[$from - 1]) as $game) {
+            // Cancelled games keep their place, the others are ordered around them
+            while (isset($cancelled[$place = count($ordered)])) {
+                $ordered[] = $cancelled[$place];
+                unset($cancelled[$place]);
+            }
+            $ordered[] = $game;
+        }
+        array_push($ordered, ...array_values($cancelled));
 
         try {
             Limits::refuseTooMany($ordered);
@@ -139,7 +150,7 @@ final readonly class Schedule
         $played = $this->afterLastPlayed($games);
         $after = array_find_key(
             $games,
-            fn (Game $other, int $i) : bool => $i >= $played && !in_array($plan->roundOf($other->group), $this->state->current, true),
+            fn (Game $other, int $i) : bool => $i >= $played && !$this->state->hasStarted($plan->roundOf($other->group)),
         );
         array_splice($games, $after ?? count($games), 0, [$game]);
         Limits::refuseTooMany($games);
@@ -148,14 +159,14 @@ final readonly class Schedule
     }
 
     /**
-     * @return array<int,Entrant> who has fewer games in the group than others there, without the deciding ones, by their
-     *                            spot, which is the order of their seeding; without open spots
+     * @return array<int,Entrant> who has fewer games in the group than others there, without the deciding and the
+     *                            cancelled ones, by their spot, which is the order of their seeding; without open spots
      */
     public function playingFewer(Group $group) : array {
         $lineup = $this->state->lineups->byGroup[$group->id];
         $games = array_fill(0, count($lineup), 0);
         foreach ($this->state->games($group) as $game) {
-            if ($game->deciding) {
+            if ($game->deciding || null !== $game->cancelReason) {
                 continue;
             }
             foreach ($game->spots as $spot) {
@@ -201,14 +212,17 @@ final readonly class Schedule
             );
         }
 
-        $count = count($this->state->games);
-        if (0 === $count) {
-            return 0;
-        }
-        // A pairing of the application can leave a round without games, which then needs no break either
+        // A round without games, as a pairing of the application or cancelling can leave it, needs no break either
+        $count = 0;
         $stages = [];
         foreach ($this->state->games as $game) {
-            $stages[$this->state->plan->stage($this->state->plan->roundOf($game->group))] = true;
+            if (null === $game->cancelReason) {
+                ++$count;
+                $stages[$this->state->plan->stage($this->state->plan->roundOf($game->group))] = true;
+            }
+        }
+        if (0 === $count) {
+            return 0;
         }
         $rounds = count($stages);
 
@@ -218,7 +232,7 @@ final readonly class Schedule
     /**
      * @param list<Game> $games
      *
-     * @return int where the games start that can still be moved
+     * @return int<0,max> where the games start that can still be moved
      */
     private function afterLastPlayed(array $games) : int {
         for ($i = count($games) - 1; $i >= 0; --$i) {

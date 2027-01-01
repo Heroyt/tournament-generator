@@ -16,8 +16,37 @@ final class UpgradedState
      */
     public static function of(array $state) : array {
         $state['version'] = 2;
+        $upgraded = [];
+        foreach ($state as $key => $value) {
+            if ('ordersByHand' === $key) {
+                // One list of all changes by hand: the deciding games, then the orders
+                $key = 'changes';
+                $value = self::changes($state['games'], $value);
+            }
+            $upgraded[$key] = $value;
+        }
 
-        return self::withSharedPosition($state);
+        return self::withSharedPosition($upgraded);
+    }
+
+    /**
+     * @return list<array<mixed>>
+     */
+    private static function changes(mixed $games, mixed $orders) : array {
+        assert(is_array($games) && is_array($orders));
+        $changes = [];
+        foreach ($games as $game) {
+            assert(is_array($game));
+            if ($game['deciding']) {
+                $changes[] = ['change' => 'decidingGame', 'game' => $game['id']];
+            }
+        }
+        foreach ($orders as $order) {
+            assert(is_array($order));
+            $changes[] = ['change' => 'orderByHand', ...$order];
+        }
+
+        return $changes;
     }
 
     /**

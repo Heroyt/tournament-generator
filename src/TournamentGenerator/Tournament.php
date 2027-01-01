@@ -8,12 +8,16 @@ use NoDiscard;
 use Random\Randomizer;
 use TournamentGenerator\Exception\AmbiguousRoundException;
 use TournamentGenerator\Exception\CannotFinishRoundException;
+use TournamentGenerator\Exception\InvalidCancellationException;
 use TournamentGenerator\Exception\InvalidPlanException;
+use TournamentGenerator\Exception\InvalidResultException;
 use TournamentGenerator\Exception\InvalidStateException;
 use TournamentGenerator\Exception\InvalidTableException;
 use TournamentGenerator\Exception\UnknownCategoryException;
+use TournamentGenerator\Exception\UnknownGameException;
 use TournamentGenerator\Exception\UnknownGroupException;
 use TournamentGenerator\Ranking\RankingRule;
+use TournamentGenerator\Tournament\Cancellations;
 use TournamentGenerator\Tournament\Lineups;
 use TournamentGenerator\Tournament\Results;
 use TournamentGenerator\Tournament\RoundFinisher;
@@ -27,7 +31,8 @@ use TournamentGenerator\Tournament\Ties;
  * A plan that has started.
  *
  * Its rounds are played one after the other: only the current one takes results, and finishing it moves entrants on.
- * A tie that no ranking rule could break is settled by deciding games or by an order by hand.
+ * A tie that no ranking rule could break is settled by deciding games or by an order by hand. A game that won't be
+ * played is cancelled, and a round can be stopped with games still open.
  *
  * Categories are played one after the other too, unless the plan runs them in parallel. Then every category has a
  * current round of its own, and each round is finished by itself. A round starts when the round before it in its
@@ -151,24 +156,76 @@ final readonly class Tournament
      * plan's order of games: the games of all current rounds together, then those of the rounds after them. A round
      * without games can be finished at once.
      *
-     * @param null|Category|int|string $category whose round to finish; it has to be named if several rounds are being
-     *                                           played
+     * @param null|Category|int|string $category        whose round to finish; it has to be named if several rounds are
+     *                                                  being played
+     * @param null|string              $cancelOpenGames stops the round early: why its open games are cancelled, in the
+     *                                                  same step, as cancelGame() does it. Without a reason, open games
+     *                                                  are refused. A deciding game that still decides between level
+     *                                                  entrants is never cancelled like this, it has to be played or
+     *                                                  cancelled by cancelGame() first.
      *
      * @return self<TEntrant> the tournament after the round; this one stays as it is
      *
-     * @throws AmbiguousRoundException    if several rounds are being played and no category is named
-     * @throws CannotFinishRoundException while games of the round are open, if a tie decides who moves on or into which
-     *                                    group, if a rule selects something impossible, if an entrant would be in a
-     *                                    later round twice, if the points or the pairing of an open group don't fit the
-     *                                    number of entrants it gets, if the tournament would get too many games, if the
-     *                                    tournament or the category is over or if the category waits for another one.
-     *                                    A deciding game has to be played as long as its entrants are level by the
-     *                                    ranking rules alone, without the deciding games.
+     * @throws AmbiguousRoundException      if several rounds are being played and no category is named
+     * @throws InvalidCancellationException if the reason for cancelling is empty or not valid UTF-8 text
+     * @throws CannotFinishRoundException   while games of the round are open, if a tie decides who moves on or into which
+     *                                      group, if a rule selects something impossible, if an entrant would be in a
+     *                                      later round twice, if the points or the pairing of an open group don't fit the
+     *                                      number of entrants it gets, if the tournament would get too many games, if the
+     *                                      tournament or the category is over or if the category waits for another one.
+     *                                      A deciding game has to be played as long as its entrants are level by the
+     *                                      ranking rules alone, without the deciding games.
      * @throws UnknownCategoryException
      */
     #[NoDiscard]
-    public function finishRound(Category|int|string|null $category = null) : self {
-        return self::of(new RoundFinisher($this->state)->finish($category));
+    public function finishRound(Category|int|string|null $category = null, ?string $cancelOpenGames = null) : self {
+        return self::of(new RoundFinisher($this->state)->finish($category, $cancelOpenGames));
+    }
+
+    /**
+     * Cancels an open game of a current round, for example because there's no time left for it. It won't be played and
+     * counts for nobody: it takes no result, and finishing the round doesn't wait for it. It keeps its id and its place
+     * among the games. Until the round is finished, restoreGame() brings it back.
+     *
+     * @param Game|string $game   the game or its id
+     * @param string      $reason why, not empty
+     *
+     * @return self<TEntrant> the tournament with the game cancelled, this one stays as it is
+     *
+     * @throws UnknownGameException
+     * @throws InvalidCancellationException if the game has a result, is cancelled already, is in a finished round or in
+     *                                      one that hasn't started, or if the reason is empty or not valid UTF-8 text
+     */
+    #[NoDiscard]
+    public function cancelGame(Game|string $game, string $reason) : self {
+        return self::of(new Cancellations($this->state)->cancel($game, $reason));
+    }
+
+    /**
+     * Brings a cancelled game of a current round back, so that it's open again.
+     *
+     * @param Game|string $game the game or its id
+     *
+     * @return self<TEntrant> the tournament with the game open, this one stays as it is
+     *
+     * @throws UnknownGameException
+     * @throws InvalidCancellationException if the game isn't cancelled or its round is finished
+     */
+    #[NoDiscard]
+    public function restoreGame(Game|string $game) : self {
+        return self::of(new Cancellations($this->state)->restore($game));
+    }
+
+    /**
+     * @param null|Category|Group|int|string $of only the games of this group or category, or with this id
+     *
+     * @return list<Game<TEntrant>> the cancelled games of all rounds with their reasons in cancelReason, in the order of
+     *                              the games
+     */
+    public function cancelledGames(Group|Category|int|string|null $of = null) : array {
+        return array_values(
+            array_filter($this->state->games($of), static fn (Game $game) : bool => null !== $game->cancelReason)
+        );
     }
 
     /**
@@ -203,6 +260,7 @@ final readonly class Tournament
 
     /**
      * The games in the order they should be played, those of later rounds with open spots until the entrants are known.
+     * Cancelled games are among them, at their place: they have a cancelReason.
      *
      * @param null|Category|Group|int|string $of only the games of this group or category, or with this id
      *
@@ -291,12 +349,11 @@ final readonly class Tournament
     /**
      * @param null|Category|Group|int|string $of only the games of this group or category, or with this id
      *
-     * @return list<Game<OpenSpot|TEntrant>> the games without a result, of all rounds, in the order they should be played
+     * @return list<Game<OpenSpot|TEntrant>> the games without a result that aren't cancelled, of all rounds, in the order
+     *                                       they should be played
      */
     public function openGames(Group|Category|int|string|null $of = null) : array {
-        return array_values(
-            array_filter($this->games($of), fn (Game $game) : bool => !isset($this->state->results[$game->id]))
-        );
+        return array_values(array_filter($this->games($of), $this->state->isOpen(...)));
     }
 
     /**
@@ -311,7 +368,7 @@ final readonly class Tournament
         return array_values(
             array_filter(
                 $this->state->games($of),
-                fn (Game $game) : bool => !isset($this->state->results[$game->id])
+                fn (Game $game) : bool => $this->state->isOpen($game)
                     && in_array($this->plan->roundOf($game->group), $this->state->current, true),
             )
         );
@@ -331,7 +388,8 @@ final readonly class Tournament
     /**
      * @param Game|string $game the game or its id
      *
-     * @return null|Result null as long as the game is open; otherwise it has every entrant of the game, in their order
+     * @return null|Result null as long as the game is open and if it's cancelled; otherwise it has every entrant of the
+     *                     game, in their order
      */
     public function result(Game|string $game) : ?Result {
         return $this->state->results[$this->state->game($game)->id] ?? null;
@@ -343,6 +401,8 @@ final readonly class Tournament
      * @param Game|string $game the game or its id
      *
      * @return self<TEntrant> the tournament with the result, this one stays as it is
+     *
+     * @throws InvalidResultException if the game takes no result, as a cancelled one, or if the result doesn't fit it
      */
     #[NoDiscard]
     public function record(Game|string $game, Result $result) : self {
@@ -350,8 +410,8 @@ final readonly class Tournament
     }
 
     /**
-     * Removes the result of a game, so that it's open again. Nothing changes if it already is. A finished round keeps
-     * its results.
+     * Removes the result of a game, so that it's open again. Nothing changes if it has none, as a cancelled game. A
+     * finished round keeps its results.
      *
      * @param Game|string $game the game or its id
      *
@@ -418,7 +478,8 @@ final readonly class Tournament
      * before what comes after them. It stays like that when a category gets ahead of another one while they're played,
      * so that the time of the whole event doesn't change with what has been finished.
      *
-     * Only the games that exist count: an open group adds its time once it has its games.
+     * Only the games that exist count: an open group adds its time once it has its games. Cancelled games take no time,
+     * and a round in which all are cancelled needs no break.
      *
      * @param int $perGame       minutes one game takes
      * @param int $betweenGames  minutes of break between two games of a round

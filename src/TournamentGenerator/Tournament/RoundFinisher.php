@@ -5,11 +5,13 @@ declare(strict_types=1);
 namespace TournamentGenerator\Tournament;
 
 use TournamentGenerator\Category;
+use TournamentGenerator\Entrant;
 use TournamentGenerator\Exception\AmbiguousRoundException;
 use TournamentGenerator\Exception\CannotFinishRoundException;
 use TournamentGenerator\Game;
 use TournamentGenerator\Id;
 use TournamentGenerator\Progression\Selection;
+use TournamentGenerator\Tie;
 
 /**
  * Finishing a round: whether it can be finished, who moves on and which games there are after it.
@@ -23,11 +25,78 @@ final readonly class RoundFinisher
     /**
      * See Tournament::finishRound().
      */
-    public function finish(Category|int|string|null $category) : State {
-        $plan = $this->state->plan;
+    public function finish(Category|int|string|null $category, ?string $cancelOpenGames) : State {
         $round = $this->roundToFinish($category);
+        if (null !== $cancelOpenGames) {
+            return $this->stop($round, $cancelOpenGames);
+        }
         $this->refuseOpenGames($round);
 
+        return $this->moveOn($round);
+    }
+
+    /**
+     * Cancels the open games of the round and finishes it. A deciding game that still decides between level entrants
+     * is never cancelled by this, that has to be done on purpose.
+     */
+    private function stop(int $round, string $reason) : State {
+        $ties = new Ties($this->state);
+        $open = $deciding = $level = [];
+        foreach ($this->state->games as $game) {
+            if (!$this->state->isOpen($game) || $this->state->plan->roundOf($game->group) !== $round) {
+                continue;
+            }
+            if (!$game->deciding) {
+                $open[] = $game;
+
+                continue;
+            }
+            $tie = $ties->levelIn($game);
+            // One that isn't needed anymore is removed with the round
+            if (null !== $tie) {
+                $deciding[] = $game;
+                $level[] = new Tie($game->group, $tie);
+            }
+        }
+        $name = $this->state->plan->roundName($round);
+        $stopped = new Cancellations($this->state)->cancelled($open, $reason, "Stopping {$name}");
+        if ([] !== $deciding) {
+            throw new CannotFinishRoundException(
+                sprintf(
+                    "%s can't be stopped while deciding game %s is open and %s are still level. Play it, or cancel it "
+                    . 'with cancelGame() and settle the tie another way.',
+                    ucfirst($name),
+                    Id::shown($deciding[0]->id),
+                    Id::listed(array_map(static fn (Entrant $entrant) : int|string => $entrant->id(), $level[0]->entrants)),
+                ),
+                openGames: $deciding,
+                tie: $level[0],
+            );
+        }
+
+        try {
+            return new self($stopped)->moveOn($round);
+        } catch (CannotFinishRoundException $e) {
+            if (null === $e->tie || [] === $open) {
+                throw $e;
+            }
+
+            throw new CannotFinishRoundException(
+                sprintf(
+                    '%s No game was cancelled: settle the tie first, with %s, and stop the round again.',
+                    $e->getMessage(),
+                    null === $e->tie->group ? 'orderByHand()' : 'orderByHand() or addDecidingGame()',
+                ),
+                tie: $e->tie,
+            );
+        }
+    }
+
+    /**
+     * Finishes a round that has no open games left, apart from deciding games that aren't needed.
+     */
+    private function moveOn(int $round) : State {
+        $plan = $this->state->plan;
         $tables = new TableBuilder($this->state);
         $finished = new Selection(
             $plan,
@@ -41,29 +110,27 @@ final readonly class RoundFinisher
         $done = $this->state->finished;
         $done[$round] = $finished;
         $lineups = $plan->progressions->lineups($done);
-        // The same games, now with those who moved on. A deciding game of the round that's still open was not needed.
-        $games = array_map(
-            fn (Game $game) : Game => $lineups[$game->group] === $this->state->lineups->byGroup[$game->group]
-                ? $game
-                : new Game($game->id, $game->group, $plan->entrantsAt($lineups[$game->group], $game->spots), $game->spots),
-            array_values(
-                array_filter(
-                    $this->state->games,
-                    fn (Game $game) : bool => !$game->deciding
-                        || isset($this->state->results[$game->id])
-                        || $plan->roundOf($game->group) !== $round,
-                )
-            ),
-        );
+        // A deciding game of the round that's still open was not needed. A cancelled one stays, as it was cancelled.
+        $unneeded = $left = [];
+        foreach ($this->state->games as $game) {
+            if ($game->deciding && $this->state->isOpen($game) && $plan->roundOf($game->group) === $round) {
+                $unneeded[] = $game;
+            } else {
+                // The same game, now with those who moved on
+                $left[] = $lineups[$game->group] === $this->state->lineups->byGroup[$game->group]
+                    ? $game
+                    : new Game($game->id, $game->group, $plan->entrantsAt($lineups[$game->group], $game->spots), $game->spots);
+            }
+        }
 
         return new State(
             $plan,
             $this->state->seed,
             new Lineups($plan, $lineups),
-            new Schedule($this->state)->afterRound($round, $done, $lineups, $games),
+            new Schedule($this->state)->afterRound($round, $done, $lineups, $left),
             $this->state->results,
             $done,
-            $this->state->orders,
+            $this->state->changesWithout(...$unneeded),
             $this->state->gameNumbers,
         );
     }
@@ -116,9 +183,9 @@ final readonly class RoundFinisher
         $open = array_values(
             array_filter(
                 $this->state->games,
-                fn (Game $game) : bool => !isset($this->state->results[$game->id])
+                fn (Game $game) : bool => $this->state->isOpen($game)
                     && $this->state->plan->roundOf($game->group) === $round
-                    && (!$game->deciding || $ties->isLevel($game)),
+                    && (!$game->deciding || null !== $ties->levelIn($game)),
             )
         );
         if ([] === $open) {
