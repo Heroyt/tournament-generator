@@ -77,7 +77,7 @@ final class ResultTest extends TestCase
         $tournament = self::duel();
 
         $this->expectException(TournamentException::class);
-        $this->expectExceptionMessage('Game A-1: the positions ');
+        $this->expectExceptionMessage("Game 'A-1': the positions ");
         $unused = $tournament->record('A-1', self::byPosition(red: $red, blue: $blue));
     }
 
@@ -147,32 +147,32 @@ final class ResultTest extends TestCase
 
         yield 'entrant left out of a result with scores' => [
             $record(self::byScore(red: 1)),
-            "Game A-1: the result has no score for 'blue'.",
+            "Game 'A-1': the result has no score for 'blue'.",
         ];
 
         yield 'entrant left out of a result with positions' => [
             $record(self::byPosition(blue: 1)),
-            "Game A-1: the result has no position for 'red'.",
+            "Game 'A-1': the result has no position for 'red'.",
         ];
 
         yield 'empty result' => [
             $record(new Result()),
-            "Game A-1: the result has no position for 'red'.",
+            "Game 'A-1': the result has no position for 'red'.",
         ];
 
         yield 'score of some only' => [
             $record(new Result(new SingleResult('red', position: 1, score: 4), new SingleResult('blue', position: 2))),
-            "Game A-1: the result has no score for 'blue'.",
+            "Game 'A-1': the result has no score for 'blue'.",
         ];
 
         yield 'position of some only' => [
             $record(new Result(new SingleResult('red', score: 4, position: 1), new SingleResult('blue', score: 2))),
-            "Game A-1: the result has no position for 'blue'.",
+            "Game 'A-1': the result has no position for 'blue'.",
         ];
 
         yield 'a score for one and a position for the other' => [
             $record(new Result(new SingleResult('red', score: 4), new SingleResult('blue', position: 2))),
-            "Game A-1: the result has no position for 'red'.",
+            "Game 'A-1': the result has no position for 'red'.",
         ];
 
         yield 'the same entrant twice' => [
@@ -181,17 +181,17 @@ final class ResultTest extends TestCase
                 new SingleResult('blue', score: 2),
                 new SingleResult(new SimpleEntrant('red'), score: 3),
             )),
-            "Game A-1: the result has 'red' twice.",
+            "Game 'A-1': the result has 'red' twice.",
         ];
 
         yield 'stranger with a score' => [
             $record(self::byScore(red: 1, blue: 2, gold: 3)),
-            "Game A-1: the result names 'gold', who does not play in it.",
+            "Game 'A-1': the result names 'gold', who does not play in it.",
         ];
 
         yield 'stranger with a position' => [
             $record(self::byPosition(red: 1, blue: 2, gold: 3)),
-            "Game A-1: the result names 'gold', who does not play in it.",
+            "Game 'A-1': the result names 'gold', who does not play in it.",
         ];
 
         yield 'neither score nor position' => [

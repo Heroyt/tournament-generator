@@ -7,6 +7,7 @@ namespace TournamentGenerator\Progression;
 use TournamentGenerator\Exception\InvalidPlanException;
 use TournamentGenerator\FinishedRound;
 use TournamentGenerator\Group;
+use TournamentGenerator\Id;
 use TournamentGenerator\OpenGroup;
 use TournamentGenerator\OpenSpot;
 use TournamentGenerator\Round;
@@ -86,9 +87,9 @@ final readonly class Progressions
                                 sprintf(
                                     'Group %s takes the rest of group %s, which group %s already takes. A group has '
                                     . 'only one rest.',
-                                    var_export($group->id, true),
-                                    var_export($source->id, true),
-                                    var_export($rests[$source->id], true),
+                                    Id::shown($group->id),
+                                    Id::shown($source->id),
+                                    Id::shown($rests[$source->id]),
                                 )
                             );
                         }
@@ -113,7 +114,7 @@ final readonly class Progressions
                 }
                 if ($size < 2) {
                     throw new InvalidPlanException(
-                        sprintf('Group %s needs at least two entrants, it has %d.', var_export($group->id, true), $size)
+                        sprintf('Group %s needs at least two entrants, it has %d.', Id::shown($group->id), $size)
                     );
                 }
                 $sizes[$group->id] = $size;
@@ -243,7 +244,7 @@ final readonly class Progressions
         }
         $this->checkNumbers($unranked, $ranks);
 
-        $seats = array_map(static fn (int|string $group) : string => 'group ' . var_export($group, true), $taken);
+        $seats = array_map(static fn (int|string $group) : string => 'group ' . Id::shown($group), $taken);
         foreach (array_keys($ranks + $rests) as $from) {
             $source = $this->groups[$from];
             $byRank = $ranks[$from] ?? [];
@@ -258,8 +259,8 @@ final readonly class Progressions
             }
             $seat = sprintf(
                 'group %s from group %s',
-                implode(' or ', array_map(static fn (int|string $group) : string => var_export($group, true), $takers)),
-                var_export($source->id, true),
+                Id::listed($takers, ' or '),
+                Id::shown($source->id),
             );
             foreach ($certain[$from] ?? [] as $id) {
                 if (isset($seats[$id])) {
@@ -267,7 +268,7 @@ final readonly class Progressions
                         sprintf(
                             '%s would have the entrant %s twice: in %s and in %s.',
                             ucfirst($this->roundNames[$number]),
-                            var_export($id, true),
+                            Id::shown($id),
                             $seats[$id],
                             $seat,
                         )
@@ -303,8 +304,8 @@ final readonly class Progressions
                 throw new InvalidPlanException(
                     sprintf(
                         'Group %s takes entrants from group %s, %s',
-                        var_export($group->id, true),
-                        var_export($source->id, true),
+                        Id::shown($group->id),
+                        Id::shown($source->id),
                         $problem,
                     )
                 );
@@ -315,9 +316,9 @@ final readonly class Progressions
                     sprintf(
                         'Group %s: a progression rule takes from groups %s and %s of different rounds. Use one rule '
                         . 'per round.',
-                        var_export($group->id, true),
-                        var_export($first->id, true),
-                        var_export($source->id, true),
+                        Id::shown($group->id),
+                        Id::shown($first->id),
+                        Id::shown($source->id),
                     )
                 );
             }
@@ -367,7 +368,7 @@ final readonly class Progressions
                 sprintf(
                     'Group %s: a progression rule moves at least one entrant, or says null if that depends on the '
                     . 'results, not %d.',
-                    var_export($group->id, true),
+                    Id::shown($group->id),
                     $count,
                 )
             );
@@ -385,7 +386,7 @@ final readonly class Progressions
             throw new InvalidPlanException(
                 sprintf(
                     'Group %s takes %d entrants from group %s, but there are only %d spots.',
-                    var_export($group->id, true),
+                    Id::shown($group->id),
                     $count,
                     self::named($rule->sources()),
                     $available,
@@ -450,7 +451,7 @@ final readonly class Progressions
             throw new InvalidPlanException(
                 sprintf(
                     'Group %s takes the rest of group %s, but the other rules take everybody.',
-                    var_export($group->id, true),
+                    Id::shown($group->id),
                     self::named($rest->from),
                 )
             );
@@ -491,7 +492,7 @@ final readonly class Progressions
                 throw new InvalidPlanException(
                     sprintf(
                         'Group %s: its round takes %d entrants from group %s, but there are only %d spots.',
-                        var_export($group->id, true),
+                        Id::shown($group->id),
                         $all,
                         self::named($sources),
                         $available,
@@ -502,7 +503,7 @@ final readonly class Progressions
                 throw new InvalidPlanException(
                     sprintf(
                         'Group %s: its round takes %d entrants of rank %d from groups %s, but only %d have one.',
-                        var_export($group->id, true),
+                        Id::shown($group->id),
                         $ofRank,
                         $rank,
                         self::named($sources),
@@ -592,8 +593,8 @@ final readonly class Progressions
                     throw new InvalidPlanException(
                         sprintf(
                             'Group %s: a progression rule has an open spot from group %s, which is none of its sources.',
-                            var_export($group->id, true),
-                            var_export($from->id, true),
+                            Id::shown($group->id),
+                            Id::shown($from->id),
                         )
                     );
                 }
@@ -612,9 +613,9 @@ final readonly class Progressions
             throw new InvalidPlanException(
                 sprintf(
                     'Group %s takes rank %d of group %s, which has only %d spots.',
-                    var_export($group->id, true),
+                    Id::shown($group->id),
                     $rank,
-                    var_export($from->id, true),
+                    Id::shown($from->id),
                     (int) $size,
                 )
             );
@@ -623,10 +624,10 @@ final readonly class Progressions
             throw new InvalidPlanException(
                 sprintf(
                     'Group %s takes rank %d of group %s, which group %s of the same round already takes.',
-                    var_export($group->id, true),
+                    Id::shown($group->id),
                     $rank,
-                    var_export($from->id, true),
-                    var_export($ranks[$from->id][$rank], true),
+                    Id::shown($from->id),
+                    Id::shown($ranks[$from->id][$rank]),
                 )
             );
         }
@@ -637,6 +638,6 @@ final readonly class Progressions
      * @param list<Group> $groups
      */
     private static function named(array $groups) : string {
-        return implode(' and ', array_map(static fn (Group $group) : string => var_export($group->id, true), $groups));
+        return implode(' and ', array_map(static fn (Group $group) : string => Id::shown($group->id), $groups));
     }
 }

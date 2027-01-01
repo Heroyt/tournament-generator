@@ -26,7 +26,7 @@ final readonly class Category
         }
         if ([] === $rounds) {
             throw new InvalidPlanException(
-                sprintf('Category %s: a category needs at least one round.', var_export($id, true))
+                sprintf('Category %s: a category needs at least one round.', Id::shown($id))
             );
         }
         $this->rounds = array_values($rounds);

@@ -7,7 +7,11 @@ namespace TournamentGenerator\Tests;
 use Closure;
 use PHPUnit\Framework\Attributes\CoversNothing;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
+use ReflectionClass;
+use stdClass;
+use TournamentGenerator\Exception\InvalidPlanException;
 use TournamentGenerator\Exception\TournamentException;
 use TournamentGenerator\Group;
 use TournamentGenerator\Pairing\RoundRobin;
@@ -171,7 +175,7 @@ final class PlanTest extends TestCase
             static fn () : Tournament => Tournament::start(new Plan(new Round(
                 new Group('A', range(1, 7), new RoundRobin(entrantsPerGame: 5)),
             ))),
-            "Group 'A': game A-1: There are no points for a game of 5 entrants",
+            "Group 'A': game 'A-1': There are no points for a game of 5 entrants",
         ];
 
         yield 'points for a game of another size' => [
@@ -183,7 +187,7 @@ final class PlanTest extends TestCase
                     new Points(largerGames: [[5, 4, 3, 2, 0], [7, 5, 4, 3, 2, 1, 0]]),
                 ),
             ))),
-            "Group 'A': game A-1: There are no points for a game of 6 entrants",
+            "Group 'A': game 'A-1': There are no points for a game of 6 entrants",
         ];
 
         yield 'one larger game of an own pairing without points' => [
@@ -195,8 +199,23 @@ final class PlanTest extends TestCase
                     new Points(largerGames: [[5, 4, 3, 2, 0]]),
                 ),
             ))),
-            'Group 7: game 7-3: There are no points for a game of 6 entrants',
+            "Group 7: game '7-3': There are no points for a game of 6 entrants",
         ];
+    }
+
+    #[TestWith([1.5, 'float'])]
+    #[TestWith([null, 'null'])]
+    #[TestWith([true, 'bool'])]
+    #[TestWith([['red'], 'array'])]
+    #[TestWith([new stdClass(), 'stdClass'])]
+    public function testRefusesAnEntrantThatIsNeitherAnObjectNorAnId(mixed $entrant, string $type) : void {
+        $this->expectException(InvalidPlanException::class);
+        $this->expectExceptionMessage(
+            "Group 'g': an entrant is an object that implements Entrant, a whole number or a text, not {$type}."
+        );
+
+        // As an application without static analysis could
+        $unused = new ReflectionClass(Group::class)->newInstanceArgs(['g', [$entrant, 2], new RoundRobin()]);
     }
 
     #[DataProvider('tooSmallGroups')]

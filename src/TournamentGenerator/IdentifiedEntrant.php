@@ -19,6 +19,13 @@ final readonly class IdentifiedEntrant implements Entrant
         public Entrant $entrant,
     ) {}
 
+    /**
+     * Whether this can be an entrant. PHP doesn't check what an application puts into a list of them.
+     */
+    public static function canBe(mixed $given) : bool {
+        return $given instanceof Entrant || is_int($given) || is_string($given);
+    }
+
     public static function of(Entrant|int|string $given) : self {
         return match (true) {
             $given instanceof self    => $given,

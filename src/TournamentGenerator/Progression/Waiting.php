@@ -6,6 +6,7 @@ namespace TournamentGenerator\Progression;
 
 use TournamentGenerator\Exception\InvalidPlanException;
 use TournamentGenerator\Group;
+use TournamentGenerator\Id;
 
 /**
  * What waits for what: a round waits for the round before it in its category and for the rounds that its groups take
@@ -137,8 +138,8 @@ final readonly class Waiting
             if (null !== $link) {
                 $links[] = sprintf(
                     'group %s takes entrants from group %s',
-                    var_export($link[0]->id, true),
-                    implode(' and ', array_map(static fn (Group $source) : string => var_export($source->id, true), $link[1])),
+                    Id::shown($link[0]->id),
+                    implode(' and ', array_map(static fn (Group $source) : string => Id::shown($source->id), $link[1])),
                 );
             }
         }

@@ -6,6 +6,7 @@ namespace TournamentGenerator\Progression;
 
 use TournamentGenerator\Exception\InvalidPlanException;
 use TournamentGenerator\Group;
+use TournamentGenerator\Id;
 use TournamentGenerator\OpenSpot;
 use TournamentGenerator\SavedState;
 use TournamentGenerator\TableRow;
@@ -29,7 +30,7 @@ final readonly class Rest implements ProgressionRule
         }
         foreach ($from as $i => $group) {
             if (array_search($group, $from, true) !== $i) {
-                throw new InvalidPlanException(sprintf('The rest names group %s twice.', var_export($group->id, true)));
+                throw new InvalidPlanException(sprintf('The rest names group %s twice.', Id::shown($group->id)));
             }
         }
         $this->from = $from;

@@ -343,7 +343,7 @@ final class ProgressionRulesTest extends TestCase
 
         self::assertSame(
             "Round 1 can't be finished: 'a2' and 'b2' are level across groups, and that decides who moves on or into "
-            . 'which group.',
+            . 'which group. Set their order by hand, with null in place of the group: orderByHand(null, ...).',
             $refusal->getMessage(),
         );
         self::assertInstanceOf(Tie::class, $refusal->tie);
@@ -366,7 +366,13 @@ final class ProgressionRulesTest extends TestCase
         );
         self::assertRefused(
             static fn () : Tournament => $tournament->orderByHand('A', ['b2', 'a2'], 'Coin.'),
-            "Group 'A' has no entrant 'b2'.",
+            "Group 'A' has no entrant 'b2', who is in group 'B'. Entrants of different groups are only settled by an order "
+            . 'by hand, with null in place of the group: orderByHand(null, ...).',
+        );
+
+        self::assertRefused(
+            static fn () : Tournament => $tournament->addDecidingGame('B', ['b2', 'a2']),
+            "Group 'B' has no entrant 'a2', who is in group 'A'. Entrants of different groups are only settled",
         );
 
         $ordered = self::reload($tournament->orderByHand($refusal->tie->group, ['b2', 'a2'], 'Coin.'));

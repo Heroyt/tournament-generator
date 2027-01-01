@@ -12,6 +12,7 @@ use Random\Engine\Mt19937;
 use Random\Randomizer;
 use RangeException;
 use stdClass;
+use TournamentGenerator\Entrant;
 use TournamentGenerator\Exception\TournamentException;
 use TournamentGenerator\Game;
 use TournamentGenerator\Group;
@@ -59,6 +60,36 @@ final class SavingTest extends TestCase
         self::assertSame([['green', 1, 3, 58], [5, 2, 0, 61]], self::standing($tournament->table(7)));
         // The two share the first position of a game of three: (5 + 3) / 2
         self::assertSame([['gold', 1, 4, 9], ['gray', 1, 4, 9], ['cyan', 3, 0, 4]], self::standing($tournament->table('T')));
+    }
+
+    /**
+     * Saved with alpha 1, whose order made somebody play three games in a row in both groups. A new start orders the
+     * games otherwise, the saved order stays, also after a round is finished.
+     */
+    public function testASavedOrderStaysAlsoIfANewStartWouldGiveAnother() : void {
+        $state = self::example('state-version-1-order');
+        $tournament = Tournament::fromState($state);
+        $saved = self::ids($tournament->games());
+
+        self::assertSame($state, $tournament->toState());
+        $new = Tournament::start($tournament->plan, seed: $tournament->seed);
+        foreach (['twice', 'three'] as $group) {
+            self::assertNotSame(
+                array_column($new->games($group), 'spots'),
+                array_column($tournament->games($group), 'spots'),
+            );
+        }
+        foreach ($tournament->playableGames() as $game) {
+            $positions = [];
+            foreach ($game->entrants as $place => $entrant) {
+                self::assertInstanceOf(Entrant::class, $entrant);
+                $positions[] = new SingleResult($entrant, position: $place + 1);
+            }
+            $tournament = $tournament->record($game, new Result(...$positions));
+        }
+        $finished = self::reload($tournament->finishRound());
+
+        self::assertSame($saved, self::ids($finished->games()));
     }
 
     public function testTheSavedExampleKeepsTheRankingRulesOfItsGroups() : void {
@@ -180,7 +211,7 @@ final class SavingTest extends TestCase
         yield 'a deciding game of a group without a number' => [
             'gameNumbers.1',
             self::REMOVED,
-            'gameNumbers: game 7-3 is a deciding one, but the number of its group is missing.',
+            "gameNumbers: game '7-3' is a deciding one, but the number of its group is missing.",
         ];
 
         yield 'a number below that of a game' => [
@@ -740,7 +771,7 @@ final class SavingTest extends TestCase
         )));
         $state = self::change(Tournament::start($plan)->toState(), 'rounds.0.groups.0.points.largerGames', []);
 
-        self::assertRefused($state, "games.0.spots: Group 'A': game A-1: There are no points for a game of 5 entrants");
+        self::assertRefused($state, "games.0.spots: Group 'A': game 'A-1': There are no points for a game of 5 entrants");
     }
 
     public function testNeverCreatesAClassThatTheFileNames() : void {
@@ -983,13 +1014,13 @@ final class SavingTest extends TestCase
 
         yield 'two results of one game' => ['results.1.game', 'A-1', "results.1.game: the state already has a result of game 'A-1'."];
 
-        yield 'positions for too many' => ['results.0.positions', [1, 2, 3], 'results.0.positions: game A-1 is for 2 entrants, not 3.'];
+        yield 'positions for too many' => ['results.0.positions', [1, 2, 3], "results.0.positions: game 'A-1' is for 2 entrants, not 3."];
 
-        yield 'scores for too few' => ['results.0.scores', [3], 'results.0.scores: game A-1 is for 2 entrants, not 1.'];
+        yield 'scores for too few' => ['results.0.scores', [3], "results.0.scores: game 'A-1' is for 2 entrants, not 1."];
 
         yield 'no scores key' => ['results.1.scores', self::REMOVED, 'results.1.scores: is missing.'];
 
-        yield 'impossible positions' => ['results.0.positions', [2, 2], 'results.0: Game A-1: the positions 2, 2 are impossible.'];
+        yield 'impossible positions' => ['results.0.positions', [2, 2], "results.0: Game 'A-1': the positions 2, 2 are impossible."];
 
         yield 'a score with decimals' => ['results.0.scores.0', 1.5, 'results.0.scores.0: has to be a whole number, not 1.5.'];
 

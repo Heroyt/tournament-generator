@@ -10,9 +10,11 @@ use TournamentGenerator\Exception\InvalidPlanException;
 use TournamentGenerator\Exception\InvalidStateException;
 use TournamentGenerator\FinishedRound;
 use TournamentGenerator\Game;
+use TournamentGenerator\Id;
 use TournamentGenerator\Limits;
 use TournamentGenerator\OrderByHand;
 use TournamentGenerator\Plan;
+use TournamentGenerator\Progression\ProgressionRule;
 use TournamentGenerator\Result;
 use TournamentGenerator\Rule;
 use TournamentGenerator\Rules;
@@ -72,7 +74,7 @@ final readonly class SavedTournament
             $id = $entrant->id();
             if (isset($objects[$id])) {
                 throw new InvalidStateException(
-                    sprintf('Two of the passed entrants have the id %s.', var_export($id, true))
+                    sprintf('Two of the passed entrants have the id %s.', Id::shown($id))
                 );
             }
             $objects[$id] = $entrant;
@@ -104,6 +106,9 @@ final readonly class SavedTournament
         );
         $seed = $saved->int('seed');
         $plan = Plan::fromState($saved, $objects);
+        if ([] !== $objects) {
+            self::refuseMissing($plan, $objects);
+        }
 
         $finished = [];
         foreach ($saved->maps('finishedRounds') as $entry) {
@@ -129,6 +134,34 @@ final readonly class SavedTournament
     }
 
     /**
+     * Objects are passed for every entrant or for none: otherwise a deleted or renumbered one would only show up much
+     * later, as an object of the wrong class.
+     *
+     * @param array<Entrant> $objects the passed ones, by id
+     */
+    private static function refuseMissing(Plan $plan, array $objects) : void {
+        $missing = [];
+        foreach ($plan->groups as $group) {
+            foreach ($group->entries as $id) {
+                if (!$id instanceof ProgressionRule && !isset($objects[$id])) {
+                    // The keys would turn the text "22" into a number
+                    $missing[$id] = $id;
+                }
+            }
+        }
+        if ([] !== $missing) {
+            throw new InvalidStateException(
+                sprintf(
+                    'The passed entrants miss these ids of the state: %s. Pass an object for every entrant of the '
+                    . 'state, or none at all.',
+                    Id::listed($missing, ', '),
+                ),
+                array_values($missing),
+            );
+        }
+    }
+
+    /**
      * The round that the next saved one of the finished rounds belongs to.
      *
      * @param array<int,FinishedRound> $finished those before it
@@ -141,11 +174,11 @@ final readonly class SavedTournament
         }
         $id = $state->id('category');
         $category = array_find($plan->categories, static fn (Category $category) : bool => $category->id === $id)
-            ?? throw $state->invalid(sprintf('the plan has no category %s.', var_export($id, true)), 'category');
+            ?? throw $state->invalid(sprintf('the plan has no category %s.', Id::shown($id)), 'category');
         $rounds = $plan->roundsOf($category);
         $round = array_find($rounds, static fn (int $round) : bool => !isset($finished[$round]))
             ?? throw $state->invalid(
-                sprintf('category %s has only %d rounds.', var_export($id, true), count($rounds)),
+                sprintf('category %s has only %d rounds.', Id::shown($id), count($rounds)),
                 'category',
             );
         if (!$plan->hasStarted($round, $finished)) {
@@ -172,7 +205,7 @@ final readonly class SavedTournament
         foreach ($saved->maps('games') as $entry) {
             $game = Game::fromState($entry, $plan, $lineups->byGroup, $finished);
             if (isset($games[$game->id])) {
-                throw $entry->invalid(sprintf('the state already has a game %s.', var_export($game->id, true)), 'id');
+                throw $entry->invalid(sprintf('the state already has a game %s.', Id::shown($game->id)), 'id');
             }
             if ($game->deciding) {
                 $entry->startedGroup('group', $plan, $finished);
@@ -206,7 +239,7 @@ final readonly class SavedTournament
             $group = $entry->startedGroup('group', $plan, $finished);
             if (isset($numbers[$group->id])) {
                 throw $entry->invalid(
-                    sprintf('the state already has a number of group %s.', var_export($group->id, true)),
+                    sprintf('the state already has a number of group %s.', Id::shown($group->id)),
                     'group',
                 );
             }
@@ -216,7 +249,7 @@ final readonly class SavedTournament
                 throw $entry->invalid(
                     sprintf(
                         'the last number of a game of group %s is from %d to %d, not %d.',
-                        var_export($group->id, true),
+                        Id::shown($group->id),
                         $least,
                         Limits::GAME_NUMBER,
                         $last,
@@ -230,7 +263,7 @@ final readonly class SavedTournament
         foreach ($games as $game) {
             if ($game->deciding && !isset($numbers[$game->group])) {
                 throw $saved->invalid(
-                    sprintf('game %s is a deciding one, but the number of its group is missing.', $game->id),
+                    sprintf('game %s is a deciding one, but the number of its group is missing.', Id::shown($game->id)),
                     'gameNumbers',
                 );
             }
@@ -252,17 +285,17 @@ final readonly class SavedTournament
         foreach ($saved->maps('results') as $entry) {
             $id = $entry->string('game');
             $game = $games[$id]
-                ?? throw $entry->invalid(sprintf('the state has no game %s.', var_export($id, true)), 'game');
+                ?? throw $entry->invalid(sprintf('the state has no game %s.', Id::shown($id)), 'game');
             if (isset($results[$id])) {
                 throw $entry->invalid(
-                    sprintf('the state already has a result of game %s.', var_export($id, true)),
+                    sprintf('the state already has a result of game %s.', Id::shown($id)),
                     'game',
                 );
             }
             $round = $plan->roundOf($game->group);
             if (!$plan->hasStarted($round, $finished)) {
                 throw $entry->invalid(
-                    sprintf("game %s is in %s, which hasn't started.", var_export($id, true), $plan->roundName($round)),
+                    sprintf("game %s is in %s, which hasn't started.", Id::shown($id), $plan->roundName($round)),
                     'game',
                 );
             }
@@ -278,7 +311,7 @@ final readonly class SavedTournament
             $round = $plan->roundOf($game->group);
             if (isset($finished[$round]) && !isset($results[$game->id])) {
                 throw $saved->invalid(
-                    sprintf('%s is finished, but game %s has no result.', $plan->roundName($round), var_export($game->id, true)),
+                    sprintf('%s is finished, but game %s has no result.', $plan->roundName($round), Id::shown($game->id)),
                     'finishedRounds',
                 );
             }

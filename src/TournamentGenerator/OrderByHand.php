@@ -38,6 +38,19 @@ final readonly class OrderByHand
     ) {}
 
     /**
+     * How a tie across the groups of a round is settled, for messages.
+     *
+     * @internal
+     */
+    public static function howToOrderAcross(Plan $plan, int $round) : string {
+        $category = $plan->categoryOfRound($round);
+
+        return null === $category
+            ? 'with null in place of the group: orderByHand(null, ...)'
+            : sprintf('with their category in place of the group: orderByHand(%s, ...)', Id::shown($category->id));
+    }
+
+    /**
      * @internal
      *
      * @param list<Entrant> $tie level ones
@@ -123,7 +136,7 @@ final readonly class OrderByHand
                 throw $state->invalid('an order across groups is of entrants of different groups.', 'entrants');
             }
         } else {
-            $state->checkMembers($ids, $lineups[$group->id], 'group ' . var_export($group->id, true), 'entrants');
+            $state->checkMembers($ids, $lineups[$group->id], 'group ' . Id::shown($group->id), 'entrants');
         }
         $reason = $state->string('reason');
         if ('' === trim($reason)) {

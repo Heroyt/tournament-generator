@@ -120,7 +120,7 @@ final class CategoryTest extends TestCase
             static fn () => $tournament->finishRound('advanced'),
         );
         self::assertRefused(
-            "Game elite-1 is in round 2 of category 'advanced', which hasn't started: round 1 of category "
+            "Game 'elite-1' is in round 2 of category 'advanced', which hasn't started: round 1 of category "
             . "'beginners' has to be finished first.",
             static fn () => $tournament->record('elite-1', self::won($tournament->games('elite')[0])),
         );
@@ -332,7 +332,7 @@ final class CategoryTest extends TestCase
         self::assertSame($plan->categories[1]->rounds[1], $tournament->currentRound('old'));
         self::assertSame($plan->categories[0]->rounds[0], $tournament->currentRound('young'));
         self::assertRefused(
-            "Game O-1 is in round 1 of category 'old', which is finished: its result can't be changed anymore.",
+            "Game 'O-1' is in round 1 of category 'old', which is finished: its result can't be changed anymore.",
             static fn () => $tournament->removeResult('O-1'),
         );
     }
@@ -615,6 +615,12 @@ final class CategoryTest extends TestCase
             self::fail('The two winners are level.');
         } catch (CannotFinishRoundException $e) {
             self::assertStringStartsWith("Round 1 of category 'b' can't be finished: 5 and 7 are level across groups", $e->getMessage());
+            self::assertStringEndsWith("Set their order by hand, with their category in place of the group: orderByHand('b', ...).", $e->getMessage());
+            self::assertRefused(
+                "Group 'bP' has no entrant 7, who is in group 'bQ'. Entrants of different groups are only settled by "
+                . "an order by hand, with their category in place of the group: orderByHand('b', ...).",
+                static fn () => $tournament->orderByHand('bP', [5, 7], 'No.'),
+            );
             self::assertNotNull($e->tie);
             // Only one round has these two
             $tournament = self::reloaded($tournament->orderByHand(null, $e->tie->entrants, 'They tossed a coin.'));

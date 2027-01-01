@@ -6,6 +6,7 @@ namespace TournamentGenerator\Progression;
 
 use TournamentGenerator\Exception\InvalidPlanException;
 use TournamentGenerator\Group;
+use TournamentGenerator\Id;
 use TournamentGenerator\Limits;
 use TournamentGenerator\OpenSpot;
 use TournamentGenerator\SavedState;
@@ -46,15 +47,15 @@ final readonly class BestAcross implements ProgressionRule
         foreach ($from as $i => $group) {
             if (array_search($group, $from, true) !== $i) {
                 throw new InvalidPlanException(
-                    sprintf('The best across groups name group %s twice.', var_export($group->id, true))
+                    sprintf('The best across groups name group %s twice.', Id::shown($group->id))
                 );
             }
             if ($group->lowestScoreWins !== $from[0]->lowestScoreWins) {
                 throw new InvalidPlanException(
                     sprintf(
                         "Groups %s and %s can't be compared, the lowest score wins in only one of them.",
-                        var_export($from[0]->id, true),
-                        var_export($group->id, true),
+                        Id::shown($from[0]->id),
+                        Id::shown($group->id),
                     )
                 );
             }

@@ -6,6 +6,7 @@ namespace TournamentGenerator\Tournament;
 
 use TournamentGenerator\Exception\InvalidResultException;
 use TournamentGenerator\Game;
+use TournamentGenerator\Id;
 use TournamentGenerator\Result;
 
 /**
@@ -21,7 +22,7 @@ final readonly class Results
         $game = $this->state->game($game);
         $round = $this->state->plan->roundOf($game->group);
         if (!$this->state->hasStarted($round)) {
-            throw new InvalidResultException("Game {$game->id} is in {$this->state->notStarted($round)}");
+            throw new InvalidResultException(sprintf('Game %s is in %s', Id::shown($game->id), $this->state->notStarted($round)));
         }
         $this->refuseFinished($game);
         $results = $this->state->results;
@@ -49,7 +50,7 @@ final readonly class Results
             throw new InvalidResultException(
                 sprintf(
                     "Game %s is in %s, which is finished: its result can't be changed anymore.",
-                    $game->id,
+                    Id::shown($game->id),
                     $this->state->plan->roundName($round),
                 )
             );

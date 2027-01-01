@@ -156,6 +156,62 @@ final class RoundRobinTest extends TestCase
         }
     }
 
+    /**
+     * Nobody plays three games in a row, unless every three of the games share an entrant, so that no order of these
+     * games has none. With two per game, that's never so from 3 entrants on.
+     */
+    #[DataProvider('smallSizes')]
+    public function testNobodyPlaysThreeGamesInARowIfThatCanBeAvoided(int $entrants, int $perGame, int $passes) : void {
+        $games = self::games(range(1, $entrants), $passes, $perGame);
+
+        $inARow = [];
+        for ($number = 2; $number < count($games); ++$number) {
+            if ([] !== array_intersect($games[$number - 2], $games[$number - 1], $games[$number])) {
+                $inARow[] = $number + 1;
+            }
+        }
+        if (2 !== $perGame && [] !== $inARow) {
+            foreach ($games as $first) {
+                foreach ($games as $second) {
+                    foreach ($games as $third) {
+                        if ($first !== $second && $first !== $third && $second !== $third) {
+                            self::assertNotSame([], array_intersect($first, $second, $third), 'There could be an order.');
+                        }
+                    }
+                }
+            }
+
+            return;
+        }
+
+        self::assertSame([], $inARow);
+    }
+
+    /**
+     * @return iterable<string,array{int,int,int}>
+     */
+    public static function smallSizes() : iterable {
+        foreach ([2, 3] as $perGame) {
+            foreach (range(3, 8) as $entrants) {
+                foreach ([1, 2, 3] as $passes) {
+                    yield "{$entrants} entrants, {$perGame} per game, {$passes} passes" => [$entrants, $perGame, $passes];
+                }
+            }
+        }
+
+        // Hundreds of games, of which only the last ones have to be ordered anew
+        yield '12 entrants, 5 per game' => [12, 5, 1];
+
+        yield '12 entrants, 5 per game, 2 passes' => [12, 5, 2];
+    }
+
+    public function testThreeEntrantsMeetInTheSameOrderInEveryPass() : void {
+        self::assertSame(
+            [[1, 3], [2, 3], [1, 2], [1, 3], [2, 3], [1, 2]],
+            self::games([1, 2, 3], passes: 2),
+        );
+    }
+
     #[TestWith([8])]
     #[TestWith([9])]
     #[TestWith([10])]

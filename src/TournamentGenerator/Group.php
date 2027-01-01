@@ -56,7 +56,7 @@ final readonly class Group
             throw new InvalidPlanException(
                 sprintf(
                     'Group %s has an empty list of ranking rules. It needs at least one, or none to use those of the plan.',
-                    var_export($id, true),
+                    Id::shown($id),
                 )
             );
         }
@@ -68,7 +68,7 @@ final readonly class Group
             if ($given instanceof ProgressionRule) {
                 if ([] === $given->sources()) {
                     throw new InvalidPlanException(
-                        sprintf('Group %s: a progression rule needs a group to take entrants from.', var_export($id, true))
+                        sprintf('Group %s: a progression rule needs a group to take entrants from.', Id::shown($id))
                     );
                 }
                 $hasRule = true;
@@ -76,13 +76,22 @@ final readonly class Group
 
                 continue;
             }
+            if (!IdentifiedEntrant::canBe($given)) {
+                throw new InvalidPlanException(
+                    sprintf(
+                        'Group %s: an entrant is an object that implements Entrant, a whole number or a text, not %s.',
+                        Id::shown($id),
+                        get_debug_type($given),
+                    )
+                );
+            }
             $identified = IdentifiedEntrant::of($given);
             $entrantId = $identified->id();
             if (is_string($entrantId) && 1 !== preg_match('//u', $entrantId)) {
                 throw new InvalidPlanException(
                     sprintf(
                         'Group %s: the id of an entrant has to be valid UTF-8 text, not the bytes %s.',
-                        var_export($id, true),
+                        Id::shown($id),
                         bin2hex($entrantId),
                     )
                 );
@@ -90,7 +99,7 @@ final readonly class Group
             if (isset($seen[$entrantId])) {
                 throw $seen[$entrantId] === $entrantId
                     ? new InvalidPlanException(
-                        sprintf('Group %s has the entrant %s twice.', var_export($id, true), var_export($entrantId, true))
+                        sprintf('Group %s has the entrant %s twice.', Id::shown($id), Id::shown($entrantId))
                     )
                     : InvalidPlanException::mixedUp($id, $entrantId, $seen[$entrantId]);
             }
@@ -100,7 +109,7 @@ final readonly class Group
         // How many a rule brings only the plan can say
         if (!$hasRule && count($entries) < 2) {
             throw new InvalidPlanException(
-                sprintf('Group %s needs at least two entrants, it has %d.', var_export($id, true), count($entries))
+                sprintf('Group %s needs at least two entrants, it has %d.', Id::shown($id), count($entries))
             );
         }
         $this->entrants = $objects;

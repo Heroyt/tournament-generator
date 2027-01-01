@@ -10,6 +10,7 @@ use TournamentGenerator\Exception\UnknownGroupException;
 use TournamentGenerator\FinishedRound;
 use TournamentGenerator\Game;
 use TournamentGenerator\Group;
+use TournamentGenerator\Id;
 use TournamentGenerator\OrderByHand;
 use TournamentGenerator\Plan;
 use TournamentGenerator\Result;
@@ -83,7 +84,7 @@ final readonly class State
             }
         }
 
-        throw new UnknownGameException(sprintf('The tournament has no game %s.', var_export($id, true)));
+        throw new UnknownGameException(sprintf('The tournament has no game %s.', Id::shown($id)));
     }
 
     /**
@@ -95,7 +96,7 @@ final readonly class State
         return $this->plan->groups[$id] ?? throw new UnknownGroupException(
             sprintf(
                 $this->plan->hasCategory($id) ? '%s is a category, not a group.' : 'The tournament has no group %s.',
-                var_export($id, true),
+                Id::shown($id),
             )
         );
     }
@@ -163,9 +164,26 @@ final readonly class State
      * @return string the categories with a current round, for messages
      */
     public function currentCategories() : string {
-        return implode(' or ', array_map(
-            fn (int $round) : string => var_export($this->plan->categoryOfRound($round)?->id, true),
-            $this->current,
-        ));
+        return $this->categoriesOf($this->current);
+    }
+
+    /**
+     * @param list<int> $rounds of a plan with categories
+     *
+     * @return string their categories, for messages
+     */
+    public function categoriesOf(array $rounds) : string {
+        return Id::listed(
+            array_map(
+                function (int $round) : int|string {
+                    $category = $this->plan->categoryOfRound($round);
+                    assert(null !== $category);
+
+                    return $category->id;
+                },
+                $rounds,
+            ),
+            ' or ',
+        );
     }
 }

@@ -11,13 +11,17 @@ use TournamentGenerator\SavedState;
 
 /**
  * Everyone plays so many games. If spots * games can't be divided by the entrants of one game, the rest of that
- * division is how many play one game fewer. Chance decides who they are, and who meets whom.
+ * division is how many play one game fewer, which can be several. Chance decides who they are, and who meets whom.
+ * It's refused if somebody would play no game at all.
  *
  * With two per game: no two meet more often than others, but once. So nobody meets the same opponent twice as long as
  * there are enough others. Between two games of the same spot lie at least floor((spots - 3) / 2) other games.
  *
  * With more per game, repeated meetings are kept low by swapping entrants between games, without a proof of the
  * best. Two games in a row share an entrant only if every game left shares one with the first of them.
+ *
+ * Nobody plays three games in a row if that can be avoided with this rest. With three or more per game, that's looked
+ * for by a search of limited length, which can give up in unusually large groups or games.
  */
 final readonly class GamesPerEntrant implements Pairing
 {
@@ -90,6 +94,18 @@ final readonly class GamesPerEntrant implements Pairing
             );
         }
         Limits::refuseTooManyGames(intdiv($spots * $this->games, $this->entrantsPerGame), $this->entrantsPerGame);
+        // Only with one game each can the rest of the division be left without any
+        if (1 === $this->games && 0 !== $spots % $this->entrantsPerGame) {
+            throw new InvalidPlanException(
+                sprintf(
+                    '%d of %d entrants would play no game, with 1 game each and %d in one game. 2 or more games each '
+                    . 'would work.',
+                    $spots % $this->entrantsPerGame,
+                    $spots,
+                    $this->entrantsPerGame,
+                )
+            );
+        }
 
         return 2 === $this->entrantsPerGame
             ? $this->pairs($spots, $randomizer)

@@ -17,9 +17,11 @@ final readonly class RestOrder
      * Between two games of the same spot lie at least floor((spots - 3) / 2) other games, also over the border of two
      * passes. No order of a single pass can guarantee more. After floor(spots * n / 2) games, every spot has played
      * n times, only one has played n - 1 times if spots * n is odd. So no two meet more often than others, but once.
+     * From 3 spots on, nobody plays three games in a row, however many there are.
      *
      * All spots but the last one stand in a circle, the last one stays in the middle. The games of one turn
-     * connect spots across the circle, and each turn moves one step further around it.
+     * connect spots across the circle, and each turn moves one step further around it. Only three spots meet in the
+     * same order in every turn: going around would bring one of them three times in a row.
      *
      * With an even number of spots, one turn is one game for everybody (the circle method). With an odd number,
      * one turn is a loop from the middle through all spots and back, which zigzags across the circle
@@ -38,7 +40,7 @@ final readonly class RestOrder
 
         $games = [];
         for ($turn = 0; count($games) < $count; ++$turn) {
-            $r = $turn % $circle;
+            $r = 3 === $spots ? 0 : $turn % $circle;
             $games[] = [$r, $circle];
             // Across the circle, around the spot $r
             for ($j = 1; $j <= ($odd ? $half - 1 : $half); ++$j) {
@@ -67,6 +69,7 @@ final readonly class RestOrder
      * 4. then the one that's listed first.
      *
      * So two games in a row share a spot only if every game left in the pass shares one with the first of them.
+     * If somebody would play three games in a row like that, NoThreeInARow looks for an order without it.
      *
      * @param list<list<int>> $games  the games of one pass
      * @param int             $passes how often all of them play
@@ -74,11 +77,23 @@ final readonly class RestOrder
      * @return list<list<int>>
      */
     public static function ofGames(int $spots, array $games, int $passes = 1) : array {
+        $order = self::longestRested($spots, $games, $passes);
+        $order = NoThreeInARow::reorder($spots, $games, $order) ?? $order;
+
+        return array_map(static fn (int $number) : array => $games[$number], $order);
+    }
+
+    /**
+     * @param list<list<int>> $games
+     *
+     * @return list<int> the numbers of the games, pass after pass, each next one as ofGames() prefers them
+     */
+    private static function longestRested(int $spots, array $games, int $passes) : array {
         // For each spot the number of its last game, and how many it has played
         $last = array_fill(0, $spots, -1);
         $played = array_fill(0, $spots, 0);
 
-        $ordered = [];
+        $order = [];
         for ($pass = 0; $pass < $passes; ++$pass) {
             $left = $games;
             while ([] !== $left) {
@@ -105,15 +120,15 @@ final readonly class RestOrder
                 }
 
                 foreach ($left[$next] as $spot) {
-                    $last[$spot] = count($ordered);
+                    $last[$spot] = count($order);
                     ++$played[$spot];
                 }
-                $ordered[] = $left[$next];
+                $order[] = $next;
                 unset($left[$next]);
             }
         }
 
-        return $ordered;
+        return $order;
     }
 
     /**

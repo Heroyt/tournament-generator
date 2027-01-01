@@ -12,6 +12,7 @@ use TournamentGenerator\Exception\InvalidPlanException;
 use TournamentGenerator\FinishedRound;
 use TournamentGenerator\Game;
 use TournamentGenerator\Group;
+use TournamentGenerator\Id;
 use TournamentGenerator\Limits;
 use TournamentGenerator\OpenSpot;
 use TournamentGenerator\Order\GameOrder;
@@ -274,7 +275,7 @@ final readonly class Schedule
                 throw new InvalidPlanException(sprintf('A group has at most %d games.', Limits::GAMES_OF_GROUP));
             }
         } catch (InvalidPlanException $e) {
-            throw new InvalidPlanException(sprintf('Group %s: %s', var_export($group->id, true), $e->getMessage()), previous: $e);
+            throw new InvalidPlanException(sprintf('Group %s: %s', Id::shown($group->id), $e->getMessage()), previous: $e);
         }
 
         $games = [];
@@ -283,7 +284,7 @@ final readonly class Schedule
             $games[] = Game::at($plan, $group, $lineup, $group->id . '-' . (count($games) + 1), $spots) ?? throw new InvalidPlanException(
                 sprintf(
                     'Group %s: its pairing made a game of the spots [%s], but a game needs two or more different spots from 0 to %d.',
-                    var_export($group->id, true),
+                    Id::shown($group->id),
                     implode(', ', $spots),
                     $count - 1,
                 )
@@ -344,7 +345,7 @@ final readonly class Schedule
                         in_array($game, $ordered, true)
                             ? 'The order of games repeats game %s.'
                             : "The order of games added game %s, which it wasn't given.",
-                        var_export($game->id, true),
+                        Id::shown($game->id),
                     )
                 );
             }
@@ -352,7 +353,7 @@ final readonly class Schedule
             $ordered[] = $game;
         }
         foreach ($left as $game) {
-            throw new InvalidPlanException(sprintf('The order of games lost game %s.', var_export($game->id, true)));
+            throw new InvalidPlanException(sprintf('The order of games lost game %s.', Id::shown($game->id)));
         }
 
         return $ordered;

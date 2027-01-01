@@ -9,6 +9,7 @@ use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use TournamentGenerator\Entrant;
 use TournamentGenerator\Exception\InvalidPlanException;
+use TournamentGenerator\Exception\InvalidStateException;
 use TournamentGenerator\Exception\TournamentException;
 use TournamentGenerator\Game;
 use TournamentGenerator\Group;
@@ -165,7 +166,7 @@ final class EntrantTest extends TestCase
         $red->id = 'rose';
 
         $this->expectException(TournamentException::class);
-        $this->expectExceptionMessage("Game A-1: the result names 'rose', who does not play in it.");
+        $this->expectExceptionMessage("Game 'A-1': the result names 'rose', who does not play in it.");
         $unused = $tournament->record('A-1', new Result(
             new SingleResult($red, score: 1),
             new SingleResult($blue, score: 0),
@@ -197,16 +198,32 @@ final class EntrantTest extends TestCase
         self::assertSame($state, $loaded->toState());
     }
 
-    public function testEntrantsThatAreNotPassedComeBackAsSimpleEntrants() : void {
+    public function testWithoutAnyObjectsEveryoneComesBackAsASimpleEntrant() : void {
         [$red, $blue] = self::teams('red', 'blue');
         $state = self::start($red, $blue)->toState();
 
-        $loaded = Tournament::fromState($state, entrants: [$red]);
         $bare = Tournament::fromState($state);
 
-        self::assertEquals([$red, new SimpleEntrant('blue')], $loaded->games()[0]->entrants);
-        self::assertSame($red, $loaded->games()[0]->entrants[0]);
         self::assertEquals([new SimpleEntrant('red'), new SimpleEntrant('blue')], $bare->games()[0]->entrants);
+    }
+
+    public function testRefusesObjectsThatMissEntrantsOfTheStateAndNamesThem() : void {
+        $state = Tournament::start(new Plan(
+            new Round(new Group('A', ['red', 5, '22'], new RoundRobin())),
+            new Round(new Group('B', ['red', 'late'], new RoundRobin())),
+        ))->toState();
+
+        try {
+            $unused = Tournament::fromState($state, entrants: self::teams('red', 'unknown'));
+            self::fail('Nothing was refused.');
+        } catch (InvalidStateException $e) {
+            self::assertSame(
+                "The passed entrants miss these ids of the state: 5, '22', 'late'. Pass an object for every entrant of "
+                . 'the state, or none at all.',
+                $e->getMessage(),
+            );
+            self::assertSame([5, '22', 'late'], $e->missingEntrants);
+        }
     }
 
     public function testOnlyIdsAreSaved() : void {
@@ -222,7 +239,7 @@ final class EntrantTest extends TestCase
         $state = self::start($saved, 'other')->toState();
         $team = new Team($own, 'Team');
 
-        $loaded = Tournament::fromState($state, entrants: [$team]);
+        $loaded = Tournament::fromState($state, entrants: [$team, new Team('other', 'Other')]);
 
         self::assertSame($team, $loaded->games()[0]->entrants[0]);
         self::assertSame($state, $loaded->toState());
@@ -238,9 +255,9 @@ final class EntrantTest extends TestCase
     public function testATextThatOnlyLooksLikeTheNumberIsAnotherId() : void {
         $state = self::start(7, 'other')->toState();
 
-        $loaded = Tournament::fromState($state, entrants: [new Team('007', 'Agent')]);
-
-        self::assertEquals(new SimpleEntrant(7), $loaded->games()[0]->entrants[0]);
+        $this->expectException(InvalidStateException::class);
+        $this->expectExceptionMessage('The passed entrants miss these ids of the state: 7.');
+        $unused = Tournament::fromState($state, entrants: [new Team('007', 'Agent'), new Team('other', 'Other')]);
     }
 
     #[TestWith(['red', 'red'])]

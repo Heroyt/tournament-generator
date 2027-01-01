@@ -112,7 +112,7 @@ final class SettlingTest extends TestCase
         self::assertSame(['A-4'], self::ids($added->playableGames()));
         self::assertSame([], $added->playingFewer('A'));
         $refusal = self::refusal($added);
-        self::assertStringContainsString('these games are open: A-4.', $refusal->getMessage());
+        self::assertStringContainsString("these games are open: 'A-4'.", $refusal->getMessage());
         self::assertSame(['A-4'], self::ids($refusal->openGames));
 
         $played = self::reload(self::record($added, 'A-4', ['blue' => 1, 'red' => 0]));
@@ -359,6 +359,17 @@ final class SettlingTest extends TestCase
         self::assertRefused(static fn () : Tournament => $tournament->orderByHand('A', $entrants, $reason), $message);
     }
 
+    /**
+     * @param list<int|string> $entrants
+     */
+    #[TestWith([[5, 6], "Group 'A' has no entrant 5."])]
+    #[TestWith([['5', '6'], "Group 'A' has no entrant '5'."])]
+    public function testRefusalsShowIdsAsTheyWereGiven(array $entrants, string $message) : void {
+        $tournament = Tournament::start(new Plan(new Round(new Group('A', [1, 2], new RoundRobin()))));
+
+        self::assertRefused(static fn () : Tournament => $tournament->orderByHand('A', $entrants, 'x'), $message);
+    }
+
     public function testAnOrderByHandNeedsAllWhoAreLevel() : void {
         $tournament = self::play(self::start(), []);
 
@@ -386,7 +397,7 @@ final class SettlingTest extends TestCase
 
         self::assertRefused(
             static fn () : Tournament => $tournament->addDecidingGame('A', range(1, 5)),
-            "Group 'A': game A-11: There are no points for a game of 5 entrants",
+            "Group 'A': game 'A-11': There are no points for a game of 5 entrants",
             InvalidPlanException::class,
         );
     }
@@ -496,11 +507,11 @@ final class SettlingTest extends TestCase
 
         self::assertRefused(
             static fn () : Tournament => $added->removeDecidingGame('A-1'),
-            "Game A-1 isn't a deciding game, only those can be removed.",
+            "Game 'A-1' isn't a deciding game, only those can be removed.",
         );
         self::assertRefused(
             static fn () : Tournament => $played->removeDecidingGame('A-4'),
-            'Game A-4 has a result, which has to be removed first.',
+            "Game 'A-4' has a result, which has to be removed first.",
         );
         self::assertRefused(
             static fn () : Tournament => $added->removeDecidingGame('A-9'),
@@ -526,7 +537,7 @@ final class SettlingTest extends TestCase
         self::assertRefused(static fn () : Tournament => $finished->removeDecidingGame('A-4'), $done);
         self::assertRefused(
             static fn () : Tournament => self::record($finished, 'A-4', ['red' => 0, 'blue' => 1]),
-            "Game A-4 is in round 1, which is finished: its result can't be changed anymore.",
+            "Game 'A-4' is in round 1, which is finished: its result can't be changed anymore.",
             InvalidResultException::class,
         );
     }

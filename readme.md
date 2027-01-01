@@ -98,7 +98,7 @@ Red Foxes lead
 
 ## Everyone plays N games
 
-For an evening on which everyone should get the same number of games, not a game against everyone. If that doesn't work out, somebody drawn by chance plays one game fewer:
+For an evening on which everyone should get the same number of games, not a game against everyone. If that doesn't work out, some entrants drawn by chance, one or several, play one game fewer:
 
 ```php
 use TournamentGenerator\Pairing\GamesPerEntrant;

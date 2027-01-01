@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace TournamentGenerator\Exception;
 
 use InvalidArgumentException;
+use TournamentGenerator\Id;
 
 final class InvalidPlanException extends InvalidArgumentException implements TournamentException
 {
@@ -17,9 +18,9 @@ final class InvalidPlanException extends InvalidArgumentException implements Tou
         return new self(
             sprintf(
                 'Group %s has the entrant %s, but the plan also has %s. They are too easy to mix up.',
-                var_export($group, true),
-                var_export($entrant, true),
-                var_export($other, true),
+                Id::shown($group),
+                Id::shown($entrant),
+                Id::shown($other),
             )
         );
     }

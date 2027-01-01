@@ -7,6 +7,7 @@ namespace TournamentGenerator\Tournament;
 use TournamentGenerator\Category;
 use TournamentGenerator\Exception\InvalidTableException;
 use TournamentGenerator\Group;
+use TournamentGenerator\Id;
 use TournamentGenerator\OrderByHand;
 use TournamentGenerator\Ranking\GotFurther;
 use TournamentGenerator\Ranking\HowFar;
@@ -115,7 +116,7 @@ final readonly class TableBuilder
                 $group = $this->state->group($given);
                 if (isset($chosen[$group->id])) {
                     throw new InvalidTableException(
-                        sprintf('A table over several groups names group %s twice.', var_export($group->id, true))
+                        sprintf('A table over several groups names group %s twice.', Id::shown($group->id))
                     );
                 }
                 $chosen[$group->id] = $group;

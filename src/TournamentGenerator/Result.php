@@ -26,7 +26,7 @@ final readonly class Result
      */
     public function position(Entrant|int|string $entrant) : int {
         return $this->of($entrant)->position ?? throw new InvalidResultException(
-            sprintf('The result has no position for %s.', var_export($entrant instanceof Entrant ? $entrant->id() : $entrant, true))
+            sprintf('The result has no position for %s.', Id::shown($entrant instanceof Entrant ? $entrant->id() : $entrant))
         );
     }
 
@@ -119,7 +119,7 @@ final readonly class Result
 
     private static function lacks(Game $game, string $what, int|string $entrant) : InvalidResultException {
         return new InvalidResultException(
-            sprintf('Game %s: the result has no %s for %s.', $game->id, $what, var_export($entrant, true))
+            sprintf('Game %s: the result has no %s for %s.', Id::shown($game->id), $what, Id::shown($entrant))
         );
     }
 
@@ -143,13 +143,13 @@ final readonly class Result
                 ?? throw new InvalidResultException(
                     sprintf(
                         'Game %s: the result names %s, who does not play in it.',
-                        $game->id,
-                        var_export($single->id, true),
+                        Id::shown($game->id),
+                        Id::shown($single->id),
                     )
                 );
             if (isset($given[$seat])) {
                 throw new InvalidResultException(
-                    sprintf('Game %s: the result has %s twice.', $game->id, var_export($ids[$seat], true))
+                    sprintf('Game %s: the result has %s twice.', Id::shown($game->id), Id::shown($ids[$seat]))
                 );
             }
             $given[$seat] = $single;
@@ -165,7 +165,7 @@ final readonly class Result
         $numbers = $state->ints($key);
         if (count($numbers) !== count($game->entrants)) {
             throw $state->invalid(
-                sprintf('game %s is for %d entrants, not %d.', $game->id, count($game->entrants), count($numbers)),
+                sprintf('game %s is for %d entrants, not %d.', Id::shown($game->id), count($game->entrants), count($numbers)),
                 $key,
             );
         }
@@ -187,7 +187,7 @@ final readonly class Result
                     sprintf(
                         'Game %s: the positions %s are impossible. The best one is 1, and after a position shared by '
                         . 'k entrants, k - 1 positions are left out, as in 1, 1, 3.',
-                        $game->id,
+                        Id::shown($game->id),
                         implode(', ', $positions),
                     )
                 );

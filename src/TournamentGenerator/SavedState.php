@@ -129,7 +129,7 @@ final readonly class SavedState
         // Not the text "7" for the group 7, or the id would come back with another type
         return $group?->id === $id
             ? $group
-            : throw $this->invalid(sprintf('there is no group %s in an earlier round.', var_export($id, true)), $key);
+            : throw $this->invalid(sprintf('there is no group %s in an earlier round.', Id::shown($id)), $key);
     }
 
     /**
@@ -153,12 +153,12 @@ final readonly class SavedState
         $group = $plan->groups[$id] ?? null;
         // Not the text "7" for the group 7, or the id would come back with another type
         if ($group?->id !== $id) {
-            throw $this->invalid(sprintf('the plan has no group %s.', var_export($id, true)), $key);
+            throw $this->invalid(sprintf('the plan has no group %s.', Id::shown($id)), $key);
         }
         $round = $plan->roundOf($id);
         if (!$plan->hasStarted($round, $finished)) {
             throw $this->invalid(
-                sprintf("group %s is in %s, which hasn't started.", var_export($id, true), $plan->roundName($round)),
+                sprintf("group %s is in %s, which hasn't started.", Id::shown($id), $plan->roundName($round)),
                 $key,
             );
         }
@@ -178,7 +178,7 @@ final readonly class SavedState
         foreach ($ids as $i => $id) {
             if (!in_array($id, $allowed, true) || array_search($id, $ids, true) !== $i) {
                 throw $this->invalid(
-                    sprintf('%s has to be a different entrant of %s.', var_export($id, true), $where),
+                    sprintf('%s has to be a different entrant of %s.', Id::shown($id), $where),
                     "{$key}.{$i}",
                 );
             }

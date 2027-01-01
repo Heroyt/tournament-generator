@@ -70,7 +70,7 @@ final class GamesPerEntrantTest extends TestCase
      */
     public static function sizesOfTwo() : iterable {
         foreach (range(2, 40) as $entrants) {
-            foreach (self::numbersOfGames($entrants, true) as $games) {
+            foreach (self::numbersOfGames($entrants, 2, true) as $games) {
                 yield "{$entrants} entrants, {$games} games" => [$entrants, $games];
             }
         }
@@ -113,7 +113,7 @@ final class GamesPerEntrantTest extends TestCase
     public static function largerSizes() : iterable {
         foreach ([3, 4] as $perGame) {
             foreach (range($perGame, 40) as $entrants) {
-                foreach (self::numbersOfGames($entrants, in_array($entrants, [13, 22, 40], true)) as $games) {
+                foreach (self::numbersOfGames($entrants, $perGame, in_array($entrants, [13, 22, 40], true)) as $games) {
                     yield "{$entrants} entrants, {$games} games of {$perGame}" => [$entrants, $perGame, $games];
                 }
             }
@@ -121,14 +121,107 @@ final class GamesPerEntrantTest extends TestCase
     }
 
     /**
-     * @return list<int> every number for the small sizes
+     * @return list<int> every number for the small sizes, without 1 where that leaves somebody without a game
      */
-    private static function numbersOfGames(int $entrants, bool $many) : array {
-        if ($entrants <= 8) {
-            return range(1, 2 * $entrants + 3);
+    private static function numbersOfGames(int $entrants, int $perGame, bool $many) : array {
+        $numbers = match (true) {
+            $entrants <= 8 => range(1, 2 * $entrants + 3),
+            $many          => [1, 2, 3, $entrants - 2, $entrants - 1, $entrants, 2 * $entrants + 1],
+            default        => [1, 2, 3, 5],
+        };
+
+        return array_values(
+            array_filter($numbers, static fn (int $games) : bool => $games > 1 || 0 === $entrants % $perGame)
+        );
+    }
+
+    /**
+     * Whatever chance draws: nobody plays three games in a row, unless every three of the games share an entrant, so
+     * that no order of these games has none. And two games in a row share an entrant only if every game left does.
+     */
+    #[DataProvider('smallSizes')]
+    public function testNobodyPlaysThreeGamesInARowIfThatCanBeAvoided(int $entrants, int $perGame) : void {
+        $broken = [];
+        foreach (range(1, 6) as $games) {
+            if (1 === $games && 0 !== $entrants % $perGame) {
+                continue;
+            }
+            foreach (range(1, 100) as $seed) {
+                $meetings = self::meetings(self::start($entrants, $games, $perGame, $seed));
+                if (self::hasThreeInARow($meetings) && !self::everyThreeShareAnEntrant($meetings)) {
+                    $broken[] = "{$games} games, seed {$seed}: somebody plays three games in a row.";
+                }
+                // The order with two per game has its own rest, see testGamesOfTwo()
+                for ($number = 1; 2 !== $perGame && $number < count($meetings); ++$number) {
+                    $previous = $meetings[$number - 1];
+                    if (
+                        [] !== array_intersect($previous, $meetings[$number])
+                        && array_any(
+                            array_slice($meetings, $number),
+                            static fn (array $game) : bool => [] === array_intersect($previous, $game),
+                        )
+                    ) {
+                        $broken[] = "{$games} games, seed {$seed}: game " . ($number + 1) . ' could have been another one.';
+                    }
+                }
+            }
         }
 
-        return $many ? [1, 2, 3, $entrants - 2, $entrants - 1, $entrants, 2 * $entrants + 1] : [1, 2, 3, 5];
+        self::assertSame([], $broken);
+    }
+
+    /**
+     * @return iterable<string,array{int,int}>
+     */
+    public static function smallSizes() : iterable {
+        foreach ([2, 3] as $perGame) {
+            foreach (range(3, 10) as $entrants) {
+                yield "{$entrants} entrants, {$perGame} per game" => [$entrants, $perGame];
+            }
+        }
+    }
+
+    /**
+     * In larger groups too many games to draw them all, and an order that has to change near its end.
+     */
+    #[TestWith([9, 3, 7])]
+    #[TestWith([12, 4, 13])]
+    #[TestWith([20, 4, 13])]
+    public function testNobodyPlaysThreeGamesInARowInLargerGroups(int $entrants, int $perGame, int $games) : void {
+        foreach (range(1, 20) as $seed) {
+            self::assertFalse(
+                self::hasThreeInARow(self::meetings(self::start($entrants, $games, $perGame, $seed))),
+                "Seed {$seed}.",
+            );
+        }
+    }
+
+    #[TestWith([5, 3, 2])]
+    #[TestWith([4, 3, 1])]
+    #[TestWith([3, 2, 1])]
+    #[TestWith([11, 4, 3])]
+    public function testRefusesIfSomebodyWouldPlayNoGame(int $entrants, int $perGame, int $without) : void {
+        $plan = new Plan(new Round(new Group('A', range(1, $entrants), new GamesPerEntrant(1, $perGame))));
+
+        $this->expectException(InvalidPlanException::class);
+        $this->expectExceptionMessage(
+            "Group 'A': {$without} of {$entrants} entrants would play no game, with 1 game each and {$perGame} in one "
+            . 'game. 2 or more games each would work.'
+        );
+
+        Tournament::start($plan);
+    }
+
+    public function testOneGameEachWorksIfItWorksOutAndSoDoTwoOtherwise() : void {
+        self::assertCount(2, self::start(6, 1, 3)->games());
+        self::assertSame([], self::start(6, 1, 3)->playingFewer('A'));
+        // Five play two games of three: three games, and two play one of them
+        self::assertCount(3, self::start(5, 2, 3)->games());
+        self::assertCount(1, self::start(5, 2, 3)->playingFewer('A'));
+    }
+
+    public function testSeveralEntrantsCanPlayOneGameFewer() : void {
+        self::assertCount(2, self::start(5, 4, 3)->playingFewer('A'));
     }
 
     public function testWithFiveEntrantsAndThreeGamesOnePlaysTwo() : void {
@@ -322,6 +415,36 @@ final class GamesPerEntrantTest extends TestCase
         self::assertSame([$short, 2, 6], [$first->entrant->id(), $first->games, $first->points]);
         self::assertSame([$busy, 3], [$second->entrant->id(), $second->games]);
         self::assertGreaterThanOrEqual($first->points, $second->points);
+    }
+
+    /**
+     * @param list<list<int|string>> $meetings
+     */
+    private static function hasThreeInARow(array $meetings) : bool {
+        for ($i = 2; $i < count($meetings); ++$i) {
+            if ([] !== array_intersect($meetings[$i - 2], $meetings[$i - 1], $meetings[$i])) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @param list<list<int|string>> $meetings
+     */
+    private static function everyThreeShareAnEntrant(array $meetings) : bool {
+        foreach ($meetings as $i => $first) {
+            foreach (array_slice($meetings, $i + 1, preserve_keys: true) as $j => $second) {
+                foreach (array_slice($meetings, $j + 1) as $third) {
+                    if ([] === array_intersect($first, $second, $third)) {
+                        return false;
+                    }
+                }
+            }
+        }
+
+        return true;
     }
 
     private static function assertEveryoneGetsTheGames(Tournament $tournament, int $entrants, int $games, int $perGame) : void {

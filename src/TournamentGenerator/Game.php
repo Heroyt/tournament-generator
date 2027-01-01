@@ -71,8 +71,8 @@ final readonly class Game
             throw new InvalidPlanException(
                 sprintf(
                     'Group %s: game %s: a game has at most %d entrants, not %d.',
-                    var_export($group->id, true),
-                    $id,
+                    Id::shown($group->id),
+                    Id::shown($id),
                     Limits::ENTRANTS_PER_GAME,
                     count($spots),
                 )
@@ -89,7 +89,7 @@ final readonly class Game
             $group->points->ofGame(count($spots));
         } catch (InvalidPlanException $e) {
             throw new InvalidPlanException(
-                sprintf('Group %s: game %s: %s', var_export($group->id, true), $id, $e->getMessage()),
+                sprintf('Group %s: game %s: %s', Id::shown($group->id), Id::shown($id), $e->getMessage()),
                 previous: $e,
             );
         }
@@ -121,14 +121,14 @@ final readonly class Game
         $group = $plan->groups[$groupId] ?? null;
         // Not the text "7" for the group 7, or the id would come back with another type
         if ($group?->id !== $groupId) {
-            throw $state->invalid(sprintf('the plan has no group %s.', var_export($groupId, true)), 'group');
+            throw $state->invalid(sprintf('the plan has no group %s.', Id::shown($groupId)), 'group');
         }
         $round = $plan->roundOf($groupId);
         if ($plan->progressions->isOpen($groupId) && !$plan->hasStarted($round, $finished)) {
             throw $state->invalid(
                 sprintf(
                     'group %s is open, it has no games before %s.',
-                    var_export($groupId, true),
+                    Id::shown($groupId),
                     [] === $plan->categories ? "round {$round} is finished" : $plan->roundName($round) . ' starts',
                 ),
                 'group',
@@ -138,7 +138,7 @@ final readonly class Game
         $prefix = "{$groupId}-";
         if (!str_starts_with($id, $prefix) || 1 !== preg_match('/^[1-9][0-9]{0,8}$/D', substr($id, strlen($prefix)))) {
             throw $state->invalid(
-                sprintf('a game of group %s has an id like %s.', var_export($groupId, true), var_export("{$prefix}1", true)),
+                sprintf('a game of group %s has an id like %s.', Id::shown($groupId), Id::shown("{$prefix}1")),
                 'id',
             );
         }

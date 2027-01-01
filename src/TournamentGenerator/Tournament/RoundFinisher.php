@@ -8,6 +8,7 @@ use TournamentGenerator\Category;
 use TournamentGenerator\Exception\AmbiguousRoundException;
 use TournamentGenerator\Exception\CannotFinishRoundException;
 use TournamentGenerator\Game;
+use TournamentGenerator\Id;
 use TournamentGenerator\Progression\Selection;
 
 /**
@@ -95,7 +96,7 @@ final readonly class RoundFinisher
             return $round;
         }
         $plan = $this->state->plan;
-        $name = var_export($category->id, true);
+        $name = Id::shown($category->id);
         $next = array_find($plan->roundsOf($category), fn (int $round) : bool => !isset($this->state->finished[$round]));
 
         throw new CannotFinishRoundException(
@@ -129,7 +130,7 @@ final readonly class RoundFinisher
             sprintf(
                 "%s can't be finished, these games are open: %s%s.",
                 ucfirst($this->state->plan->roundName($round)),
-                implode(', ', array_map(static fn (Game $game) : string => $game->id, array_slice($open, 0, 5))),
+                Id::listed(array_map(static fn (Game $game) : string => $game->id, array_slice($open, 0, 5)), ', '),
                 $more > 0 ? " and {$more} more" : '',
             ),
             openGames: $open,

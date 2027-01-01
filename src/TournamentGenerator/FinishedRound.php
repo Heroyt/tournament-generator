@@ -40,10 +40,10 @@ final readonly class FinishedRound
                     if (isset($seats[$id])) {
                         return sprintf(
                             'the entrant %s would be in %s twice, in group %s and in group %s.',
-                            var_export($id, true),
+                            Id::shown($id),
                             $plan->roundName($number),
-                            var_export($seats[$id], true),
-                            var_export($group->id, true),
+                            Id::shown($seats[$id]),
+                            Id::shown($group->id),
                         );
                     }
                     $seats[$id] = $group->id;
@@ -96,7 +96,7 @@ final readonly class FinishedRound
             $entry->only('group', 'rule', 'entrants');
             if ($entry->id('group') !== $group->id || $entry->int('rule') !== $place) {
                 throw $entry->invalid(
-                    sprintf('rule %d of group %s has to be here.', $place, var_export($group->id, true))
+                    sprintf('rule %d of group %s has to be here.', $place, Id::shown($group->id))
                 );
             }
             $allowed = [];
@@ -172,7 +172,7 @@ final readonly class FinishedRound
             $id = $tie->isNull('group') ? null : $tie->id('group');
             if (null !== $id && ($sources[$id] ?? null)?->id !== $id) {
                 throw $tie->invalid(
-                    sprintf('nobody moved on from a group %s after this round.', var_export($id, true)),
+                    sprintf('nobody moved on from a group %s after this round.', Id::shown($id)),
                     'group',
                 );
             }
@@ -188,7 +188,7 @@ final readonly class FinishedRound
                     throw $tie->invalid('a tie across groups is between entrants of different groups.', 'entrants');
                 }
             } else {
-                $tie->checkMembers($ids, $lineups[$id], 'group ' . var_export($id, true), 'entrants');
+                $tie->checkMembers($ids, $lineups[$id], 'group ' . Id::shown($id), 'entrants');
                 if ([] !== array_intersect($ids, $tied[$id] ?? [])) {
                     throw $tie->invalid('an entrant is in one tie of a group only.', 'entrants');
                 }

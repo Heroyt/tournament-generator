@@ -9,6 +9,7 @@ use TournamentGenerator\Entrant;
 use TournamentGenerator\Exception\InvalidSettlementException;
 use TournamentGenerator\Game;
 use TournamentGenerator\Group;
+use TournamentGenerator\Id;
 use TournamentGenerator\Limits;
 use TournamentGenerator\OpenSpot;
 use TournamentGenerator\OrderByHand;
@@ -48,7 +49,7 @@ final readonly class Ties
         } else {
             $group = $this->state->group($group);
             $this->refuseSettling($group);
-            $subject = sprintf('Group %s', var_export($group->id, true));
+            $subject = sprintf('Group %s', Id::shown($group->id));
         }
         if ('' === trim($reason)) {
             throw new InvalidSettlementException("{$subject}: an order by hand needs a reason.");
@@ -140,7 +141,7 @@ final readonly class Ties
             throw new InvalidSettlementException(
                 sprintf(
                     'Group %s: the numbers of its games are used up, %d is the highest one.',
-                    var_export($group->id, true),
+                    Id::shown($group->id),
                     Limits::GAME_NUMBER,
                 )
             );
@@ -162,13 +163,13 @@ final readonly class Ties
         $game = $this->state->game($game);
         if (!$game->deciding) {
             throw new InvalidSettlementException(
-                sprintf("Game %s isn't a deciding game, only those can be removed.", $game->id)
+                sprintf("Game %s isn't a deciding game, only those can be removed.", Id::shown($game->id))
             );
         }
         $this->refuseSettling($this->state->group($game->group));
         if (isset($this->state->results[$game->id])) {
             throw new InvalidSettlementException(
-                sprintf('Game %s has a result, which has to be removed first.', $game->id)
+                sprintf('Game %s has a result, which has to be removed first.', Id::shown($game->id))
             );
         }
 
@@ -255,7 +256,7 @@ final readonly class Ties
      */
     private function tieToSettle(Group $group, array $entrants) : array {
         return self::tieOf($this->tiesOf($group), $entrants) ?? throw new InvalidSettlementException(
-            sprintf("Group %s: %s aren't level.", var_export($group->id, true), self::named($entrants))
+            sprintf("Group %s: %s aren't level.", Id::shown($group->id), self::named($entrants))
         );
     }
 
@@ -276,11 +277,38 @@ final readonly class Ties
      * @return non-empty-list<int|string> their ids as they were when the tournament started
      */
     private function membersOf(Group $group, array $entrants) : array {
-        return self::members(
-            $this->state->lineups->known($group->id),
-            $entrants,
-            sprintf('Group %s', var_export($group->id, true)),
-        );
+        $known = $this->state->lineups->known($group->id);
+        foreach ($entrants as $entrant) {
+            if (null === self::idAmong($known, $entrant)) {
+                $this->refuseOfAnotherGroup($group, $entrant);
+            }
+        }
+
+        return self::members($known, $entrants, sprintf('Group %s', Id::shown($group->id)));
+    }
+
+    /**
+     * Somebody who is in another group of the round is most likely meant for a tie across them.
+     *
+     * @param Entrant|int|string $entrant who isn't in the group
+     */
+    private function refuseOfAnotherGroup(Group $group, Entrant|int|string $entrant) : void {
+        $round = $this->state->plan->roundOf($group->id);
+        foreach ($this->state->plan->rounds[$round]->groups as $other) {
+            $id = self::idAmong($this->state->lineups->known($other->id), $entrant);
+            if (null !== $id) {
+                throw new InvalidSettlementException(
+                    sprintf(
+                        'Group %s has no entrant %s, who is in group %s. Entrants of different groups are only settled '
+                        . 'by an order by hand, %s.',
+                        Id::shown($group->id),
+                        Id::shown($id),
+                        Id::shown($other->id),
+                        OrderByHand::howToOrderAcross($this->state->plan, $round),
+                    )
+                );
+            }
+        }
     }
 
     /**
@@ -313,7 +341,7 @@ final readonly class Ties
     private function roundAcross(?Category $category, array $entrants) : int {
         if (null !== $category) {
             return $this->state->currentOf($category) ?? throw new InvalidSettlementException(
-                sprintf("Across groups: category %s has no round that's being played.", var_export($category->id, true))
+                sprintf("Across groups: category %s has no round that's being played.", Id::shown($category->id))
             );
         }
         if (1 === count($this->state->current)) {
@@ -333,10 +361,7 @@ final readonly class Ties
                 : sprintf(
                     'Across groups: %s are level in several categories, name one of them in place of the group: %s.',
                     $names,
-                    implode(' or ', array_map(
-                        fn (int $round) : string => var_export($this->state->plan->categoryOfRound($round)?->id, true),
-                        $level,
-                    )),
+                    $this->state->categoriesOf($level),
                 )
         );
     }
@@ -384,12 +409,12 @@ final readonly class Ties
                 sprintf(
                     '%s has no entrant %s.',
                     $where,
-                    var_export((string) ($entrant instanceof Entrant ? $entrant->id() : $entrant), true),
+                    Id::shown($entrant instanceof Entrant ? $entrant->id() : $entrant),
                 )
             );
             if (in_array($id, $ids, true)) {
                 throw new InvalidSettlementException(
-                    sprintf('%s: the entrant %s is named twice.', $where, var_export($id, true))
+                    sprintf('%s: the entrant %s is named twice.', $where, Id::shown($id))
                 );
             }
             $ids[] = $id;
@@ -407,8 +432,8 @@ final readonly class Ties
      * @param array<Entrant|int|string> $entrants
      */
     private static function named(array $entrants) : string {
-        return implode(' and ', array_map(
-            static fn (Entrant|int|string $entrant) : string => var_export($entrant instanceof Entrant ? $entrant->id() : $entrant, true),
+        return Id::listed(array_map(
+            static fn (Entrant|int|string $entrant) : int|string => $entrant instanceof Entrant ? $entrant->id() : $entrant,
             $entrants,
         ));
     }
@@ -418,7 +443,7 @@ final readonly class Ties
         if (in_array($round, $this->state->current, true)) {
             return;
         }
-        $name = var_export($group->id, true);
+        $name = Id::shown($group->id);
 
         throw new InvalidSettlementException(
             isset($this->state->finished[$round])

@@ -18,6 +18,9 @@ use TournamentGenerator\SavedState;
  * With more per game, the next game is always the one whose entrants have rested longest. So two games in a row share
  * an entrant only if every game left in the pass shares one with the first of them. The number of games grows fast:
  * 12 entrants make 220 games of three and 495 games of four per pass.
+ *
+ * Nobody plays three games in a row if that can be avoided with this rest. With three or more per game, that's looked
+ * for by a search of limited length, which can give up in unusually large groups or games.
  */
 final readonly class RoundRobin implements Pairing
 {

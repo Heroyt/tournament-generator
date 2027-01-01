@@ -84,7 +84,7 @@ final class Plan
             }
             if (isset($places[$part->id])) {
                 throw new InvalidPlanException(
-                    sprintf('Category %s: the plan already has a category with this id.', var_export($part->id, true))
+                    sprintf('Category %s: the plan already has a category with this id.', Id::shown($part->id))
                 );
             }
             $places[$part->id] = $place = count($categories);
@@ -92,7 +92,7 @@ final class Plan
             foreach ($part->rounds as $i => $round) {
                 $roundsOfCategory[$place][] = count($rounds);
                 $categoryOfRound[] = $place;
-                $names[] = sprintf('round %d of category %s', $i + 1, var_export($part->id, true));
+                $names[] = sprintf('round %d of category %s', $i + 1, Id::shown($part->id));
                 $rounds[] = $round;
             }
         }
@@ -118,7 +118,7 @@ final class Plan
                 // As keys, 7 and "7" are the same id, and so would be the ids of their games
                 if (isset($groups[$group->id])) {
                     throw new InvalidPlanException(
-                        sprintf('Group %s: the plan already has a group with this id.', var_export($group->id, true))
+                        sprintf('Group %s: the plan already has a group with this id.', Id::shown($group->id))
                     );
                 }
                 $groups[$group->id] = $group;
@@ -133,7 +133,7 @@ final class Plan
                 throw new InvalidPlanException(
                     sprintf(
                         'Category %s: a group of the plan has this id, categories and groups need different ids.',
-                        var_export($category->id, true),
+                        Id::shown($category->id),
                     )
                 );
             }
@@ -163,9 +163,9 @@ final class Plan
                         throw new InvalidPlanException(
                             sprintf(
                                 'Group %s has the entrant %s, who is already in group %s of the same round.',
-                                var_export($group->id, true),
-                                var_export($id, true),
-                                var_export($taken[$id], true),
+                                Id::shown($group->id),
+                                Id::shown($id),
+                                Id::shown($taken[$id]),
                             )
                         );
                     }
@@ -181,9 +181,9 @@ final class Plan
                             sprintf(
                                 "Group %s has the entrant %s, whose object the plan already has as %s. One object can't "
                                 . 'stand for two entrants.',
-                                var_export($group->id, true),
-                                var_export($id, true),
-                                var_export($first, true),
+                                Id::shown($group->id),
+                                Id::shown($id),
+                                Id::shown($first),
                             )
                         );
                     }
@@ -239,7 +239,7 @@ final class Plan
         $place = $this->categoryPlaces[$id] ?? throw new UnknownCategoryException(
             sprintf(
                 isset($this->groups[$id]) ? '%s is a group, not a category.' : 'The plan has no category %s.',
-                var_export($id, true),
+                Id::shown($id),
             )
         );
 
@@ -477,10 +477,10 @@ final class Plan
                     sprintf(
                         'Group %s takes entrants from group %s of category %s, which is played after category %s. Put '
                         . 'that category first, or run the categories in parallel.',
-                        var_export($group->id, true),
-                        var_export($from->id, true),
-                        var_export($this->categories[$this->categoryOfRound[$source]]->id, true),
-                        var_export($this->categories[$this->categoryOfRound[$this->roundOf[$group->id]]]->id, true),
+                        Id::shown($group->id),
+                        Id::shown($from->id),
+                        Id::shown($this->categories[$this->categoryOfRound[$source]]->id),
+                        Id::shown($this->categories[$this->categoryOfRound[$this->roundOf[$group->id]]]->id),
                     )
                 );
             }

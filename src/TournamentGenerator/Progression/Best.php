@@ -6,6 +6,7 @@ namespace TournamentGenerator\Progression;
 
 use TournamentGenerator\Exception\InvalidPlanException;
 use TournamentGenerator\Group;
+use TournamentGenerator\Id;
 use TournamentGenerator\Limits;
 use TournamentGenerator\OpenSpot;
 use TournamentGenerator\SavedState;
@@ -29,7 +30,7 @@ final readonly class Best implements ProgressionRule
     ) {
         if ($count < 1) {
             throw new InvalidPlanException(
-                sprintf('A rule of group %s has to move at least one entrant, not %d.', var_export($from->id, true), $count)
+                sprintf('A rule of group %s has to move at least one entrant, not %d.', Id::shown($from->id), $count)
             );
         }
         if ($first < 1) {
@@ -59,13 +60,13 @@ final readonly class Best implements ProgressionRule
 
     private static function noRank(int $rank, Group $from) : InvalidPlanException {
         return new InvalidPlanException(
-            sprintf('Group %s has no rank %d, ranks start at 1.', var_export($from->id, true), $rank)
+            sprintf('Group %s has no rank %d, ranks start at 1.', Id::shown($from->id), $rank)
         );
     }
 
     private static function tooHigh(Group $from) : InvalidPlanException {
         return new InvalidPlanException(
-            sprintf('A rule of group %s: ranks go up to %d at most.', var_export($from->id, true), Limits::RANK)
+            sprintf('A rule of group %s: ranks go up to %d at most.', Id::shown($from->id), Limits::RANK)
         );
     }
 

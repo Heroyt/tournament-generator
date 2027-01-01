@@ -67,11 +67,12 @@ final readonly class Tournament
      *
      * @param array<mixed>              $state
      * @param array<class-string<Rule>> $rules    the application's own rule classes
-     * @param array<Entrant>            $entrants the application's objects, matched by their ids; those who don't play
-     *                                            are ignored, and who isn't passed comes back as a SimpleEntrant
+     * @param array<Entrant>            $entrants the application's objects, matched by their ids: none, or one for every
+     *                                            entrant of the state. Others among them are ignored. Without any,
+     *                                            every entrant comes back as a SimpleEntrant
      *
-     * @throws InvalidStateException if the state is damaged, or of a version or with a rule that isn't known, or if two
-     *                               of the passed entrants have the same id
+     * @throws InvalidStateException if the state is damaged, or of a version or with a rule that isn't known, if two of
+     *                               the passed entrants have the same id, or if some are passed but not all of them
      */
     public static function fromState(array $state, array $rules = [], array $entrants = []) : self {
         return new self(SavedTournament::read($state, $rules, $entrants));

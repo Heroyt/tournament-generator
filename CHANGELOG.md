@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.0.0-alpha.2 (unreleased)
+
+### What your application may notice
+
+- A new tournament can order its games differently than with alpha 1, where somebody played three games in a row that could be avoided: everyone against everyone of three entrants in several passes, everyone plays N games with three entrants, and games of three or more entrants. Saved tournaments keep their order. Groups that are still open get their games in the new order.
+- Loading with entrant objects takes all of them or none. If an entrant of the state isn't among the passed ones, loading is refused; `InvalidStateException::$missingEntrants` has the missing ids. Alpha 1 made them simple entrants.
+- "Everyone plays 1 game" is refused if somebody would play no game at all, for example five entrants with three in one game. In a running tournament, finishing a round is refused if an open group comes out like that.
+- Messages show text ids with quotes and whole-number ids without, game ids too: `Game 'A-1'`.
+- A value in the entrant list of a group that is neither an entrant nor an id throws `InvalidPlanException`, not a `TypeError`.
+- The refusals of a tie across groups and of entrants of several groups in one group say how to order them by hand.
+
 ## 1.0.0-alpha.1 (2027-01-01)
 
 The first alpha of a new core. **Code written for 0.x doesn't run on it**, and it doesn't read exports of 0.x. Names can still change before 1.0.0.

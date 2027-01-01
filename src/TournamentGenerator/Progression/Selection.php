@@ -10,6 +10,7 @@ use TournamentGenerator\Entrant;
 use TournamentGenerator\Exception\CannotFinishRoundException;
 use TournamentGenerator\FinishedRound;
 use TournamentGenerator\Group;
+use TournamentGenerator\Id;
 use TournamentGenerator\OrderByHand;
 use TournamentGenerator\Plan;
 use TournamentGenerator\Rules;
@@ -831,11 +832,11 @@ final readonly class Selection
                 if (null !== $other) {
                     return sprintf(
                         'the entrant %s would move into %s twice%s.',
-                        var_export($id, true),
-                        $other === $group->id ? 'group ' . var_export($group->id, true) : $this->plan->roundName($round),
+                        Id::shown($id),
+                        $other === $group->id ? 'group ' . Id::shown($group->id) : $this->plan->roundName($round),
                         $other === $group->id
                             ? ''
-                            : sprintf(', into group %s and into group %s', var_export($other, true), var_export($group->id, true)),
+                            : sprintf(', into group %s and into group %s', Id::shown($other), Id::shown($group->id)),
                     );
                 }
                 $into[$round][$id] = $group->id;
@@ -875,8 +876,8 @@ final readonly class Selection
             // An own rule may give back another object with the id of an entrant
             $id = $this->idOf[spl_object_id($entrant)] ?? $entrant->id();
             $problem ??= match (true) {
-                ($allowed[$id] ?? null) !== $id => sprintf('%s, who is in none of its source groups', var_export($id, true)),
-                in_array($id, $ids, true)       => sprintf('%s twice', var_export($id, true)),
+                ($allowed[$id] ?? null) !== $id => sprintf('%s, who is in none of its source groups', Id::shown($id)),
+                in_array($id, $ids, true)       => sprintf('%s twice', Id::shown($id)),
                 default                         => null,
             };
             $ids[] = $id;
@@ -892,7 +893,7 @@ final readonly class Selection
         return null === $problem ? $ids : sprintf(
             'the rule %s of group %s moved %s.',
             var_export($rule::type(), true),
-            var_export($group->id, true),
+            Id::shown($group->id),
             $problem,
         );
     }
@@ -1024,10 +1025,17 @@ final readonly class Selection
     }
 
     private function refusedByTie(Tie $tie, string $more = '') : CannotFinishRoundException {
-        $names = implode(' and ', array_map(static fn (int|string $id) : string => var_export($id, true), $this->ids($tie)));
-        $where = null === $tie->group ? 'across groups' : 'in group ' . var_export($tie->group, true);
+        $names = Id::listed($this->ids($tie));
+        $where = null === $tie->group ? 'across groups' : 'in group ' . Id::shown($tie->group);
 
-        return $this->refused("{$names} are level {$where}, and that decides who moves on or into which group.{$more}", $tie);
+        $how = null === $tie->group
+            ? ' Set their order by hand, ' . OrderByHand::howToOrderAcross($this->plan, $this->round) . '.'
+            : '';
+
+        return $this->refused(
+            "{$names} are level {$where}, and that decides who moves on or into which group.{$more}{$how}",
+            $tie,
+        );
     }
 
     /**

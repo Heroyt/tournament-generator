@@ -157,9 +157,9 @@ final class ProgressionTest extends TestCase
         );
     }
 
-    #[TestWith([3, "Round 1 can't be finished, these games are open: A-2, A-3."])]
-    #[TestWith([4, "Round 1 can't be finished, these games are open: A-2, A-3, A-4, A-5, A-6."])]
-    #[TestWith([6, "Round 1 can't be finished, these games are open: A-2, A-3, A-4, A-5, A-6 and 9 more."])]
+    #[TestWith([3, "Round 1 can't be finished, these games are open: 'A-2', 'A-3'."])]
+    #[TestWith([4, "Round 1 can't be finished, these games are open: 'A-2', 'A-3', 'A-4', 'A-5', 'A-6'."])]
+    #[TestWith([6, "Round 1 can't be finished, these games are open: 'A-2', 'A-3', 'A-4', 'A-5', 'A-6' and 9 more."])]
     public function testARoundWithOpenGamesCantBeFinished(int $entrants, string $message) : void {
         $a = new Group('A', range(1, $entrants), new RoundRobin());
         $tournament = Tournament::start(new Plan(new Round($a)));
@@ -188,7 +188,7 @@ final class ProgressionTest extends TestCase
 
         self::assertRefused(
             static fn () : Tournament => $tournament->record('B-1', self::draw($tournament->games()[1])),
-            "Game B-1 is in round 2, which hasn't started: round 1 has to be finished first.",
+            "Game 'B-1' is in round 2, which hasn't started: round 1 has to be finished first.",
         );
         // It's open already
         self::assertEquals($tournament, $tournament->removeResult('B-1'));
@@ -198,7 +198,7 @@ final class ProgressionTest extends TestCase
         $a = new Group('A', ['red', 'blue'], new RoundRobin());
         $plan = new Plan(new Round($a), new Round(new Group('B', ['gold', 'gray'], new RoundRobin())));
         $tournament = self::play(Tournament::start($plan))->finishRound();
-        $message = "Game A-1 is in round 1, which is finished: its result can't be changed anymore.";
+        $message = "Game 'A-1' is in round 1, which is finished: its result can't be changed anymore.";
 
         self::assertRefused(
             static fn () : Tournament => $tournament->record('A-1', self::draw($tournament->games()[0])),

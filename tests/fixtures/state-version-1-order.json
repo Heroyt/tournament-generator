@@ -1,0 +1,273 @@
+{
+    "version": 1,
+    "seed": 1,
+    "gameOrder": {
+        "type": "taking-turns"
+    },
+    "rankingRules": [
+        {
+            "type": "points-per-game"
+        },
+        {
+            "type": "score-per-game"
+        }
+    ],
+    "rounds": [
+        {
+            "groups": [
+                {
+                    "id": "twice",
+                    "entrants": [
+                        "a",
+                        "b",
+                        "c"
+                    ],
+                    "pairing": {
+                        "type": "round-robin",
+                        "passes": 2,
+                        "entrantsPerGame": 2
+                    },
+                    "points": {
+                        "win": 3,
+                        "draw": 1,
+                        "loss": 0,
+                        "second": 2,
+                        "third": 1,
+                        "largerGames": []
+                    },
+                    "lowestScoreWins": false,
+                    "rankingRules": null
+                },
+                {
+                    "id": "three",
+                    "entrants": [
+                        1,
+                        2,
+                        3,
+                        4,
+                        5,
+                        6,
+                        7
+                    ],
+                    "pairing": {
+                        "type": "games-per-entrant",
+                        "games": 3,
+                        "entrantsPerGame": 3,
+                        "strict": false
+                    },
+                    "points": {
+                        "win": 3,
+                        "draw": 1,
+                        "loss": 0,
+                        "second": 2,
+                        "third": 1,
+                        "largerGames": []
+                    },
+                    "lowestScoreWins": false,
+                    "rankingRules": null
+                }
+            ]
+        },
+        {
+            "groups": [
+                {
+                    "id": "final",
+                    "entrants": [
+                        {
+                            "type": "best",
+                            "count": 1,
+                            "from": "twice",
+                            "first": 1
+                        },
+                        {
+                            "type": "best",
+                            "count": 1,
+                            "from": "three",
+                            "first": 1
+                        }
+                    ],
+                    "pairing": {
+                        "type": "round-robin",
+                        "passes": 1,
+                        "entrantsPerGame": 2
+                    },
+                    "points": {
+                        "win": 3,
+                        "draw": 1,
+                        "loss": 0,
+                        "second": 2,
+                        "third": 1,
+                        "largerGames": []
+                    },
+                    "lowestScoreWins": false,
+                    "rankingRules": null
+                }
+            ]
+        }
+    ],
+    "games": [
+        {
+            "id": "twice-1",
+            "group": "twice",
+            "spots": [
+                0,
+                2
+            ],
+            "deciding": false
+        },
+        {
+            "id": "three-1",
+            "group": "three",
+            "spots": [
+                0,
+                1,
+                3
+            ],
+            "deciding": false
+        },
+        {
+            "id": "twice-2",
+            "group": "twice",
+            "spots": [
+                1,
+                2
+            ],
+            "deciding": false
+        },
+        {
+            "id": "three-2",
+            "group": "three",
+            "spots": [
+                0,
+                2,
+                5
+            ],
+            "deciding": false
+        },
+        {
+            "id": "twice-3",
+            "group": "twice",
+            "spots": [
+                0,
+                1
+            ],
+            "deciding": false
+        },
+        {
+            "id": "three-3",
+            "group": "three",
+            "spots": [
+                0,
+                4,
+                6
+            ],
+            "deciding": false
+        },
+        {
+            "id": "twice-4",
+            "group": "twice",
+            "spots": [
+                1,
+                2
+            ],
+            "deciding": false
+        },
+        {
+            "id": "three-4",
+            "group": "three",
+            "spots": [
+                1,
+                2,
+                6
+            ],
+            "deciding": false
+        },
+        {
+            "id": "twice-5",
+            "group": "twice",
+            "spots": [
+                0,
+                2
+            ],
+            "deciding": false
+        },
+        {
+            "id": "three-5",
+            "group": "three",
+            "spots": [
+                3,
+                5,
+                6
+            ],
+            "deciding": false
+        },
+        {
+            "id": "twice-6",
+            "group": "twice",
+            "spots": [
+                0,
+                1
+            ],
+            "deciding": false
+        },
+        {
+            "id": "three-6",
+            "group": "three",
+            "spots": [
+                1,
+                4,
+                5
+            ],
+            "deciding": false
+        },
+        {
+            "id": "three-7",
+            "group": "three",
+            "spots": [
+                2,
+                3,
+                4
+            ],
+            "deciding": false
+        },
+        {
+            "id": "final-1",
+            "group": "final",
+            "spots": [
+                0,
+                1
+            ],
+            "deciding": false
+        }
+    ],
+    "gameNumbers": [],
+    "results": [
+        {
+            "game": "twice-1",
+            "positions": [
+                1,
+                2
+            ],
+            "scores": null
+        },
+        {
+            "game": "three-1",
+            "positions": [
+                1,
+                2,
+                3
+            ],
+            "scores": null
+        },
+        {
+            "game": "twice-2",
+            "positions": [
+                1,
+                2
+            ],
+            "scores": null
+        }
+    ],
+    "ordersByHand": [],
+    "finishedRounds": []
+}

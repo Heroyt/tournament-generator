@@ -6,6 +6,7 @@ namespace TournamentGenerator\Progression;
 
 use TournamentGenerator\Exception\InvalidPlanException;
 use TournamentGenerator\Group;
+use TournamentGenerator\Id;
 use TournamentGenerator\OpenSpot;
 use TournamentGenerator\SavedState;
 use TournamentGenerator\TableRow;
@@ -115,7 +116,7 @@ final readonly class Matching implements ProgressionRule
     private static function of(Group $from, array $conditions, bool $any) : self {
         if ([] === $conditions) {
             throw new InvalidPlanException(
-                sprintf('A rule of group %s needs at least one condition.', var_export($from->id, true))
+                sprintf('A rule of group %s needs at least one condition.', Id::shown($from->id))
             );
         }
 

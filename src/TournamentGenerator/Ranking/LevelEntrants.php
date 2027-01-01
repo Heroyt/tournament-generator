@@ -7,6 +7,7 @@ namespace TournamentGenerator\Ranking;
 use TournamentGenerator\Entrant;
 use TournamentGenerator\Exception\UnknownGameException;
 use TournamentGenerator\Game;
+use TournamentGenerator\Id;
 use TournamentGenerator\OpenSpot;
 use TournamentGenerator\Result;
 use TournamentGenerator\TableRow;
@@ -70,7 +71,7 @@ final readonly class LevelEntrants
      */
     public function result(Game $game) : Result {
         return $this->ranker->results[$game->id]
-            ?? throw new UnknownGameException(sprintf('Game %s has no result in this table.', var_export($game->id, true)));
+            ?? throw new UnknownGameException(sprintf('Game %s has no result in this table.', Id::shown($game->id)));
     }
 
     /**
