@@ -26,7 +26,11 @@ final readonly class Cancellations
         $name = Id::shown($game->id);
         $round = $this->state->plan->roundOf($game->group);
         if (isset($this->state->finished[$round])) {
-            throw $this->refusedByFinishedRound($game, "can't be cancelled anymore");
+            throw $this->refusedByFinishedRound(
+                $game,
+                "can't be cancelled anymore. If it wasn't played after all, correction() with null and the reason "
+                . 'takes its result back',
+            );
         }
         if (!$this->state->hasStarted($round)) {
             throw new InvalidCancellationException(
@@ -107,7 +111,10 @@ final readonly class Cancellations
             );
         }
         if (isset($this->state->finished[$this->state->plan->roundOf($game->group)])) {
-            throw $this->refusedByFinishedRound($game, "can't be brought back anymore");
+            throw $this->refusedByFinishedRound(
+                $game,
+                "can't be brought back anymore. If it was played after all, give its result with correction()",
+            );
         }
 
         return $this->state->with(

@@ -180,7 +180,7 @@ final readonly class Schedule
      *
      * @throws InvalidPlanException if a tournament can't have so many games
      */
-    private function arrangedAnew(array $done, array $created, array $games, array $moves) : array {
+    public function arrangedAnew(array $done, array $created, array $games, array $moves) : array {
         $plan = $this->state->plan;
         $from = $this->afterLastPlayed($games);
         $depths = $plan->depths($done);
@@ -711,7 +711,7 @@ final readonly class Schedule
      *
      * @throws CannotFinishRoundException if the pairing or the points don't fit so many entrants
      */
-    private function openGamesOf(Group $group, array $lineup, int $finished) : array {
+    public function openGamesOf(Group $group, array $lineup, int $finished) : array {
         if (count($lineup) < max(2, $group->pairing->fewestEntrants())) {
             return [];
         }

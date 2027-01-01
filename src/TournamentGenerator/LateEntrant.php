@@ -26,6 +26,15 @@ final readonly class LateEntrant implements Change
         private int|string $id,
     ) {}
 
+    /**
+     * @internal
+     *
+     * @return int|string the entrant's id as it was when it joined
+     */
+    public function id() : int|string {
+        return $this->id;
+    }
+
     public function toState() : array {
         return ['change' => self::KIND, 'group' => $this->group, 'entrant' => $this->id];
     }

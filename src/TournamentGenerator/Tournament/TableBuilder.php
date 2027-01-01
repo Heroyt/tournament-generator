@@ -293,6 +293,8 @@ final readonly class TableBuilder
         $tables += $this->ofGroups($missing);
 
         $places = [];
+        $reselection = new Reselection($this->state);
+        $corrected = $reselection->correctedRounds();
         foreach ($this->state->finished as $round => $done) {
             // The order of a table is the one in which its entrants moved on, however its ties were settled
             $placeOf = [];
@@ -301,8 +303,11 @@ final readonly class TableBuilder
                     $placeOf[spl_object_id($row->entrant)] = [$group->id, $position];
                 }
             }
+            // After a correction that kept the later rounds, who moved on and the order of the table don't agree. Which
+            // group is further follows from the table, who is in it from what was played
+            $moved = (isset($corrected[$round]) ? $reselection->byTable($round) : null) ?? $done->moved;
             foreach ($plan->progressions->rulesAfter($round) as $n => [$group]) {
-                foreach ($done->moved[$n] as $id) {
+                foreach ($moved[$n] as $id) {
                     $places[$group->id][] = $placeOf[spl_object_id($plan->entrant($id))];
                 }
             }

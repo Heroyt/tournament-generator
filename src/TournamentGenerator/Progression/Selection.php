@@ -96,6 +96,8 @@ final readonly class Selection
      * @param Closure(list<TableRow>,list<OrderByHand>):list<TableRow> $across   ranks rows of different groups of the round
      * @param list<OrderByHand>                                        $orders   those across groups that count
      * @param array<int,FinishedRound>                                 $previous the rounds finished before, by their index
+     * @param null|array<int,true>                                     $gone     who left during the round, by the object of
+     *                                                                           the entrant; without it everyone who has left
      */
     public function __construct(
         private Plan $plan,
@@ -106,6 +108,7 @@ final readonly class Selection
         Closure $across,
         array $orders,
         array $previous,
+        private ?array $gone = null,
     ) {
         $this->previous = $previous;
         $this->rules = $plan->progressions->rulesAfter($round);
@@ -124,7 +127,7 @@ final readonly class Selection
         $this->sources = $sources;
         $this->idOf = $idOf;
         // The rules don't see those who have left, so the next ones move on
-        $this->tables = array_map(static fn (Table $table) : Table => $table->standing(), $byHand($sources, true));
+        $this->tables = array_map(static fn (Table $table) : Table => $table->standing($gone), $byHand($sources, true));
         $this->across = $across;
         $this->orders = $orders;
         $this->ordered = static fn (TableRow ...$rows) : array => $across(array_values($rows), $orders);
@@ -136,6 +139,14 @@ final readonly class Selection
             }
         }
         $this->inOrders = $inOrders;
+    }
+
+    /**
+     * @return list<list<int|string>>|string who the tables move for each rule as they are, ties in the order of the
+     *                                       seeding, without any check of who that puts where; or what's wrong
+     */
+    public function selected() : array|string {
+        return $this->moved(new Ordering($this->tables, $this->ordered));
     }
 
     /**
@@ -416,7 +427,8 @@ final readonly class Selection
      * hand, that tie is named.
      */
     private function refusedAsTheyAre(string $problem) : CannotFinishRoundException {
-        $tables = array_map(static fn (Table $table) : Table => $table->standing(), ($this->byHand)($this->sources, false));
+        $gone = $this->gone;
+        $tables = array_map(static fn (Table $table) : Table => $table->standing($gone), ($this->byHand)($this->sources, false));
         $works = fn (Ordering $ordering) : bool => !is_string($this->possible($ordering));
         // First the orders of the groups are kept, then the orders across groups, and then neither
         $orderings = (function () use ($tables) : Generator {
@@ -870,7 +882,7 @@ final readonly class Selection
         $allowed = [];
         foreach ($rule->sources() as $source) {
             foreach ($this->lineups->known($source->id) as $id) {
-                if (!$this->lineups->departures->hasLeft($id)) {
+                if (!$this->lineups->departures->hasLeftDuring($id, $this->round)) {
                     $allowed[$id] = $id;
                 }
             }

@@ -37,6 +37,14 @@ final readonly class Results
                 $game,
             );
         }
+
+        return $this->recorded($game, $result);
+    }
+
+    /**
+     * Records the result of a game that isn't cancelled, whether its round is finished or not.
+     */
+    public function recorded(Game $game, Result $result) : State {
         if (!isset($this->state->results[$game->id]) && !$game->isInPlay()) {
             throw new InvalidResultException(
                 sprintf(
@@ -74,7 +82,15 @@ final readonly class Results
 
     public function remove(Game|string $game) : State {
         $game = $this->state->game($game);
-        $this->refuseFinished($game);
+        $this->refuseFinished($game, removing: true);
+
+        return $this->removed($game);
+    }
+
+    /**
+     * Removes the result of a game, whether its round is finished or not.
+     */
+    public function removed(Game $game) : State {
         $results = $this->state->results;
         unset($results[$game->id]);
 
@@ -112,14 +128,18 @@ final readonly class Results
         }
     }
 
-    private function refuseFinished(Game $game) : void {
+    private function refuseFinished(Game $game, bool $removing = false) : void {
         $round = $this->state->plan->roundOf($game->group);
         if (isset($this->state->finished[$round])) {
             throw new InvalidResultException(
                 sprintf(
-                    "Game %s is in %s, which is finished: its result can't be changed anymore.",
+                    "Game %s is in %s, which is finished: its result can't be changed anymore. %s",
                     Id::shown($game->id),
                     $this->state->plan->roundName($round),
+                    $removing
+                        ? "If the game wasn't played after all, correction() with null and the reason shows what that "
+                        . 'would change, and correct() applies it.'
+                        : 'To correct it, correction() shows what another result would change, and correct() applies it.',
                 )
             );
         }

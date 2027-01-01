@@ -332,7 +332,9 @@ final class CategoryTest extends TestCase
         self::assertSame($plan->categories[1]->rounds[1], $tournament->currentRound('old'));
         self::assertSame($plan->categories[0]->rounds[0], $tournament->currentRound('young'));
         self::assertRefused(
-            "Game 'O-1' is in round 1 of category 'old', which is finished: its result can't be changed anymore.",
+            "Game 'O-1' is in round 1 of category 'old', which is finished: its result can't be changed anymore. "
+            . "If the game wasn't played after all, correction() with null and the reason shows what that would change, and "
+            . 'correct() applies it.',
             static fn () => $tournament->removeResult('O-1'),
         );
     }

@@ -88,13 +88,15 @@ final readonly class State
     }
 
     /**
-     * The state with something changed within its current rounds.
+     * The state with something changed.
      *
-     * @param null|list<Game>              $games
-     * @param null|array<string,Result>    $results
-     * @param null|list<Change>            $changes
-     * @param null|array<int>              $gameNumbers
-     * @param null|array<string,list<int>> $absent
+     * @param null|list<Game>               $games
+     * @param null|array<string,Result>     $results
+     * @param null|list<Change>             $changes
+     * @param null|array<int>               $gameNumbers
+     * @param null|array<string,list<int>>  $absent
+     * @param null|array<int,FinishedRound> $finished
+     * @param null|array<list<int>>         $taken
      */
     public function with(
         ?array $games = null,
@@ -103,18 +105,40 @@ final readonly class State
         ?array $gameNumbers = null,
         ?array $absent = null,
         ?Plan $plan = null,
+        ?array $finished = null,
+        ?array $taken = null,
     ) : self {
         return new self(
             $plan ?? $this->plan,
             $this->seed,
             $games ?? $this->games,
             $results ?? $this->results,
-            $this->finished,
+            $finished ?? $this->finished,
             $changes ?? $this->changes,
             $gameNumbers ?? $this->gameNumbers,
-            $this->taken,
+            $taken ?? $this->taken,
             $absent ?? $this->absent,
         );
+    }
+
+    /**
+     * @return array<int,true> those who left the tournament while the round wasn't finished and so don't move on after it,
+     *                         by the object of the entrant
+     */
+    public function leftDuring(int $round) : array {
+        $gone = [];
+        if ($this->lineups->departures->isEmpty()) {
+            return $gone;
+        }
+        foreach ($this->plan->rounds[$round]->groups as $group) {
+            foreach ($this->members($group->id) as $id) {
+                if ($this->lineups->departures->hasLeftDuring($id, $round)) {
+                    $gone[spl_object_id($this->plan->entrant($id))] = true;
+                }
+            }
+        }
+
+        return $gone;
     }
 
     /**
@@ -388,6 +412,21 @@ final readonly class State
 
         return array_find($this->games, static fn (Game $candidate) : bool => $candidate->id === $id)
             ?? throw new UnknownGameException(sprintf('The tournament has no game %s.', Id::shown($id)));
+    }
+
+    /**
+     * Like anyGame(), also a deciding game that finishing a round removed.
+     */
+    public function anyGameOrRemoved(string $id) : Game {
+        foreach ($this->finished as $done) {
+            foreach ($done->removed as [$game]) {
+                if ($game->id === $id) {
+                    return $game;
+                }
+            }
+        }
+
+        return $this->anyGame($id);
     }
 
     /**

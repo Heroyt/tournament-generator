@@ -328,6 +328,13 @@ final readonly class SavedChanges
 
                     break;
 
+                case Corrected::KIND:
+                    $entry->only('change', 'game');
+                    // Also of a round that was reopened since
+                    $changes[] = new Corrected(self::game($entry, $games + $removed)->id);
+
+                    break;
+
                 case Cancellation::KIND:
                     $entry->only('change', 'game', 'reason');
                     $game = self::game($entry, $games);

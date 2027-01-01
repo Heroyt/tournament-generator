@@ -101,7 +101,8 @@ final class CancellingTest extends TestCase
         self::assertRefusal(
             static fn () => $finished->restoreGame('A-1'),
             CancellationRefusal::RoundFinished,
-            "Game 'A-1' is in round 1, which is finished: it can't be brought back anymore.",
+            "Game 'A-1' is in round 1, which is finished: it can't be brought back anymore. "
+            . 'If it was played after all, give its result with correction().',
         );
         self::assertSame(['A-1'], self::ids($finished->cancelledGames()));
     }
@@ -133,7 +134,8 @@ final class CancellingTest extends TestCase
         self::assertRefusal(
             static fn () => $finished->cancelGame('A-1', reason: 'Too late.'),
             CancellationRefusal::RoundFinished,
-            "Game 'A-1' is in round 1, which is finished: it can't be cancelled anymore.",
+            "Game 'A-1' is in round 1, which is finished: it can't be cancelled anymore. "
+            . "If it wasn't played after all, correction() with null and the reason takes its result back.",
         );
 
         $this->expectException(UnknownGameException::class);

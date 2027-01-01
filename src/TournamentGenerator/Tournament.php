@@ -10,6 +10,7 @@ use TournamentGenerator\Exception\AmbiguousRoundException;
 use TournamentGenerator\Exception\CannotFinishRoundException;
 use TournamentGenerator\Exception\CannotReopenRoundException;
 use TournamentGenerator\Exception\InvalidCancellationException;
+use TournamentGenerator\Exception\InvalidCorrectionException;
 use TournamentGenerator\Exception\InvalidGameChangeException;
 use TournamentGenerator\Exception\InvalidLineupChangeException;
 use TournamentGenerator\Exception\InvalidPlanException;
@@ -22,8 +23,10 @@ use TournamentGenerator\Exception\UnknownGroupException;
 use TournamentGenerator\Ranking\RankingRule;
 use TournamentGenerator\Tournament\Additions;
 use TournamentGenerator\Tournament\Cancellations;
+use TournamentGenerator\Tournament\Corrections;
 use TournamentGenerator\Tournament\LineupChanges;
 use TournamentGenerator\Tournament\Moves;
+use TournamentGenerator\Tournament\Reselection;
 use TournamentGenerator\Tournament\Results;
 use TournamentGenerator\Tournament\RoundFinisher;
 use TournamentGenerator\Tournament\RoundReopener;
@@ -38,7 +41,8 @@ use TournamentGenerator\Tournament\Withdrawals;
  * A plan that has started.
  *
  * Its rounds are played one after the other: only the current one takes results, and finishing it moves entrants on.
- * A round that was finished too early can be reopened.
+ * A round that was finished too early can be reopened. A wrong result of a finished round is corrected with correction()
+ * and correct(), which say first what would change in later rounds.
  * Games of a current round can be added by hand and removed again, and games that haven't been played can be moved.
  * A tie that no ranking rule could break is settled by deciding games or by an order by hand. A game that won't be
  * played is cancelled, and a round can be stopped with games still open.
@@ -161,9 +165,9 @@ final readonly class Tournament
     }
 
     /**
-     * Closes a current round: its results can't be changed anymore, and entrants move on by the rules, which don't see
-     * those who have withdrawn or been replaced. Deciding games
-     * that don't have to be played anymore are removed. Open groups of the rounds that start now get their games. With
+     * Closes a current round: its results can only be changed by correct() anymore, and entrants move on by the rules,
+     * which don't see those who have withdrawn or been replaced. Deciding games that don't have to be played anymore are
+     * removed. Open groups of the rounds that start now get their games. With
      * parallel categories, or if there are new games, what comes after the last played game is ordered anew by the
      * plan's order of games: the games of all current rounds together, then those of the rounds after them, deciding
      * and added games after the others of their rounds. The moves made with moveGame() are then repeated. A round
@@ -699,7 +703,7 @@ final readonly class Tournament
 
     /**
      * Removes the result of a game, so that it's open again. Nothing changes if it has none, as a cancelled game. A
-     * finished round keeps its results.
+     * finished round keeps its results; see correction() with null as the result.
      *
      * @param Game|string $game the game or its id
      *
@@ -708,6 +712,71 @@ final readonly class Tournament
     #[NoDiscard]
     public function removeResult(Game|string $game) : self {
         return self::of(new Results($this->state)->remove($game));
+    }
+
+    /**
+     * What correcting a result of a finished round would do: who would move instead of whom, which games that were
+     * played would lose their results and which changes by hand would be dropped, through all later rounds and
+     * categories. Nothing is changed; correct() applies it.
+     *
+     *     $correction = $tournament->correction('A-1', Result::winner('blue'));
+     *     $tournament = $correction->needsChoice()
+     *         // Ask the organiser: LaterRounds::MoveEntrants or LaterRounds::Keep
+     *         ? $tournament->correct($correction, $choice)
+     *         : $tournament->correct($correction);
+     *
+     * A new result can be given to a game that has one, and to a cancelled game that was played after all. With null and
+     * a reason, a game that wasn't played after all is cancelled.
+     *
+     * Moving the entrants decides the finished rounds after it again, one after the other. A game keeps its result while
+     * the same entrants play it, also if only their places in the group changed. A round in which a game loses its result,
+     * or gets a new one to play, isn't finished anymore, as after reopenRound(), and the rounds that couldn't start
+     * before it are open again with all their results gone. Withdrawals and replacements stay.
+     *
+     * @param Game|string $game   the game of a finished round, or its id
+     * @param null|Result $result what it should have been, null if the game wasn't played
+     * @param null|string $reason why the game wasn't played, only without a result
+     *
+     * @return Correction<TEntrant>
+     *
+     * @throws UnknownGameException
+     * @throws InvalidCorrectionException if the round of the game isn't finished, there's nothing to correct or the
+     *                                    reason is missing or given with a result
+     * @throws InvalidResultException     if the result doesn't fit the game
+     */
+    public function correction(Game|string $game, ?Result $result, ?string $reason = null) : Correction {
+        return new Corrections($this->state)->correction($game, $result, $reason);
+    }
+
+    /**
+     * Applies a correction made by correction() of this tournament. Afterwards, with the entrants moved, later rounds are
+     * as if the corrected result had been recorded from the start, as far as the same games were played. With the later
+     * rounds kept, only the table of the finished round is corrected, and differencesFromTables() says where entrants
+     * differ from it. Rankings by how far entrants got still go by what was played.
+     *
+     * @param Correction<Entrant> $correction
+     * @param null|LaterRounds    $laterRounds what happens to later rounds; only needed if they change, see
+     *                                         Correction::needsChoice()
+     *
+     * @return self<TEntrant> the corrected tournament, this one stays as it is
+     *
+     * @throws InvalidCorrectionException if the correction was made from another tournament, also the one before any
+     *                                    change, if a tie has to be settled first, if later rounds change and the choice
+     *                                    is missing, or if the entrants are to move but can't
+     */
+    #[NoDiscard]
+    public function correct(Correction $correction, ?LaterRounds $laterRounds = null) : self {
+        return self::of($correction->applyTo($this->state, $laterRounds));
+    }
+
+    /**
+     * The later groups whose entrants differ from what the tables say, after a correction that kept them as they were
+     * played. It's empty again once a later correction makes them agree, or the round is reopened and finished again.
+     *
+     * @return list<TableDifference<TEntrant>> in the order of the plan
+     */
+    public function differencesFromTables() : array {
+        return new Reselection($this->state)->differences();
     }
 
     /**

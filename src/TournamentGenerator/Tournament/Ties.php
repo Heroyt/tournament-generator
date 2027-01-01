@@ -51,11 +51,51 @@ final readonly class Ties
             $this->refuseSettling($group);
             $subject = sprintf('Group %s', Id::shown($group->id));
         }
+        $this->refuseReason($subject, $reason);
+        $round = null === $group ? $this->roundAcross($category, $entrants) : $this->state->plan->roundOf($group->id);
+
+        return $this->ordered($group, $round, $entrants, $reason);
+    }
+
+    /**
+     * An order by hand of entrants who are level after a finished round, as its results are now: part of a correction,
+     * see Correction::settle().
+     *
+     * @param array<Entrant|int|string> $entrants
+     */
+    public function orderInFinished(int $round, Group|int|string|null $group, array $entrants, string $reason) : State {
+        $subject = 'Across groups';
+        if (null !== $group) {
+            $group = $this->state->group($group);
+            $subject = sprintf('Group %s', Id::shown($group->id));
+            if ($this->state->plan->roundOf($group->id) !== $round) {
+                throw new InvalidSettlementException(
+                    sprintf(
+                        "%s isn't in %s, whose result is corrected: only its ties can be settled with the correction.",
+                        $subject,
+                        $this->state->plan->roundName($round),
+                    )
+                );
+            }
+        }
+        $this->refuseReason($subject, $reason);
+
+        return $this->ordered($group, $round, $entrants, $reason);
+    }
+
+    private function refuseReason(string $subject, string $reason) : void {
         $problem = Reason::problem($reason, 'an order by hand');
         if (null !== $problem) {
             throw new InvalidSettlementException("{$subject}: {$problem}");
         }
-        $round = null === $group ? $this->roundAcross($category, $entrants) : $this->state->plan->roundOf($group->id);
+    }
+
+    /**
+     * @param null|Group                $group    null for entrants of different groups of the round
+     * @param array<Entrant|int|string> $entrants
+     */
+    private function ordered(?Group $group, int $round, array $entrants, string $reason) : State {
+        $subject = null === $group ? 'Across groups' : sprintf('Group %s', Id::shown($group->id));
         $ids = null === $group ? $this->membersOfRound($round, $entrants) : $this->membersOf($group, $entrants);
         $chosen = array_map($this->state->plan->entrant(...), $ids);
         $tie = null === $group ? $this->tieAcrossToSettle($round, $chosen) : $this->tieToSettle($group, $chosen);
@@ -238,17 +278,7 @@ final readonly class Ties
     private function tiesAcross(int $round) : array {
         $ties = [];
         // In a finished round, those who left since were there when it was decided
-        $gone = null;
-        if (isset($this->state->finished[$round])) {
-            $gone = [];
-            foreach ($this->state->plan->rounds[$round]->groups as $group) {
-                foreach ($this->state->members($group->id) as $id) {
-                    if ($this->state->lineups->departures->hasLeftDuring($id, $round)) {
-                        $gone[spl_object_id($this->state->plan->entrant($id))] = true;
-                    }
-                }
-            }
-        }
+        $gone = $this->state->leftDuring($round);
         foreach ($this->state->plan->progressions->rulesAfter($round) as [, , $rule]) {
             if (!$rule instanceof BestAcross) {
                 continue;
@@ -321,7 +351,9 @@ final readonly class Ties
             }
         }
 
-        return self::members($known, $this->left($known), $entrants, sprintf('Group %s', Id::shown($group->id)));
+        $round = $this->state->plan->roundOf($group->id);
+
+        return self::members($known, $this->left($known, $round), $entrants, sprintf('Group %s', Id::shown($group->id)));
     }
 
     /**
@@ -341,7 +373,9 @@ final readonly class Ties
                         Id::shown($group->id),
                         Id::shown($id),
                         Id::shown($other->id),
-                        OrderByHand::howToOrderAcross($this->state->plan, $round),
+                        isset($this->state->finished[$round])
+                            ? 'with null in place of the group: settle(null, ...)'
+                            : OrderByHand::howToOrderAcross($this->state->plan, $round),
                     )
                 );
             }
@@ -356,7 +390,7 @@ final readonly class Ties
     private function membersOfRound(int $round, array $entrants) : array {
         $known = $this->knownInRound($round);
 
-        return self::members($known, $this->left($known), $entrants, ucfirst($this->state->plan->roundName($round)));
+        return self::members($known, $this->left($known, $round), $entrants, ucfirst($this->state->plan->roundName($round)));
     }
 
     /**
@@ -437,10 +471,14 @@ final readonly class Ties
     /**
      * @param list<int|string> $known
      *
-     * @return list<int|string> those among them who have left the tournament
+     * @return list<int|string> those among them who left the tournament while the round wasn't finished
      */
-    private function left(array $known) : array {
-        return array_values(array_filter($known, $this->state->lineups->departures->hasLeft(...)));
+    private function left(array $known, int $round) : array {
+        $departures = $this->state->lineups->departures;
+
+        return array_values(
+            array_filter($known, static fn (int|string $id) : bool => $departures->hasLeftDuring($id, $round))
+        );
     }
 
     /**
