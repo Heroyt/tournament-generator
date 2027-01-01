@@ -75,7 +75,7 @@ final readonly class RoundFinisher
         }
 
         try {
-            return new self($stopped)->moveOn($round);
+            return new self($stopped)->moveOn($round, array_column($open, 'id'));
         } catch (CannotFinishRoundException $e) {
             if (null === $e->tie || [] === $open) {
                 throw $e;
@@ -93,9 +93,12 @@ final readonly class RoundFinisher
     }
 
     /**
-     * Finishes a round that has no open games left, apart from deciding games that aren't needed.
+     * Finishes a round that has no open games left, apart from deciding games that aren't needed. Their changes stay
+     * in the list, so that reopening the round brings them back at their place in time.
+     *
+     * @param list<string> $cancelled ids of the games that were cancelled to finish it
      */
-    private function moveOn(int $round) : State {
+    private function moveOn(int $round, array $cancelled = []) : State {
         $plan = $this->state->plan;
         $tables = new TableBuilder($this->state);
         $finished = new Selection(
@@ -111,28 +114,57 @@ final readonly class RoundFinisher
         $done[$round] = $finished;
         $lineups = $plan->progressions->lineups($done);
         // A deciding game of the round that's still open was not needed. A cancelled one stays, as it was cancelled.
-        $unneeded = $left = [];
+        $removed = $left = [];
+        $previous = null;
         foreach ($this->state->games as $game) {
             if ($game->deciding && $this->state->isOpen($game) && $plan->roundOf($game->group) === $round) {
-                $unneeded[] = $game;
+                $removed[] = [$game, $previous];
             } else {
                 // The same game, now with those who moved on
                 $left[] = $lineups[$game->group] === $this->state->lineups->byGroup[$game->group]
                     ? $game
                     : new Game($game->id, $game->group, $plan->entrantsAt($lineups[$game->group], $game->spots), $game->spots);
             }
+            $previous = $game->id;
         }
+        $games = new Schedule($this->state)->afterRound($round, $done, $lineups, $left);
+        $done[$round] = $finished->withUndo($cancelled, $removed, self::moved($left, $games));
 
         return new State(
             $plan,
             $this->state->seed,
             new Lineups($plan, $lineups),
-            new Schedule($this->state)->afterRound($round, $done, $lineups, $left),
+            $games,
             $this->state->results,
             $done,
-            $this->state->changesWithout(...$unneeded),
+            $this->state->changes,
             $this->state->gameNumbers,
+            $this->state->taken,
         );
+    }
+
+    /**
+     * @param list<Game> $before the games in their order
+     * @param list<Game> $after  the same ones ordered again, with new ones among them
+     *
+     * @return list<string> the ids in the order they had, from the first to the last one that's somewhere else now
+     */
+    private static function moved(array $before, array $after) : array {
+        $old = array_column($before, 'id');
+        $kept = array_flip($old);
+        $new = array_values(
+            array_filter(array_column($after, 'id'), static fn (string $id) : bool => isset($kept[$id]))
+        );
+        $first = 0;
+        $end = count($old);
+        while ($first < $end && $old[$first] === $new[$first]) {
+            ++$first;
+        }
+        while ($end > $first && $old[$end - 1] === $new[$end - 1]) {
+            --$end;
+        }
+
+        return array_slice($old, $first, $end - $first);
     }
 
     /**
@@ -191,14 +223,12 @@ final readonly class RoundFinisher
         if ([] === $open) {
             return;
         }
-        $more = count($open) - 5;
 
         throw new CannotFinishRoundException(
             sprintf(
-                "%s can't be finished, these games are open: %s%s.",
+                "%s can't be finished, these games are open: %s.",
                 ucfirst($this->state->plan->roundName($round)),
-                Id::listed(array_map(static fn (Game $game) : string => $game->id, array_slice($open, 0, 5)), ', '),
-                $more > 0 ? " and {$more} more" : '',
+                Id::ofGames($open),
             ),
             openGames: $open,
         );

@@ -24,6 +24,8 @@ final readonly class SavedChanges
      * @param array<list<int|OpenSpot|string>> $lineups  who has each spot, by the id of the group
      * @param array<int,mixed>                 $finished by the index of each finished round
      * @param array<Game>                      $games    the saved ones, by id
+     * @param array<Game>                      $removed  deciding games that finishing a round removed, by id: the
+     *                                                   changes that added them stay
      * @param array<string,Result>             $results  by the id of the game
      *
      * @return array{list<Change>,array<Game>} the changes, and the games with what they say about them
@@ -35,6 +37,7 @@ final readonly class SavedChanges
         array $lineups,
         array $finished,
         array $games,
+        array $removed,
         array $results,
     ) : array {
         $changes = $orders = $added = [];
@@ -56,7 +59,7 @@ final readonly class SavedChanges
 
                 case AddedDecidingGame::KIND:
                     $entry->only('change', 'game');
-                    $game = self::game($entry, $games);
+                    $game = self::game($entry, $games + $removed);
                     if (!$game->deciding) {
                         throw $entry->invalid(sprintf("game %s isn't a deciding one.", Id::shown($game->id)), 'game');
                     }
@@ -104,7 +107,7 @@ final readonly class SavedChanges
             }
         }
 
-        foreach ($games as $game) {
+        foreach ($games + $removed as $game) {
             if ($game->deciding && !isset($added[$game->id])) {
                 throw $saved->invalid(
                     sprintf('game %s is a deciding one, but no change adds it.', Id::shown($game->id)),

@@ -577,7 +577,8 @@ final class SavingTest extends TestCase
 
     public function testRefusesMoreFinishedRoundsThanThePlanHas() : void {
         $state = Tournament::start(new Plan(new Round(new Group('A', ['red', 'blue'], new RoundRobin()))))->toState();
-        $state['finishedRounds'] = [['moved' => [], 'ties' => []], ['moved' => [], 'ties' => []]];
+        $round = ['moved' => [], 'ties' => [], 'cancelled' => [], 'removed' => [], 'order' => []];
+        $state['finishedRounds'] = [$round, $round];
 
         self::assertRefused($state, 'finishedRounds.1: the plan has only 1 rounds.');
     }

@@ -8,21 +8,44 @@ use TournamentGenerator\Progression\BestAcross;
 use TournamentGenerator\Progression\Rest;
 
 /**
- * What was decided when a round was finished: who moved on, and which ties the seeding decided.
+ * What was decided when a round was finished, who moved on and which ties the seeding decided, and what reopening the
+ * round needs to undo the rest: everything else follows from the results.
  *
  * @internal
  */
 final readonly class FinishedRound
 {
     /**
-     * @param list<list<int|string>>                        $moved who moved on, for each of the plan's rules of the round
-     * @param list<array{null|int|string,list<int|string>}> $ties  the group of level entrants, null if they're of
-     *                                                             different groups
+     * @param list<list<int|string>>                        $moved     who moved on, for each of the plan's rules of
+     *                                                                 the round
+     * @param list<array{null|int|string,list<int|string>}> $ties      the group of level entrants, null if they're of
+     *                                                                 different groups
+     * @param list<string>                                  $cancelled ids of the games that finishing the round
+     *                                                                 cancelled, as it was stopped
+     * @param list<array{Game,null|string}>                 $removed   the deciding games that weren't needed, each with
+     *                                                                 the id of the game it came after, null if it was
+     *                                                                 the first one; in the order they had
+     * @param null|list<string>                             $order     ids of games in the order they had before the
+     *                                                                 round was finished, those whose order that
+     *                                                                 changed; null if it isn't known, then reopening
+     *                                                                 orders them anew
      */
     public function __construct(
         public array $moved,
         public array $ties,
+        public array $cancelled = [],
+        public array $removed = [],
+        public ?array $order = [],
     ) {}
+
+    /**
+     * @param list<string>                  $cancelled
+     * @param list<array{Game,null|string}> $removed
+     * @param null|list<string>             $order
+     */
+    public function withUndo(array $cancelled, array $removed, ?array $order) : self {
+        return new self($this->moved, $this->ties, $cancelled, $removed, $order);
+    }
 
     /**
      * @param array<list<int|OpenSpot|string>> $lineups who has each spot after the round is finished
@@ -67,8 +90,14 @@ final readonly class FinishedRound
 
         return [
             ...(null === $category ? [] : ['category' => $category->id]),
-            'moved' => $moved,
-            'ties'  => array_map(static fn (array $tie) : array => ['group' => $tie[0], 'entrants' => $tie[1]], $this->ties),
+            'moved'     => $moved,
+            'ties'      => array_map(static fn (array $tie) : array => ['group' => $tie[0], 'entrants' => $tie[1]], $this->ties),
+            'cancelled' => $this->cancelled,
+            'removed'   => array_map(
+                static fn (array $removed) : array => ['game' => $removed[0]->toState(), 'after' => $removed[1]],
+                $this->removed,
+            ),
+            'order' => $this->order,
         ];
     }
 
@@ -79,7 +108,7 @@ final readonly class FinishedRound
      * @param array<int,self> $previous the rounds finished before, by their index
      */
     public static function fromState(SavedState $state, Plan $plan, int $round, array $previous) : self {
-        $state->only('moved', 'ties', ...([] === $plan->categories ? [] : ['category']));
+        $state->only('moved', 'ties', 'cancelled', 'removed', 'order', ...([] === $plan->categories ? [] : ['category']));
         $lineups = $plan->progressions->lineups($previous);
         $rules = $plan->progressions->rulesAfter($round);
         $entries = $state->maps('moved');
@@ -145,7 +174,46 @@ final readonly class FinishedRound
             throw $state->invalid($twice, 'moved');
         }
 
-        return $finished;
+        // Whether the games named here fit the others is checked once all of them are read
+        $order = $state->isNull('order') ? null : $state->strings('order');
+        if (null !== $order && count(array_unique($order)) < count($order)) {
+            throw $state->invalid('a game is there twice.', 'order');
+        }
+
+        return $finished->withUndo(
+            $state->strings('cancelled'),
+            self::removedFromState($state, $plan, $round, $lineups, $previous),
+            $order,
+        );
+    }
+
+    /**
+     * @param array<list<int|OpenSpot|string>> $lineups  who has each spot, by the id of the group
+     * @param array<int,self>                  $previous the rounds finished before, by their index
+     *
+     * @return list<array{Game,null|string}>
+     */
+    private static function removedFromState(
+        SavedState $state,
+        Plan $plan,
+        int $round,
+        array $lineups,
+        array $previous,
+    ) : array {
+        $removed = [];
+        foreach ($state->maps('removed') as $entry) {
+            $entry->only('game', 'after');
+            $game = Game::fromState($entry->map('game'), $plan, $lineups, $previous);
+            if (!$game->deciding || $plan->roundOf($game->group) !== $round) {
+                throw $entry->invalid(
+                    sprintf('only a deciding game of %s can have been removed here.', $plan->roundName($round)),
+                    'game',
+                );
+            }
+            $removed[] = [$game, $entry->isNull('after') ? null : $entry->string('after')];
+        }
+
+        return $removed;
     }
 
     /**

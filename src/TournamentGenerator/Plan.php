@@ -462,6 +462,30 @@ final class Plan
     }
 
     /**
+     * @internal
+     *
+     * @return array<int,true> by index: the rounds that can't start before the given one is finished, directly or
+     *                         through others
+     */
+    public function dependentRounds(int $round) : array {
+        if (!$this->parallelCategories) {
+            return array_fill($round + 1, count($this->rounds) - $round - 1, true);
+        }
+        $dependents = [];
+        // Each round comes after those it waits for
+        foreach ($this->progressions->waiting->order as $next) {
+            if (array_any(
+                $this->progressions->waiting->needs[$next],
+                static fn (int $need) : bool => $need === $round || isset($dependents[$need]),
+            )) {
+                $dependents[$next] = true;
+            }
+        }
+
+        return $dependents;
+    }
+
+    /**
      * One after the other, a category can't take entrants from one that's played after it.
      *
      * @internal

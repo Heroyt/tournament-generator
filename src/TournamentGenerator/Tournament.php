@@ -8,6 +8,7 @@ use NoDiscard;
 use Random\Randomizer;
 use TournamentGenerator\Exception\AmbiguousRoundException;
 use TournamentGenerator\Exception\CannotFinishRoundException;
+use TournamentGenerator\Exception\CannotReopenRoundException;
 use TournamentGenerator\Exception\InvalidCancellationException;
 use TournamentGenerator\Exception\InvalidPlanException;
 use TournamentGenerator\Exception\InvalidResultException;
@@ -21,6 +22,7 @@ use TournamentGenerator\Tournament\Cancellations;
 use TournamentGenerator\Tournament\Lineups;
 use TournamentGenerator\Tournament\Results;
 use TournamentGenerator\Tournament\RoundFinisher;
+use TournamentGenerator\Tournament\RoundReopener;
 use TournamentGenerator\Tournament\SavedTournament;
 use TournamentGenerator\Tournament\Schedule;
 use TournamentGenerator\Tournament\State;
@@ -31,6 +33,7 @@ use TournamentGenerator\Tournament\Ties;
  * A plan that has started.
  *
  * Its rounds are played one after the other: only the current one takes results, and finishing it moves entrants on.
+ * A round that was finished too early can be reopened.
  * A tie that no ranking rule could break is settled by deciding games or by an order by hand. A game that won't be
  * played is cancelled, and a round can be stopped with games still open.
  *
@@ -180,6 +183,44 @@ final readonly class Tournament
     #[NoDiscard]
     public function finishRound(Category|int|string|null $category = null, ?string $cancelOpenGames = null) : self {
         return self::of(new RoundFinisher($this->state)->finish($category, $cancelOpenGames));
+    }
+
+    /**
+     * The step back after a round was finished too early: everything is as it was before finishRound(), the round is
+     * current again, its results, cancelled games and orders by hand are there, the spots it filled are open and the
+     * games of the open groups it filled are gone. Games that finishing cancelled are open again, those cancelled
+     * before stay cancelled, and deciding games that finishing removed are back. Only rounds that couldn't start before
+     * it was finished are touched. Finishing it again with the same results gives the same tournament.
+     *
+     * If another category finished a round since, the games that weren't played are ordered anew instead of getting
+     * their old order back, by the plan's order of games. A state of version 1 doesn't say what finishing changed
+     * besides who moved on: a deciding game it removed stays gone, and the games are ordered anew if the categories run
+     * in parallel or open groups lose their games.
+     *
+     * Ids: a game keeps its id. Games of open groups are numbered by their pairing again, so one that was only there
+     * between finishing and reopening can come back under its id: it was never played, and with the same results it's
+     * the same game. With other results an open group can have another number of games. The numbers of deciding games
+     * are never used again for another game, but a number that a game of the pairing leaves free can be given to a
+     * deciding game added later.
+     *
+     * @param null|Category|int|string $category    whose last finished round to reopen. Without it, the round finished
+     *                                              last; it has to be named if categories run in parallel and several
+     *                                              have finished rounds
+     * @param bool                     $dropChanges drops what was done by hand in the rounds that couldn't start before
+     *                                              this one was finished: cancelled games, deciding games and orders
+     *                                              by hand. Without it, reopening is refused while there's any
+     *
+     * @return self<TEntrant> the tournament with the round reopened; this one stays as it is
+     *
+     * @throws AmbiguousRoundException    if several categories in parallel have finished rounds and none is named
+     * @throws CannotReopenRoundException if no round is finished, if a game of a round that couldn't start before has a
+     *                                    result, if such a round is finished, if something was done by hand in such a
+     *                                    round and may not be dropped, or if the tournament would get too many games
+     * @throws UnknownCategoryException
+     */
+    #[NoDiscard]
+    public function reopenRound(Category|int|string|null $category = null, bool $dropChanges = false) : self {
+        return self::of(new RoundReopener($this->state)->reopen($category, $dropChanges));
     }
 
     /**

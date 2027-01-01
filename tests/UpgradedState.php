@@ -16,6 +16,14 @@ final class UpgradedState
      */
     public static function of(array $state) : array {
         $state['version'] = 2;
+        if (is_array($state['finishedRounds'])) {
+            foreach ($state['finishedRounds'] as $i => $round) {
+                if (is_array($round)) {
+                    // What reopening a round needs and version 1 didn't know
+                    $state['finishedRounds'][$i] = [...$round, 'cancelled' => [], 'removed' => [], 'order' => null];
+                }
+            }
+        }
         $upgraded = [];
         foreach ($state as $key => $value) {
             if ('ordersByHand' === $key) {

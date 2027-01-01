@@ -367,7 +367,9 @@ final class CancellingTest extends TestCase
         $stopped = self::reload($tournament->finishRound(cancelOpenGames: 'Too late.'));
 
         self::assertNotContains('A-7', self::ids($stopped->games()));
-        self::assertNotContains('decidingGame', array_column(self::changes($stopped), 'change'));
+        // It was added by hand all the same, and reopening the round brings it back
+        self::assertContains('decidingGame', array_column(self::changes($stopped), 'change'));
+        self::assertContains('A-7', self::ids($stopped->reopenRound()->games()));
         self::assertSame(['red', 'gray'], self::playing($stopped->games('F')[0]));
     }
 

@@ -34,8 +34,24 @@ final readonly class Version1
     public static function toVersion2(array $state) : array {
         $state['version'] = 2;
         $state = self::each($state, 'categories', self::rounds(...));
+        $state = self::each($state, 'finishedRounds', self::finishedRound(...));
 
         return self::changes(self::rounds($state));
+    }
+
+    /**
+     * Version 1 didn't say what finishing a round changed besides who moved on. It couldn't cancel games, a deciding
+     * game it removed is gone, and the order the games had before isn't known.
+     *
+     * @param array<mixed> $round
+     *
+     * @return array<mixed>
+     */
+    private static function finishedRound(array $round, string $path) : array {
+        $round = self::add($round, 'cancelled', [], $path);
+        $round = self::add($round, 'removed', [], $path);
+
+        return self::add($round, 'order', null, $path);
     }
 
     /**

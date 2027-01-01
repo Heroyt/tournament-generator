@@ -134,10 +134,13 @@ final readonly class Ties
         $this->tieToSettle($group, array_map($this->state->plan->entrant(...), $ids));
 
         $lineup = $this->state->lineups->byGroup[$group->id];
-        // Without a number that was kept, no game of the group was ever removed
-        $number = 1 + ($this->state->gameNumbers[$group->id] ?? max(
-            [0, ...array_map(static fn (Game $game) : int => $game->number(), $this->state->games($group))],
-        ));
+        // Above every game there is and every deciding game there was: after a reopened round, games of the pairing
+        // can have larger numbers than the deciding ones, which they skipped
+        $number = 1 + max(
+            0,
+            $this->state->gameNumbers[$group->id] ?? 0,
+            ...array_map(static fn (Game $game) : int => $game->number(), $this->state->games($group)),
+        );
         if ($number > Limits::GAME_NUMBER) {
             throw new InvalidSettlementException(
                 sprintf(

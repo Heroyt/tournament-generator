@@ -88,6 +88,84 @@ final readonly class Schedule
             return $games;
         }
 
+        try {
+            return $this->arrangedAnew($done, $created, $games);
+        } catch (InvalidPlanException $e) {
+            throw new CannotFinishRoundException(
+                sprintf("%s can't be finished. %s", ucfirst($plan->roundName($finished)), $e->getMessage())
+            );
+        }
+    }
+
+    /**
+     * The games after a round was reopened, in the order they had before it was finished: those of them that are still
+     * behind the last played game. The deciding games that finishing removed come back after the game they were behind.
+     *
+     * @param null|list<string>             $order   ids in the order they had, null if it isn't known: then they're
+     *                                               ordered anew if finishing the round could have moved any
+     * @param list<array{Game,null|string}> $removed the removed deciding games, see FinishedRound
+     * @param array<int,FinishedRound>      $done    the rounds that are still finished
+     * @param list<Game>                    $games   those that are left, with who plays in them by now
+     * @param bool                          $dropped whether games of open groups are gone
+     *
+     * @return list<Game>
+     *
+     * @throws InvalidPlanException if a tournament can't have so many games
+     */
+    public function afterReopening(?array $order, array $removed, array $done, array $games, bool $dropped) : array {
+        if (null === $order) {
+            array_push($games, ...array_column($removed, 0));
+            if ($this->state->plan->parallelCategories || $dropped) {
+                return $this->arrangedAnew($done, [], $games);
+            }
+        } else {
+            $games = $this->inOrder($order, $games);
+            foreach ($removed as [$game, $after]) {
+                $previous = null === $after
+                    ? -1
+                    : array_find_key($games, static fn (Game $other) : bool => $other->id === $after);
+                // The game before it can be a deciding one that was removed by hand since
+                array_splice($games, null === $previous ? $this->placeToAdd($done, $games) : $previous + 1, 0, [$game]);
+            }
+        }
+        Limits::refuseTooMany($games);
+
+        return $games;
+    }
+
+    /**
+     * @param list<string> $order ids of games
+     * @param list<Game>   $games
+     *
+     * @return list<Game> the games, those behind the last played one that the order names swapped among themselves to
+     *                    be in it
+     */
+    private function inOrder(array $order, array $games) : array {
+        $rank = array_flip($order);
+        $places = $named = [];
+        for ($place = $this->afterLastPlayed($games); $place < count($games); ++$place) {
+            if (isset($rank[$games[$place]->id])) {
+                $places[] = $place;
+                $named[$rank[$games[$place]->id]] = $games[$place];
+            }
+        }
+        ksort($named);
+
+        return array_values(array_replace($games, array_combine($places, $named)));
+    }
+
+    /**
+     * @param array<int,FinishedRound> $done    all finished rounds
+     * @param array<list<Game>>        $created the games that are new, by the id of their group
+     * @param list<Game>               $games   those there are already
+     *
+     * @return list<Game> all of them, what comes after the last played game ordered again: first the games of all current
+     *                    rounds together, then those of the rounds after them
+     *
+     * @throws InvalidPlanException if a tournament can't have so many games
+     */
+    private function arrangedAnew(array $done, array $created, array $games) : array {
+        $plan = $this->state->plan;
         $from = $this->afterLastPlayed($games);
         $depths = $plan->depths($done);
         $own = $deciding = $sides = $cancelled = [];
@@ -127,14 +205,7 @@ final readonly class Schedule
             $ordered[] = $game;
         }
         array_push($ordered, ...array_values($cancelled));
-
-        try {
-            Limits::refuseTooMany($ordered);
-        } catch (InvalidPlanException $e) {
-            throw new CannotFinishRoundException(
-                sprintf("%s can't be finished. %s", ucfirst($plan->roundName($finished)), $e->getMessage())
-            );
-        }
+        Limits::refuseTooMany($ordered);
 
         return $ordered;
     }
@@ -145,17 +216,27 @@ final readonly class Schedule
      * @throws InvalidPlanException if a tournament can't have so many games
      */
     public function adding(Game $game) : array {
-        $plan = $this->state->plan;
         $games = $this->state->games;
-        $played = $this->afterLastPlayed($games);
-        $after = array_find_key(
-            $games,
-            fn (Game $other, int $i) : bool => $i >= $played && !$this->state->hasStarted($plan->roundOf($other->group)),
-        );
-        array_splice($games, $after ?? count($games), 0, [$game]);
+        array_splice($games, $this->placeToAdd($this->state->finished, $games), 0, [$game]);
         Limits::refuseTooMany($games);
 
         return $games;
+    }
+
+    /**
+     * @param array<int,FinishedRound> $done  the finished rounds
+     * @param list<Game>               $games
+     *
+     * @return int where another game of a current round goes: after those, but not before a played one
+     */
+    private function placeToAdd(array $done, array $games) : int {
+        $plan = $this->state->plan;
+        $played = $this->afterLastPlayed($games);
+
+        return array_find_key(
+            $games,
+            static fn (Game $other, int $i) : bool => $i >= $played && !$plan->hasStarted($plan->roundOf($other->group), $done),
+        ) ?? count($games);
     }
 
     /**
@@ -257,7 +338,9 @@ final readonly class Schedule
         }
 
         try {
-            return self::gamesOf($this->state->plan, $group, $lineup, $this->state->seed);
+            $taken = $this->state->taken[$group->id] ?? [];
+
+            return self::gamesOf($this->state->plan, $group, $lineup, $this->state->seed, $taken);
         } catch (InvalidPlanException $e) {
             throw new CannotFinishRoundException(
                 sprintf(
@@ -274,10 +357,11 @@ final readonly class Schedule
 
     /**
      * @param list<int|OpenSpot|string> $lineup who has each spot of the group
+     * @param list<int>                 $taken  numbers that no game gets
      *
      * @return list<Game>
      */
-    private static function gamesOf(Plan $plan, Group $group, array $lineup, int $seed) : array {
+    private static function gamesOf(Plan $plan, Group $group, array $lineup, int $seed, array $taken = []) : array {
         $count = count($lineup);
         // Every group has chance of its own, so another group in the plan changes nothing here
         $randomizer = new Randomizer(new Xoshiro256StarStar(hash('sha256', "{$seed} {$group->id}", binary: true)));
@@ -293,9 +377,13 @@ final readonly class Schedule
         }
 
         $games = [];
+        $number = 0;
         foreach ($meetings as $spots) {
+            do {
+                ++$number;
+            } while (in_array($number, $taken, true));
             // The pairing can be the application's own
-            $games[] = Game::at($plan, $group, $lineup, $group->id . '-' . (count($games) + 1), $spots) ?? throw new InvalidPlanException(
+            $games[] = Game::at($plan, $group, $lineup, "{$group->id}-{$number}", $spots) ?? throw new InvalidPlanException(
                 sprintf(
                     'Group %s: its pairing made a game of the spots [%s], but a game needs two or more different spots from 0 to %d.',
                     Id::shown($group->id),

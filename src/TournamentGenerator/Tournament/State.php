@@ -34,8 +34,11 @@ final readonly class State
      * @param array<string,Result>     $results     by the id of the game, only of played games
      * @param array<int,FinishedRound> $finished    by the index of the round, in the order they were finished
      * @param list<Change>             $changes     what was done by hand and still applies, in the order of time
-     * @param array<int>               $gameNumbers the highest number a game ever had, by the id of the group, only of
-     *                                              groups that had a deciding game
+     * @param array<int>               $gameNumbers the highest number a deciding game ever had, by the id of the group,
+     *                                              only of groups that had one
+     * @param array<list<int>>         $taken       by the id of the group: numbers that no game of the pairing gets,
+     *                                              because deciding games had them before a round was reopened; only of
+     *                                              open groups, see Tournament::reopenRound()
      */
     public function __construct(
         public Plan $plan,
@@ -46,6 +49,7 @@ final readonly class State
         public array $finished = [],
         public array $changes = [],
         public array $gameNumbers = [],
+        public array $taken = [],
     ) {
         $this->current = $plan->currentRounds($finished);
         $this->orders = array_values(
@@ -76,6 +80,7 @@ final readonly class State
             $this->finished,
             $changes ?? $this->changes,
             $gameNumbers ?? $this->gameNumbers,
+            $this->taken,
         );
     }
 
