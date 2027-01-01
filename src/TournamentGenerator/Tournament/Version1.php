@@ -74,7 +74,7 @@ final readonly class Version1
         foreach (is_array($games) ? $games : [] as $game) {
             // A game that isn't shaped as expected is refused before the changes are read
             if (is_array($game) && true === ($game['deciding'] ?? null)) {
-                $changes[] = ['change' => AddedDecidingGame::KIND, 'game' => $game['id'] ?? null];
+                $changes[] = ['change' => AddedDecidingGameEntry::KIND, 'game' => $game['id'] ?? null];
             }
         }
         foreach ($orders as $i => $order) {

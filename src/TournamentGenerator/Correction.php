@@ -5,9 +5,13 @@ declare(strict_types=1);
 namespace TournamentGenerator;
 
 use NoDiscard;
+use Throwable;
+use TournamentGenerator\Exception\CannotFinishRoundException;
 use TournamentGenerator\Exception\CorrectionRefusal;
 use TournamentGenerator\Exception\InvalidCorrectionException;
+use TournamentGenerator\Exception\InvalidLineupChangeException;
 use TournamentGenerator\Exception\InvalidSettlementException;
+use TournamentGenerator\Tournament\CorrectionEntry;
 use TournamentGenerator\Tournament\Corrections;
 use TournamentGenerator\Tournament\SavedTournament;
 use TournamentGenerator\Tournament\State;
@@ -37,7 +41,7 @@ final readonly class Correction
      * @param null|Result                                                         $result           the result as the game would have it, null if it wasn't played
      * @param null|string                                                         $reason           why it wasn't played
      * @param null|Tie                                                            $tie              a tie that the corrected result makes and that decides who moves on
-     * @param null|string                                                         $cannotMove       why the entrants can't move as the corrected table says
+     * @param null|CannotFinishRoundException|InvalidLineupChangeException        $cannotMove       why the entrants can't move as the corrected table says: its refusal and ids
      * @param list<SpotChange<TEntrant>>                                          $spotChanges      who would move into which spot of later groups instead of whom
      * @param list<Game<TEntrant>>                                                $lostResults      the played games that would lose their results
      * @param list<Round>                                                         $unfinishedRounds finished rounds that wouldn't be finished anymore
@@ -58,7 +62,7 @@ final readonly class Correction
         public ?Result $result,
         public ?string $reason,
         public ?Tie $tie,
-        public ?string $cannotMove,
+        public CannotFinishRoundException|InvalidLineupChangeException|null $cannotMove,
         public array $spotChanges,
         public array $lostResults,
         public array $unfinishedRounds,
@@ -141,14 +145,12 @@ final readonly class Correction
                 ),
             );
         }
-        if (LaterRounds::Keep === $laterRounds) {
-            return $this->kept;
-        }
         if (null !== $this->cannotMove && LaterRounds::MoveEntrants === $laterRounds) {
             throw $this->refused(
                 CorrectionRefusal::CannotMove,
-                "Correcting game {$name}: the entrants can't move. {$this->cannotMove} Only keeping the later rounds is "
-                . 'possible, LaterRounds::Keep.',
+                "Correcting game {$name}: the entrants can't move. {$this->cannotMove->getMessage()} Only keeping the later "
+                . 'rounds is possible, LaterRounds::Keep.',
+                $this->cannotMove,
             );
         }
         if (null === $laterRounds && $this->changesLaterRounds) {
@@ -156,14 +158,36 @@ final readonly class Correction
                 CorrectionRefusal::ChoiceNeeded,
                 "Correcting game {$name} changes later rounds: say whether the entrants move, LaterRounds::MoveEntrants, "
                 . 'or the later rounds stay as they were played, LaterRounds::Keep.'
-                . (null === $this->cannotMove ? '' : " The entrants can't move: {$this->cannotMove}"),
+                . (null === $this->cannotMove ? '' : " The entrants can't move: {$this->cannotMove->getMessage()}"),
+                $this->cannotMove,
             );
         }
 
-        return $this->moved ?? $this->kept;
+        $corrected = LaterRounds::Keep === $laterRounds ? $this->kept : $this->moved ?? $this->kept;
+
+        // What was chosen only says something if there was something to choose
+        return null === $laterRounds || !$this->changesLaterRounds ? $corrected : self::choosing($corrected, $laterRounds);
     }
 
-    private function refused(CorrectionRefusal $refusal, string $message) : InvalidCorrectionException {
-        return new InvalidCorrectionException($message, $refusal, $this->game, $this->tie);
+    /**
+     * @return State the corrected one, whose entry for this correction says what was chosen
+     */
+    private static function choosing(State $corrected, LaterRounds $laterRounds) : State {
+        $changes = $corrected->changes;
+        // The last correction is this one
+        for ($i = count($changes) - 1; $i >= 0; --$i) {
+            $entry = $changes[$i];
+            if ($entry instanceof CorrectionEntry) {
+                array_splice($changes, $i, 1, [$entry->choosing($laterRounds)]);
+
+                break;
+            }
+        }
+
+        return $corrected->with(changes: $changes);
+    }
+
+    private function refused(CorrectionRefusal $refusal, string $message, ?Throwable $cause = null) : InvalidCorrectionException {
+        return new InvalidCorrectionException($message, $refusal, $this->game, $this->tie, $cause);
     }
 }

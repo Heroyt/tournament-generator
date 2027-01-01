@@ -61,7 +61,7 @@ final class LateEntrantTest extends TestCase
             // Games of three grow fast, so fewer newcomers there
             foreach (2 === $perGame ? [101, 102, 103] : [101, 102] as $newcomer) {
                 $tournament = self::playSome($tournament, $random);
-                $joined = self::reload($tournament->addEntrant('A', $newcomer));
+                $joined = self::reload($tournament->addLateEntrant('A', $newcomer));
                 self::assertNothingLost($tournament, $joined);
 
                 $expected = [];
@@ -91,7 +91,7 @@ final class LateEntrantTest extends TestCase
     }
 
     public function testTheNewcomerIsTheWeakestSeed() : void {
-        $joined = self::group(new RoundRobin(), 4)->addEntrant('A', 'new');
+        $joined = self::group(new RoundRobin(), 4)->addLateEntrant('A', 'new');
 
         self::assertSame([1, 2, 3, 4, 'new'], self::names(array_map(static fn ($row) => $row->entrant, $joined->table('A')->rows)));
     }
@@ -103,7 +103,7 @@ final class LateEntrantTest extends TestCase
                 foreach (array_slice($tournament->games(), 0, $part * intdiv(count($tournament->games()), 4)) as $game) {
                     $tournament = self::record($tournament, $game->id);
                 }
-                $joined = self::reload($tournament->addEntrant('A', 'new'));
+                $joined = self::reload($tournament->addLateEntrant('A', 'new'));
 
                 self::assertSame(0, self::inARow($joined, 2), "{$count} entrants, after {$part} quarters");
                 // The played games are still the first ones
@@ -117,9 +117,9 @@ final class LateEntrantTest extends TestCase
 
     public function testNobodyPlaysThreeInARowWhereThatCanBeAvoided() : void {
         for ($count = 5; $count <= 12; ++$count) {
-            $joined = self::group(new RoundRobin(), $count, $count)->addEntrant('A', 'new');
+            $joined = self::group(new RoundRobin(), $count, $count)->addLateEntrant('A', 'new');
             self::assertSame(0, self::inARow($joined, 3), "{$count} entrants");
-            self::assertSame(0, self::inARow($joined->addEntrant('A', 'newer'), 3), "{$count} entrants, the second one");
+            self::assertSame(0, self::inARow($joined->addLateEntrant('A', 'newer'), 3), "{$count} entrants, the second one");
         }
     }
 
@@ -133,7 +133,7 @@ final class LateEntrantTest extends TestCase
             ->addGame('A', [1, 2])
             ->moveGame($moved, $tournament->games()[1]->id)
         ;
-        $joined = self::reload($tournament->addEntrant('A', 'new'));
+        $joined = self::reload($tournament->addLateEntrant('A', 'new'));
 
         self::assertNothingLost($tournament, $joined);
         self::assertSame(
@@ -152,7 +152,7 @@ final class LateEntrantTest extends TestCase
 
     public function testWithGamesPerEntrantTheNewcomerGetsThatManyAndSomeOthersOneMore() : void {
         $tournament = self::group(new GamesPerEntrant(3), 6);
-        $joined = self::reload($tournament->addEntrant('A', 'x'));
+        $joined = self::reload($tournament->addLateEntrant('A', 'x'));
 
         self::assertNothingLost($tournament, $joined);
         self::assertSame(3, self::gamesOf($joined, 'x'));
@@ -162,7 +162,7 @@ final class LateEntrantTest extends TestCase
         self::assertSame(self::sorted(self::opponents($joined, 'x')), self::sorted(self::names($joined->playingMore('A'))));
 
         // The next one is played against those who have only three
-        $again = self::reload($joined->addEntrant('A', 'y'));
+        $again = self::reload($joined->addLateEntrant('A', 'y'));
         self::assertSame(3, self::gamesOf($again, 'y'));
         self::assertSame([], $again->playingFewer('A'));
         self::assertNotContains('x', self::opponents($again, 'y'), 'x has 3 games too, but so have enough others');
@@ -177,7 +177,7 @@ final class LateEntrantTest extends TestCase
         $tournament = self::group(new GamesPerEntrant(3), 5);
         $fewer = self::names($tournament->playingFewer('A'));
         self::assertCount(1, $fewer);
-        $joined = self::reload($tournament->addEntrant('A', 'x'));
+        $joined = self::reload($tournament->addLateEntrant('A', 'x'));
 
         self::assertContains($fewer[0], self::opponents($joined, 'x'));
         self::assertSame([], $joined->playingFewer('A'));
@@ -187,11 +187,11 @@ final class LateEntrantTest extends TestCase
 
     public function testNoPairMeetsTwiceWhileThereAreOthers() : void {
         $tournament = self::group(new GamesPerEntrant(5), 6);
-        $joined = $tournament->addEntrant('A', 'x');
+        $joined = $tournament->addLateEntrant('A', 'x');
         self::assertCount(5, array_unique(self::opponents($joined, 'x')));
 
         // Four others, five games: one of them is met twice, the others once
-        $joined = self::group(new GamesPerEntrant(5), 4)->addEntrant('A', 'x');
+        $joined = self::group(new GamesPerEntrant(5), 4)->addLateEntrant('A', 'x');
         $met = array_count_values(self::opponents($joined, 'x'));
         sort($met);
         self::assertSame([1, 1, 1, 2], $met);
@@ -216,7 +216,7 @@ final class LateEntrantTest extends TestCase
                 $entrants = range(1, $count);
                 foreach (['x', 'y', 'z'] as $newcomer) {
                     $tournament = self::playSome($tournament, $random);
-                    $joined = self::reload($tournament->addEntrant('A', $newcomer));
+                    $joined = self::reload($tournament->addLateEntrant('A', $newcomer));
                     self::assertNothingLost($tournament, $joined);
                     // Those with the fewest games are the opponents
                     $opponents = array_values(array_unique(self::opponents($joined, $newcomer)));
@@ -247,7 +247,7 @@ final class LateEntrantTest extends TestCase
     public function testAStrictGroupTakesSomebodyOnlyIfItWorksOutExactly() : void {
         $tournament = self::group(new GamesPerEntrant(2, strict: true), 4);
 
-        $refused = self::refused($tournament, static fn (Tournament $t) => $t->addEntrant('A', 'x'));
+        $refused = self::refused($tournament, static fn (Tournament $t) => $t->addLateEntrant('A', 'x'));
         self::assertSame(LineupRefusal::Pairing, $refused->refusal);
         self::assertSame('A', $refused->group);
         self::assertSame(['x'], $refused->entrants);
@@ -256,7 +256,7 @@ final class LateEntrantTest extends TestCase
         self::assertStringContainsString('strict', $refused->getMessage());
 
         // With a game less for two of them, the newcomer takes their places
-        $joined = self::reload($tournament->cancelGame($tournament->games()[0], 'No time.')->addEntrant('A', 'x'));
+        $joined = self::reload($tournament->cancelGame($tournament->games()[0], 'No time.')->addLateEntrant('A', 'x'));
         self::assertSame(self::sorted(self::entrants($tournament->games()[0])), self::sorted(self::opponents($joined, 'x')));
         self::assertSame([], $joined->playingFewer('A'));
         self::assertSame([], $joined->playingMore('A'));
@@ -265,7 +265,7 @@ final class LateEntrantTest extends TestCase
     public function testAPairingOfTheApplicationHasToSayThatItCanBeJoined() : void {
         $tournament = self::start(new Plan(new Round(new Group('A', [1, 2, 3], new FixedPairing([[0, 1], [1, 2]])))));
 
-        $refused = self::refused($tournament, static fn (Tournament $t) => $t->addEntrant('A', 4));
+        $refused = self::refused($tournament, static fn (Tournament $t) => $t->addLateEntrant('A', 4));
         self::assertSame(LineupRefusal::NotJoinable, $refused->refusal);
         self::assertStringContainsString(JoinablePairing::class, $refused->getMessage());
         self::assertStringContainsString(FixedPairing::class, $refused->getMessage());
@@ -273,7 +273,7 @@ final class LateEntrantTest extends TestCase
 
     public function testAPairingOfTheApplicationSaysWhichGamesAreNew() : void {
         $tournament = self::start(new Plan(new Round(new Group('A', [1, 2, 3], new ChainPairing()))));
-        $joined = $tournament->addEntrant('A', 4);
+        $joined = $tournament->addLateEntrant('A', 4);
 
         self::assertNothingLost($tournament, $joined);
         self::assertSame([[3, 4]], array_map(self::entrants(...), self::newGames($tournament, $joined)));
@@ -284,7 +284,7 @@ final class LateEntrantTest extends TestCase
     public function testEveryNewGameOfAnOwnPairingHasTheNewcomer() : void {
         $tournament = self::start(new Plan(new Round(new Group('A', [1, 2, 3], new ChainPairing(forgetful: true)))));
 
-        $refused = self::refused($tournament, static fn (Tournament $t) => $t->addEntrant('A', 4));
+        $refused = self::refused($tournament, static fn (Tournament $t) => $t->addLateEntrant('A', 4));
         self::assertSame(LineupRefusal::Pairing, $refused->refusal);
         self::assertStringContainsString('that of the one who joins', $refused->getMessage());
     }
@@ -295,20 +295,20 @@ final class LateEntrantTest extends TestCase
             new Group('B', [4, 5], new RoundRobin()),
         )));
 
-        $same = self::refused($tournament, static fn (Tournament $t) => $t->addEntrant('A', 2));
+        $same = self::refused($tournament, static fn (Tournament $t) => $t->addLateEntrant('A', 2));
         self::assertSame(LineupRefusal::AlreadyInRound, $same->refusal);
         self::assertSame('A', $same->otherGroup);
         self::assertStringContainsString("Group 'A' already has the entrant 2.", $same->getMessage());
 
         // 5 and "5" are the same entrant
-        $other = self::refused($tournament, static fn (Tournament $t) => $t->addEntrant('A', '5'));
+        $other = self::refused($tournament, static fn (Tournament $t) => $t->addLateEntrant('A', '5'));
         self::assertSame(LineupRefusal::AlreadyInRound, $other->refusal);
         self::assertSame('B', $other->otherGroup);
         self::assertSame([5], $other->entrants);
         self::assertStringContainsString('group \'B\'', $other->getMessage());
 
-        $joined = $tournament->addEntrant('B', 6);
-        self::assertSame(LineupRefusal::AlreadyInRound, self::refused($joined, static fn (Tournament $t) => $t->addEntrant('A', 6))->refusal);
+        $joined = $tournament->addLateEntrant('B', 6);
+        self::assertSame(LineupRefusal::AlreadyInRound, self::refused($joined, static fn (Tournament $t) => $t->addLateEntrant('A', 6))->refusal);
     }
 
     public function testOnlyGroupsOfCurrentRoundsCanBeJoined() : void {
@@ -316,16 +316,16 @@ final class LateEntrantTest extends TestCase
         $final = new Group('F', [new Best(2, $a)], new RoundRobin());
         $tournament = self::start(new Plan(new Category('all', new Round($a), new Round($final))));
 
-        $later = self::refused($tournament, static fn (Tournament $t) => $t->addEntrant('F', 4));
+        $later = self::refused($tournament, static fn (Tournament $t) => $t->addLateEntrant('F', 4));
         self::assertSame(LineupRefusal::RoundNotStarted, $later->refusal);
         self::assertStringContainsString('only join or leave groups of rounds that are being played', $later->getMessage());
 
         $finished = self::playAll($tournament)->finishRound();
-        $over = self::refused($finished, static fn (Tournament $t) => $t->addEntrant('A', 4));
+        $over = self::refused($finished, static fn (Tournament $t) => $t->addLateEntrant('A', 4));
         self::assertSame(LineupRefusal::RoundFinished, $over->refusal);
 
         $this->expectException(UnknownGroupException::class);
-        $tournament->addEntrant('all', 4)->toState();
+        $tournament->addLateEntrant('all', 4)->toState();
     }
 
     public function testWhoDidNotMoveOnCanJoinALaterRoundAndIsCountedOnce() : void {
@@ -335,7 +335,7 @@ final class LateEntrantTest extends TestCase
         $tournament = self::playAll(self::start(new Plan(new Round($a), new Round($final, $others))))->finishRound();
         $lucky = array_values(array_diff(['ann', 'bob', 'cid'], self::names(array_map(static fn ($row) => $row->entrant, $tournament->table('F')->rows))));
 
-        $joined = self::reload($tournament->addEntrant('C', $lucky[0]));
+        $joined = self::reload($tournament->addLateEntrant('C', $lucky[0]));
         self::assertSame(
             [$lucky[0]],
             array_values(array_intersect(['ann', 'bob', 'cid'], self::names(array_map(static fn ($row) => $row->entrant, $joined->table('C')->rows)))),
@@ -358,7 +358,7 @@ final class LateEntrantTest extends TestCase
         }
         $reopened = self::reload($joined->reopenRound(dropChanges: true));
         self::assertSame(['C-1'], self::ids($reopened->games('C')));
-        $again = $reopened->finishRound()->addEntrant('C', $lucky[0]);
+        $again = $reopened->finishRound()->addLateEntrant('C', $lucky[0]);
         self::assertSame(['C-1', 'C-4', 'C-5'], self::sorted(self::ids($again->games('C'))));
     }
 
@@ -368,7 +368,7 @@ final class LateEntrantTest extends TestCase
         $final = new Group('F', ['cid', new Best(1, $b)], new RoundRobin());
         $tournament = self::playAll(self::start(new Plan(new Round($a), new Round($b), new Round($final))))->finishRound();
 
-        $refused = self::refused($tournament, static fn (Tournament $t) => $t->addEntrant('B', 'cid'));
+        $refused = self::refused($tournament, static fn (Tournament $t) => $t->addLateEntrant('B', 'cid'));
         self::assertSame(LineupRefusal::InLaterRound, $refused->refusal);
         self::assertSame('F', $refused->otherGroup);
         self::assertSame('B', $refused->group);
@@ -377,7 +377,7 @@ final class LateEntrantTest extends TestCase
 
     public function testARestOfTheNextRoundTakesOneMore() : void {
         $tournament = self::start(self::restPlan(new RoundRobin()));
-        $joined = self::reload($tournament->addEntrant('A', 'x'));
+        $joined = self::reload($tournament->addLateEntrant('A', 'x'));
 
         self::assertSame(self::ids($tournament->games('W')), self::ids($joined->games('W')));
         // The five of the rest play each other once, the six games of four stay as they were
@@ -392,7 +392,7 @@ final class LateEntrantTest extends TestCase
         self::assertInstanceOf(OpenSpot::class, $joined->games('L')[0]->entrants[0]);
         self::assertSame(0, self::inARow($joined, 3));
 
-        $second = $joined->addEntrant('B', 'y');
+        $second = $joined->addLateEntrant('B', 'y');
         self::assertCount(15, $second->games('L'));
 
         $next = self::reload(self::playAll($second)->finishRound());
@@ -403,7 +403,7 @@ final class LateEntrantTest extends TestCase
 
     public function testRemovingTheNewcomerTakesThePlaceOfTheRestBack() : void {
         $tournament = self::start(self::restPlan(new RoundRobin()));
-        $removed = self::reload($tournament->addEntrant('A', 'x')->removeLateEntrant('A', 'x'));
+        $removed = self::reload($tournament->addLateEntrant('A', 'x')->removeLateEntrant('A', 'x'));
 
         self::assertEquals($tournament->games(), $removed->games());
         self::assertSame(LineupRefusal::NotLateEntrant, self::refused($removed, static fn (Tournament $t) => $t->removeLateEntrant('A', 'x'))->refusal);
@@ -414,7 +414,7 @@ final class LateEntrantTest extends TestCase
         $b = new Group('B', [new Rest($a)], new RoundRobin());
         $c = new Group('C', [new Rest($b), 'fixed'], new RoundRobin());
         $tournament = self::start(new Plan(new Round($a), new Round($b), new Round($c)));
-        $joined = self::reload($tournament->addEntrant('A', 4));
+        $joined = self::reload($tournament->addLateEntrant('A', 4));
 
         self::assertCount(6, $joined->games('B'));
         // The fixed entrant is behind the rest, its games are still between the same
@@ -435,7 +435,7 @@ final class LateEntrantTest extends TestCase
         foreach ([new GamesPerEntrant(3, strict: true), new GamesPerEntrant(1)] as $pairing) {
             $tournament = self::start(self::restPlan($pairing));
 
-            $refused = self::refused($tournament, static fn (Tournament $t) => $t->addEntrant('A', 'x'));
+            $refused = self::refused($tournament, static fn (Tournament $t) => $t->addLateEntrant('A', 'x'));
             self::assertSame(LineupRefusal::Pairing, $refused->refusal);
             self::assertSame('L', $refused->otherGroup);
             self::assertSame('A', $refused->group);
@@ -444,7 +444,7 @@ final class LateEntrantTest extends TestCase
     }
 
     public function testRulesByRankMoveAsManyAsBefore() : void {
-        $tournament = self::start(self::restPlan(new RoundRobin()))->addEntrant('A', 'x');
+        $tournament = self::start(self::restPlan(new RoundRobin()))->addLateEntrant('A', 'x');
         $next = self::playAll($tournament)->finishRound();
 
         self::assertCount(4, $next->table('W')->rows);
@@ -458,25 +458,25 @@ final class LateEntrantTest extends TestCase
         // Only one met the condition, so there's no game
         self::assertSame([], $tournament->games('O'));
 
-        $joined = self::reload($tournament->addEntrant('O', 'x'));
+        $joined = self::reload($tournament->addLateEntrant('O', 'x'));
         self::assertSame(['O-1'], self::ids($joined->games('O')));
         self::assertSame(['O-1'], self::ids($joined->playableGames('O')));
 
         // Removing the newcomer takes the game, whose number isn't used again
         $removed = self::reload($joined->removeLateEntrant('O', 'x'));
         self::assertSame([], $removed->games('O'));
-        self::assertSame(['O-2'], self::ids($removed->addEntrant('O', 'x')->games('O')));
+        self::assertSame(['O-2'], self::ids($removed->addLateEntrant('O', 'x')->games('O')));
 
         // Reopening drops the newcomer with the games of the group, and no game gets the number again
         $reopened = self::reload($joined->reopenRound(dropChanges: true));
         self::assertSame([], $reopened->games('O'));
-        self::assertSame(['O-2'], self::ids($reopened->finishRound()->addEntrant('O', 'x')->games('O')));
+        self::assertSame(['O-2'], self::ids($reopened->finishRound()->addLateEntrant('O', 'x')->games('O')));
     }
 
     public function testRemovingTheNewcomerPutsTheGamesBack() : void {
         $tournament = self::group(new RoundRobin(), 4);
         $tournament = self::record($tournament, $tournament->games()[0]->id);
-        $joined = $tournament->addEntrant('A', 'x');
+        $joined = $tournament->addLateEntrant('A', 'x');
         $game = self::newGames($tournament, $joined)[0];
         $other = self::newGames($tournament, $joined)[1];
         $changed = $joined->cancelGame($game, 'Late.')->moveGame($other);
@@ -486,11 +486,11 @@ final class LateEntrantTest extends TestCase
         self::assertSame([], self::listed($removed, 'changes'));
         self::assertEquals($tournament->result($tournament->games()[0]), $removed->result($removed->games()[0]->id));
         // Ids of the newcomer's games are never used again
-        self::assertSame(['A-11', 'A-12', 'A-13', 'A-14'], self::sorted(self::ids(self::newGames($tournament, $removed->addEntrant('A', 'x')))));
+        self::assertSame(['A-11', 'A-12', 'A-13', 'A-14'], self::sorted(self::ids(self::newGames($tournament, $removed->addLateEntrant('A', 'x')))));
     }
 
     public function testOnlyTheLastOneWithoutResultsAndChangesCanBeRemoved() : void {
-        $tournament = self::group(new RoundRobin(), 3)->addEntrant('A', 'x')->addEntrant('A', 'y');
+        $tournament = self::group(new RoundRobin(), 3)->addLateEntrant('A', 'x')->addLateEntrant('A', 'y');
 
         $first = self::refused($tournament, static fn (Tournament $t) => $t->removeLateEntrant('A', 'x'));
         self::assertSame(LineupRefusal::JoinedSince, $first->refusal);
@@ -515,7 +515,7 @@ final class LateEntrantTest extends TestCase
     }
 
     public function testRemovingTheNewcomerDropsOrdersByHandOfIt() : void {
-        $tournament = self::group(new RoundRobin(), 2)->addEntrant('A', 'x');
+        $tournament = self::group(new RoundRobin(), 2)->addLateEntrant('A', 'x');
         $ordered = $tournament->orderByHand('A', ['x', 2, 1], 'A coin.');
 
         $removed = self::reload($ordered->removeLateEntrant('A', 'x'));
@@ -523,7 +523,7 @@ final class LateEntrantTest extends TestCase
     }
 
     public function testJoiningBeforeAFinishedRoundIsReopenedStays() : void {
-        $tournament = self::start(self::restPlan(new RoundRobin()))->addEntrant('A', 'x');
+        $tournament = self::start(self::restPlan(new RoundRobin()))->addLateEntrant('A', 'x');
         $finished = self::playAll($tournament)->finishRound();
         $reopened = self::reload($finished->reopenRound());
 
@@ -538,7 +538,7 @@ final class LateEntrantTest extends TestCase
         $d = new Group('D', [4, 5], new RoundRobin());
         $tournament = self::start(new Plan(new Round($a), new Round($b, $d), new Round($c)));
         $next = self::playAll($tournament)->finishRound();
-        $joined = self::reload($next->addEntrant('B', 'x')->addEntrant('B', 'y'));
+        $joined = self::reload($next->addLateEntrant('B', 'x')->addLateEntrant('B', 'y'));
         // The rest of B grows with each of them: from 2 entrants to 4
         self::assertCount(1, $next->games('C'));
         self::assertCount(6, $joined->games('C'));
@@ -551,7 +551,7 @@ final class LateEntrantTest extends TestCase
         );
         self::assertSame([], self::listed($reopened, 'changes'));
         // From the start again: one more in B gives C its second entrant and the first game
-        self::assertCount(3, $reopened->finishRound()->addEntrant('B', 'x')->games('C'));
+        self::assertCount(3, $reopened->finishRound()->addLateEntrant('B', 'x')->games('C'));
     }
 
     public function testALateEntrantOfOneCategoryLeavesTheOtherAlone() : void {
@@ -560,7 +560,7 @@ final class LateEntrantTest extends TestCase
         $youngFinal = new Group('YF', [new Best(2, $young)], new RoundRobin());
         $plan = new Plan(new Category('young', new Round($young), new Round($youngFinal)), new Category('old', new Round($old)));
         $tournament = self::start($plan->withParallelCategories());
-        $joined = self::reload($tournament->addEntrant('O', 'x'));
+        $joined = self::reload($tournament->addLateEntrant('O', 'x'));
 
         self::assertSame(self::ids($tournament->games('young')), self::ids($joined->games('young')));
         self::assertCount(6, $joined->games('O'));
@@ -576,18 +576,18 @@ final class LateEntrantTest extends TestCase
         $inTurn = self::start($plan);
         self::assertSame(
             LineupRefusal::RoundNotStarted,
-            self::refused($inTurn, static fn (Tournament $t) => $t->addEntrant('O', 'x'))->refusal,
+            self::refused($inTurn, static fn (Tournament $t) => $t->addLateEntrant('O', 'x'))->refusal,
         );
         self::assertSame(
             LineupRefusal::RoundNotStarted,
-            self::refused(self::playAll($inTurn)->finishRound(), static fn (Tournament $t) => $t->addEntrant('O', 'x'))->refusal,
+            self::refused(self::playAll($inTurn)->finishRound(), static fn (Tournament $t) => $t->addLateEntrant('O', 'x'))->refusal,
         );
     }
 
     public function testTheApplicationsObjectsAreThereAfterLoading() : void {
         $teams = [new Team(1, 'Red'), new Team(2, 'Blue'), new Team(3, 'Green')];
         $late = new Team('w', 'White');
-        $tournament = Tournament::start(new Plan(new Round(new Group('A', $teams, new RoundRobin()))), 1)->addEntrant('A', $late);
+        $tournament = Tournament::start(new Plan(new Round(new Group('A', $teams, new RoundRobin()))), 1)->addLateEntrant('A', $late);
 
         $game = self::newGames(Tournament::start(new Plan(new Round(new Group('A', $teams, new RoundRobin()))), 1), $tournament)[0];
         self::assertContains($late, $game->entrants);
@@ -610,12 +610,12 @@ final class LateEntrantTest extends TestCase
         $tournament = Tournament::start(new Plan(new Round(new Group('A', $teams, new RoundRobin()))), 1);
         $teams[0]->id = 3;
 
-        $refused = self::refused($tournament, static fn (Tournament $t) => $t->addEntrant('A', $teams[0]));
+        $refused = self::refused($tournament, static fn (Tournament $t) => $t->addLateEntrant('A', $teams[0]));
         self::assertSame(LineupRefusal::Plan, $refused->refusal);
     }
 
     public function testAnIdThatCannotBeSavedIsRefused() : void {
-        $refused = self::refused(self::group(new RoundRobin(), 3), static fn (Tournament $t) => $t->addEntrant('A', "\xff"));
+        $refused = self::refused(self::group(new RoundRobin(), 3), static fn (Tournament $t) => $t->addLateEntrant('A', "\xff"));
 
         self::assertSame(LineupRefusal::InvalidEntrant, $refused->refusal);
     }
@@ -684,7 +684,7 @@ final class LateEntrantTest extends TestCase
                     $tournament = self::record($tournament, $open[$random->getInt(0, count($open) - 1)]->id);
                 } elseif (4 === $choice && $late < 4) {
                     $group = $current[$random->getInt(0, count($current) - 1)];
-                    $tournament = $tournament->addEntrant($group, 'late' . ++$late);
+                    $tournament = $tournament->addLateEntrant($group, 'late' . ++$late);
                     ++$joins;
                 } elseif (5 === $choice && [] !== $open) {
                     $tournament = $tournament->cancelGame($open[$random->getInt(0, count($open) - 1)], 'Time.');

@@ -75,7 +75,7 @@ final readonly class Additions
 
         return $this->state->with(
             games: $games,
-            changes: [...$this->state->changes, new AddedGame($game->id)],
+            changes: [...$this->state->changes, new AddedGameEntry($game->id)],
             gameNumbers: $gameNumbers,
         );
     }

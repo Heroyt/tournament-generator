@@ -5,12 +5,12 @@ declare(strict_types=1);
 namespace TournamentGenerator\Progression;
 
 use TournamentGenerator\Exception\InvalidPlanException;
-use TournamentGenerator\FinishedRound;
 use TournamentGenerator\Group;
 use TournamentGenerator\Id;
 use TournamentGenerator\OpenGroup;
 use TournamentGenerator\OpenSpot;
 use TournamentGenerator\Round;
+use TournamentGenerator\Tournament\Finishing;
 
 /**
  * What the progression rules of a plan mean for its groups: how many move by each rule, who has which spot, and what's
@@ -173,19 +173,13 @@ final readonly class Progressions
     }
 
     /**
-     * @param array<int,FinishedRound> $finished by the index of each finished round
+     * @param array<int,Finishing> $finished by the index of each finished round
      *
      * @return array<list<int|OpenSpot|string>> who has each spot of each group after them, by the id of the group; an
      *                                          open rule that hasn't selected yet has no spot
      */
     public function lineups(array $finished) : array {
-        $moved = [];
-        foreach ($finished as $round => $done) {
-            foreach ($this->rules[$round] as $n => [$group, $entry]) {
-                $moved[$group->id][$entry] = $done->moved[$n];
-            }
-        }
-
+        $moved = $this->moved($finished);
         $lineups = [];
         foreach ($this->groups as $id => $group) {
             $lineup = [];
@@ -204,6 +198,52 @@ final readonly class Progressions
         }
 
         return $lineups;
+    }
+
+    /**
+     * The spots that the rules of a finished round fill, as lineups() lays them out.
+     *
+     * @param array<int,Finishing> $finished by the index of each finished round
+     *
+     * @return list<array{Group,int,ProgressionRule,null|int|string,?OpenSpot}> for each spot: its group and place in
+     *                                                                          it, the rule, who moved into it, null if
+     *                                                                          nobody could, and what was expected
+     *                                                                          there, null for an open rule
+     */
+    public function spotsAfter(int $round, array $finished) : array {
+        $moved = $this->moved($finished);
+        $spots = [];
+        foreach ($this->rules[$round] as $n => [$group, $entry, $rule]) {
+            $offset = 0;
+            foreach (array_slice($group->entries, 0, $entry) as $i => $other) {
+                $offset += $other instanceof ProgressionRule
+                    ? max(count($moved[$group->id][$i] ?? []), count($this->openSpots[$group->id][$i]))
+                    : 1;
+            }
+            $open = $this->openSpots[$group->id][$entry];
+            $done = $finished[$round]->moved[$n];
+            for ($k = 0; $k < max(count($done), count($open)); ++$k) {
+                $spots[] = [$group, $offset + $k, $rule, $done[$k] ?? null, $open[$k] ?? null];
+            }
+        }
+
+        return $spots;
+    }
+
+    /**
+     * @param array<int,Finishing> $finished by the index of each finished round
+     *
+     * @return array<array<list<int|string>>> who moved, by receiving group and place in its list
+     */
+    private function moved(array $finished) : array {
+        $moved = [];
+        foreach ($finished as $round => $done) {
+            foreach ($this->rules[$round] as $n => [$group, $entry]) {
+                $moved[$group->id][$entry] = $done->moved[$n];
+            }
+        }
+
+        return $moved;
     }
 
     /**

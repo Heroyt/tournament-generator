@@ -6,4 +6,15 @@ namespace TournamentGenerator\Exception;
 
 use InvalidArgumentException;
 
-final class UnknownGameException extends InvalidArgumentException implements TournamentException {}
+final class UnknownGameException extends InvalidArgumentException implements TournamentException
+{
+    /**
+     * @param int|string $id the id that no game has
+     */
+    public function __construct(
+        string $message,
+        public readonly int|string $id,
+    ) {
+        parent::__construct($message);
+    }
+}

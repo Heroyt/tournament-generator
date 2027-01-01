@@ -9,7 +9,7 @@ namespace TournamentGenerator\Tournament;
  *
  * @internal
  */
-final readonly class MovedGame implements Change
+final readonly class MovedGameEntry implements Entry
 {
     public const string KIND = 'movedGame';
 

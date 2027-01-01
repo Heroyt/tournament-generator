@@ -69,8 +69,8 @@ final class CancellingTest extends TestCase
                 "Game 'A-2' is cancelled, it takes no result. Bring it back with restoreGame() first.",
                 $e->getMessage(),
             );
-            self::assertSame($game->id, $e->cancelledGame?->id);
-            self::assertSame('The power failed.', $e->cancelledGame->cancelReason);
+            self::assertSame($game->id, $e->game?->id);
+            self::assertSame('The power failed.', $e->game->cancelReason);
         }
     }
 

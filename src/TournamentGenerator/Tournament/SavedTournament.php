@@ -8,7 +8,6 @@ use TournamentGenerator\Category;
 use TournamentGenerator\Entrant;
 use TournamentGenerator\Exception\InvalidPlanException;
 use TournamentGenerator\Exception\InvalidStateException;
-use TournamentGenerator\FinishedRound;
 use TournamentGenerator\Game;
 use TournamentGenerator\Id;
 use TournamentGenerator\IdentifiedEntrant;
@@ -66,7 +65,7 @@ final readonly class SavedTournament
             'games'          => $games,
             'gameNumbers'    => $gameNumbers,
             'results'        => $results,
-            'changes'        => array_map(static fn (Change $change) : array => $change->toState(), $state->changes),
+            'changes'        => array_map(static fn (Entry $change) : array => $change->toState(), $state->changes),
             'finishedRounds' => $finished,
         ]);
     }
@@ -122,7 +121,7 @@ final readonly class SavedTournament
         if ([] !== $objects) {
             $substitutes = $gone;
             foreach ($lineupChanges as $change) {
-                if ($change instanceof Replaced) {
+                if ($change instanceof ReplacementEntry) {
                     $substitutes[] = $change->by;
                 }
             }
@@ -132,7 +131,7 @@ final readonly class SavedTournament
         $finished = $entries = [];
         foreach ($saved->maps('finishedRounds') as $entry) {
             $round = self::finishedRound($entry, $plan, $finished);
-            $finished[$round] = FinishedRound::fromState($entry, $plan, $round, $finished, array_values($lineupChanges));
+            $finished[$round] = Finishing::fromState($entry, $plan, $round, $finished, array_values($lineupChanges));
             $entries[$round] = $entry;
         }
         $lineups = new Lineups($plan, $finished, array_values($lineupChanges));
@@ -168,9 +167,9 @@ final readonly class SavedTournament
     }
 
     /**
-     * @param array<int,SavedState>    $entries  by the index of each finished round
-     * @param array<int,FinishedRound> $finished
-     * @param array<Game>              $games    the saved ones, by id
+     * @param array<int,SavedState> $entries  by the index of each finished round
+     * @param array<int,Finishing>  $finished
+     * @param array<Game>           $games    the saved ones, by id
      *
      * @return array<Game> the deciding games that finishing a round removed, by id
      */
@@ -194,12 +193,12 @@ final readonly class SavedTournament
     /**
      * What finished rounds and moves by hand remember has to fit the games.
      *
-     * @param array<int,SavedState>    $entries     by the index of each finished round
-     * @param array<int,FinishedRound> $finished
-     * @param array<Game>              $games       by id, with what the changes say about them
-     * @param array<Game>              $removed     by id
-     * @param array<int>               $gameNumbers
-     * @param list<Change>             $changes
+     * @param array<int,SavedState> $entries     by the index of each finished round
+     * @param array<int,Finishing>  $finished
+     * @param array<Game>           $games       by id, with what the changes say about them
+     * @param array<Game>           $removed     by id
+     * @param array<int>            $gameNumbers
+     * @param list<Entry>           $changes
      */
     private static function refuseWrongRecords(
         SavedState $saved,
@@ -228,8 +227,8 @@ final readonly class SavedTournament
         };
         foreach ($changes as $place => $change) {
             $named = match (true) {
-                $change instanceof MovedGame => null === $change->before ? [] : ['before' => $change->before],
-                $change instanceof Replaced  => array_combine(
+                $change instanceof MovedGameEntry => null === $change->before ? [] : ['before' => $change->before],
+                $change instanceof ReplacementEntry  => array_combine(
                     array_map(static fn (int $i) : string => "kept.{$i}", array_keys($change->kept)),
                     $change->kept,
                 ),
@@ -348,7 +347,7 @@ final readonly class SavedTournament
     /**
      * The round that the next saved one of the finished rounds belongs to.
      *
-     * @param array<int,FinishedRound> $finished those before it
+     * @param array<int,Finishing> $finished those before it
      */
     private static function finishedRound(SavedState $state, Plan $plan, array $finished) : int {
         if ([] === $plan->categories) {
@@ -380,7 +379,7 @@ final readonly class SavedTournament
     }
 
     /**
-     * @param array<int,FinishedRound> $finished
+     * @param array<int,Finishing> $finished
      *
      * @return array<Game> by id, in their order
      */
@@ -407,8 +406,8 @@ final readonly class SavedTournament
     }
 
     /**
-     * @param list<Game>               $games    the saved ones and those finishing removed
-     * @param array<int,FinishedRound> $finished
+     * @param list<Game>           $games    the saved ones and those finishing removed
+     * @param array<int,Finishing> $finished
      *
      * @return array{array<int>,array<list<int>>,array<int|string>} State::$gameNumbers, State::$taken and
      *                                                              State::$removedGroups
@@ -535,8 +534,8 @@ final readonly class SavedTournament
     /**
      * The saved results.
      *
-     * @param array<Game>              $games    the saved ones, by id
-     * @param array<int,FinishedRound> $finished
+     * @param array<Game>          $games    the saved ones, by id
+     * @param array<int,Finishing> $finished
      *
      * @return array{array<string,Result>,array<string,list<int>>} by the id of the game: what was recorded, and the
      *                                                             places of those who didn't play it

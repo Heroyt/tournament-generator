@@ -4,12 +4,14 @@ declare(strict_types=1);
 
 namespace TournamentGenerator;
 
-use TournamentGenerator\Tournament\Change;
+use TournamentGenerator\Tournament\Entry;
 
 /**
  * The plan of a running tournament was changed, see Tournament::changePlan().
+ *
+ * @implements Change<never>
  */
-final readonly class PlanChange implements Change
+final readonly class PlanChange implements Change, Entry
 {
     /** The kind of change in a saved state */
     public const string KIND = 'planChange';

@@ -6,7 +6,7 @@ namespace TournamentGenerator;
 
 use Closure;
 use TournamentGenerator\Progression\BestAcross;
-use TournamentGenerator\Tournament\Change;
+use TournamentGenerator\Tournament\Entry;
 use TournamentGenerator\Tournament\Reason;
 
 /**
@@ -20,8 +20,12 @@ use TournamentGenerator\Tournament\Reason;
  * Across groups, different rules can compare different groups, so the same entrants can be level in one comparison and
  * only some of them in another one. While an order counts, it also orders such a smaller tie, unless that one has an
  * order of its own.
+ *
+ * @template-covariant TEntrant of Entrant = Entrant
+ *
+ * @implements Change<TEntrant>
  */
-final readonly class OrderByHand implements Change
+final readonly class OrderByHand implements Change, Entry
 {
     /** The kind of change in a saved state */
     public const string KIND = 'orderByHand';
@@ -30,9 +34,12 @@ final readonly class OrderByHand implements Change
      * @internal a tournament makes it
      *
      * @param null|int|string  $group    id of the group, null for entrants of different groups
-     * @param list<Entrant>    $entrants best first
+     * @param list<TEntrant>   $entrants best first
      * @param list<int|string> $ids      their ids as they were when the tournament started
-     * @param null|int         $round    only across groups: the index of the round of their groups
+     * @param null|int         $round    only across groups: the index of the round of their groups in $plan->rounds
+     * @param list<int|string> $groups   ids of the groups whose entrants were ordered: the one of $group, or across groups
+     *                                   those of the entrants, best first
+     * @param bool             $counts   whether it decides anything, as the results are now
      */
     public function __construct(
         public int|string|null $group,
@@ -40,7 +47,20 @@ final readonly class OrderByHand implements Change
         public string $reason,
         private array $ids,
         public ?int $round = null,
+        public array $groups = [],
+        public bool $counts = true,
     ) {}
+
+    /**
+     * @internal
+     *
+     * @return self<TEntrant> the same, which says whether it counts
+     */
+    public function counting(bool $counts) : self {
+        return $counts === $this->counts
+            ? $this
+            : new self($this->group, $this->entrants, $this->reason, $this->ids, $this->round, $this->groups, $counts);
+    }
 
     /**
      * How a tie across the groups of a round is settled, for messages.
@@ -90,7 +110,7 @@ final readonly class OrderByHand implements Change
      * @return self the same order across groups, as its round is numbered in a changed plan
      */
     public function atRound(Plan $plan, int $round) : self {
-        return new self($this->group, array_map($plan->entrant(...), $this->ids), $this->reason, $this->ids, $round);
+        return new self($this->group, array_map($plan->entrant(...), $this->ids), $this->reason, $this->ids, $round, $this->groups);
     }
 
     /**
@@ -101,7 +121,7 @@ final readonly class OrderByHand implements Change
      * @return self the order of these ones, as it applies after some have left
      */
     public function as(Plan $plan, array $ids) : self {
-        return new self($this->group, array_map($plan->entrant(...), $ids), $this->reason, $ids, $this->round);
+        return new self($this->group, array_map($plan->entrant(...), $ids), $this->reason, $ids, $this->round, $this->groups);
     }
 
     /**
@@ -121,7 +141,7 @@ final readonly class OrderByHand implements Change
 
         return $entrants === $this->entrants
             ? $this
-            : new self($this->group, $entrants, $this->reason, $this->ids, $this->round);
+            : new self($this->group, $entrants, $this->reason, $this->ids, $this->round, $this->groups);
     }
 
     /**
@@ -199,11 +219,13 @@ final readonly class OrderByHand implements Change
                 }
             }
             $state->checkMembers($ids, $allowed, 'the groups of ' . $plan->roundName((int) $round), 'entrants');
-            if (count(array_unique(array_map(static fn (int|string $id) : int|string => $groupOf[$id], $ids))) !== count($ids)) {
+            $groups = array_map(static fn (int|string $id) : int|string => $groupOf[$id], $ids);
+            if (count(array_unique($groups)) !== count($ids)) {
                 throw $state->invalid('an order across groups is of entrants of different groups.', 'entrants');
             }
         } else {
             $state->checkMembers($ids, $lineups[$group->id], 'group ' . Id::shown($group->id), 'entrants');
+            $groups = [$group->id];
         }
         $reason = $state->string('reason');
         $problem = Reason::problem($reason, 'an order by hand');
@@ -211,7 +233,7 @@ final readonly class OrderByHand implements Change
             throw $state->invalid($problem, 'reason');
         }
 
-        return new self($group?->id, array_map($plan->entrant(...), $ids), $reason, $ids, $round);
+        return new self($group?->id, array_map($plan->entrant(...), $ids), $reason, $ids, $round, $groups);
     }
 
     /**

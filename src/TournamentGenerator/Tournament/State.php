@@ -9,7 +9,6 @@ use TournamentGenerator\Category;
 use TournamentGenerator\Entrant;
 use TournamentGenerator\Exception\UnknownGameException;
 use TournamentGenerator\Exception\UnknownGroupException;
-use TournamentGenerator\FinishedRound;
 use TournamentGenerator\Game;
 use TournamentGenerator\Group;
 use TournamentGenerator\Id;
@@ -37,7 +36,7 @@ final readonly class State
      */
     public array $orders;
 
-    /** @var list<MovedGame> those among the changes, in the order of time */
+    /** @var list<MovedGameEntry> those among the changes, in the order of time */
     public array $moves;
 
     /** Who has which spot */
@@ -56,18 +55,18 @@ final readonly class State
     private array $former;
 
     /**
-     * @param list<Game>               $games         in the order they should be played
-     * @param array<string,Result>     $results       by the id of the game, only of played games
-     * @param array<int,FinishedRound> $finished      by the index of the round, in the order they were finished
-     * @param list<Change>             $changes       what was done by hand and still applies, in the order of time
-     * @param array<int>               $gameNumbers   the highest number a game added by hand ever had, by the id of the
-     *                                                group, only of groups that had one
-     * @param array<list<int>>         $taken         by the id of the group: numbers that no game of the pairing gets,
-     *                                                because games added by hand had them before a round was reopened; only of
-     *                                                open groups, see Tournament::reopenRound()
-     * @param array<string,list<int>>  $absent        by the id of a played game: the places in it of those who didn't play it
-     * @param array<int|string>        $removedGroups the ids of groups that the plan doesn't have anymore and that had
-     *                                                games, whose numbers aren't used again, by id
+     * @param list<Game>              $games         in the order they should be played
+     * @param array<string,Result>    $results       by the id of the game, only of played games
+     * @param array<int,Finishing>    $finished      by the index of the round, in the order they were finished
+     * @param list<Entry>             $changes       what was done by hand and still applies, in the order of time
+     * @param array<int>              $gameNumbers   the highest number a game added by hand ever had, by the id of the
+     *                                               group, only of groups that had one
+     * @param array<list<int>>        $taken         by the id of the group: numbers that no game of the pairing gets,
+     *                                               because games added by hand had them before a round was reopened; only of
+     *                                               open groups, see Tournament::reopenRound()
+     * @param array<string,list<int>> $absent        by the id of a played game: the places in it of those who didn't play it
+     * @param array<int|string>       $removedGroups the ids of groups that the plan doesn't have anymore and that had
+     *                                               games, whose numbers aren't used again, by id
      */
     public function __construct(
         public Plan $plan,
@@ -84,7 +83,7 @@ final readonly class State
         $this->current = $plan->currentRounds($finished);
         $this->lineups = new Lineups($plan, $finished, $changes);
         $this->moves = array_values(
-            array_filter($changes, static fn (Change $change) : bool => $change instanceof MovedGame)
+            array_filter($changes, static fn (Entry $change) : bool => $change instanceof MovedGameEntry)
         );
         $this->orders = $this->standingOrders();
         [$this->games, $this->results, $this->counted, $this->former] = $this->derived($games, $results);
@@ -93,14 +92,14 @@ final readonly class State
     /**
      * The state with something changed.
      *
-     * @param null|list<Game>               $games
-     * @param null|array<string,Result>     $results
-     * @param null|list<Change>             $changes
-     * @param null|array<int>               $gameNumbers
-     * @param null|array<string,list<int>>  $absent
-     * @param null|array<int,FinishedRound> $finished
-     * @param null|array<list<int>>         $taken
-     * @param null|array<int|string>        $removedGroups
+     * @param null|list<Game>              $games
+     * @param null|array<string,Result>    $results
+     * @param null|list<Entry>             $changes
+     * @param null|array<int>              $gameNumbers
+     * @param null|array<string,list<int>> $absent
+     * @param null|array<int,Finishing>    $finished
+     * @param null|array<list<int>>        $taken
+     * @param null|array<int|string>       $removedGroups
      */
     public function with(
         ?array $games = null,
@@ -378,13 +377,13 @@ final readonly class State
     }
 
     /**
-     * @return list<Change> those that stay when these games are gone
+     * @return list<Entry> those that stay when these games are gone
      */
     public function changesWithout(Game ...$games) : array {
         return array_values(
             array_filter(
                 $this->changes,
-                static fn (Change $change) : bool => !array_any(
+                static fn (Entry $change) : bool => !array_any(
                     $games,
                     static fn (Game $game) : bool => $change->isOfGame($game->id),
                 ),
@@ -403,7 +402,8 @@ final readonly class State
                     'The tournament has no game %s anymore: it was deleted with the withdrawal of one of its entrants, '
                     . 'restoreEntrant() brings it back.',
                     Id::shown($found->id),
-                )
+                ),
+                $found->id,
             );
         }
 
@@ -417,7 +417,7 @@ final readonly class State
         $id = $game instanceof Game ? $game->id : $game;
 
         return array_find($this->games, static fn (Game $candidate) : bool => $candidate->id === $id)
-            ?? throw new UnknownGameException(sprintf('The tournament has no game %s.', Id::shown($id)));
+            ?? throw new UnknownGameException(sprintf('The tournament has no game %s.', Id::shown($id)), $id);
     }
 
     /**
@@ -469,7 +469,8 @@ final readonly class State
             sprintf(
                 $this->plan->hasCategory($id) ? '%s is a category, not a group.' : 'The tournament has no group %s.',
                 Id::shown($id),
-            )
+            ),
+            $id,
         );
     }
 
@@ -533,10 +534,20 @@ final readonly class State
     }
 
     /**
-     * @return string the categories with a current round, for messages
+     * @param list<int> $rounds of a plan with categories
+     *
+     * @return list<int|string> the ids of their categories
      */
-    public function currentCategories() : string {
-        return $this->categoriesOf($this->current);
+    public function categoryIds(array $rounds) : array {
+        return array_map(
+            function (int $round) : int|string {
+                $category = $this->plan->categoryOfRound($round);
+                assert(null !== $category);
+
+                return $category->id;
+            },
+            $rounds,
+        );
     }
 
     /**
@@ -545,17 +556,6 @@ final readonly class State
      * @return string their categories, for messages
      */
     public function categoriesOf(array $rounds) : string {
-        return Id::listed(
-            array_map(
-                function (int $round) : int|string {
-                    $category = $this->plan->categoryOfRound($round);
-                    assert(null !== $category);
-
-                    return $category->id;
-                },
-                $rounds,
-            ),
-            ' or ',
-        );
+        return Id::listed($this->categoryIds($rounds), ' or ');
     }
 }

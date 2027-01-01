@@ -407,7 +407,7 @@ final class CorrectionTest extends TestCase
         $f = new Group('F', [new Best(2, from: $a)], new RoundRobin());
         $g = new Group('G', ['x', 'y'], new RoundRobin());
         $tournament = self::playAll(Tournament::start(new Plan(new Round($a), new Round($f, $g)), seed: 7))->finishRound();
-        $tournament = self::reload($tournament->addEntrant('G', 'c'));
+        $tournament = self::reload($tournament->addLateEntrant('G', 'c'));
 
         $correction = $tournament->correction(self::gameOf($tournament, 'A', 'b', 'c'), self::winner('c', 'b'));
 
@@ -422,7 +422,7 @@ final class CorrectionTest extends TestCase
     public function testALateEntrantOfARoundThatHasntStartedAnymoreIsDropped() : void {
         $tournament = self::playAll(Tournament::start(self::knockout(), seed: 2))->finishRound();
         $tournament = self::playAll($tournament)->finishRound();
-        $tournament = self::reload($tournament->addEntrant('P', 'late'));
+        $tournament = self::reload($tournament->addLateEntrant('P', 'late'));
 
         $correction = $tournament->correction(self::gameOf($tournament, 'A', 'red', 'blue'), self::winner('blue', 'red'));
 

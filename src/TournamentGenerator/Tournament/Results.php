@@ -7,6 +7,7 @@ namespace TournamentGenerator\Tournament;
 use TournamentGenerator\Absence;
 use TournamentGenerator\Entrant;
 use TournamentGenerator\Exception\InvalidResultException;
+use TournamentGenerator\Exception\ResultRefusal;
 use TournamentGenerator\Game;
 use TournamentGenerator\Id;
 use TournamentGenerator\Result;
@@ -25,7 +26,11 @@ final readonly class Results
         $game = $this->state->game($game);
         $round = $this->state->plan->roundOf($game->group);
         if (!$this->state->hasStarted($round)) {
-            throw new InvalidResultException(sprintf('Game %s is in %s', Id::shown($game->id), $this->state->notStarted($round)));
+            throw new InvalidResultException(
+                sprintf('Game %s is in %s', Id::shown($game->id), $this->state->notStarted($round)),
+                ResultRefusal::RoundNotStarted,
+                $game,
+            );
         }
         $this->refuseFinished($game);
         if (null !== $game->cancelReason) {
@@ -34,6 +39,7 @@ final readonly class Results
                     'Game %s is cancelled, it takes no result. Bring it back with restoreGame() first.',
                     Id::shown($game->id),
                 ),
+                ResultRefusal::Cancelled,
                 $game,
             );
         }
@@ -60,7 +66,9 @@ final readonly class Results
                                 : 'it isn\'t played',
                         ),
                 ),
-                $game,
+                [] === $game->withdrawn ? ResultRefusal::NotPlayed : ResultRefusal::Withdrawn,
+                $this->state->shown($game),
+                array_map(static fn (Entrant $entrant) : int|string => $entrant->id(), $game->withdrawn),
             );
         }
         $absent = [];
@@ -122,7 +130,9 @@ final readonly class Results
                         Id::shown($game->id),
                         Id::shown($entrant->id()),
                     ),
+                    ResultRefusal::Withdrawn,
                     $game,
+                    [$entrant->id()],
                 );
             }
         }
@@ -140,7 +150,9 @@ final readonly class Results
                         ? "If the game wasn't played after all, correction() with null and the reason shows what that "
                         . 'would change, and correct() applies it.'
                         : 'To correct it, correction() shows what another result would change, and correct() applies it.',
-                )
+                ),
+                ResultRefusal::RoundFinished,
+                $game,
             );
         }
     }

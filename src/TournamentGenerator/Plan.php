@@ -470,7 +470,8 @@ final class Plan
             sprintf(
                 isset($this->groups[$id]) ? '%s is a group, not a category.' : 'The plan has no category %s.',
                 Id::shown($id),
-            )
+            ),
+            $id,
         );
 
         return $this->categories[$place];
@@ -525,6 +526,13 @@ final class Plan
 
     /**
      * @internal
+     */
+    public function hasEntrant(int|string $id) : bool {
+        return isset($this->entrants[$id]);
+    }
+
+    /**
+     * @internal
      *
      * @param list<int|OpenSpot|string> $lineup who has each spot of a group
      * @param list<int>                 $spots
@@ -545,6 +553,15 @@ final class Plan
      */
     public function roundOf(int|string $group) : int {
         return $this->roundOf[$group];
+    }
+
+    /**
+     * @internal
+     *
+     * @return int the place of the round among those of its category, from 1
+     */
+    public function roundNumber(int $round) : int {
+        return 1 + (int) array_search($round, $this->roundsOfCategory[$this->categoryOfRound[$round]], true);
     }
 
     /**

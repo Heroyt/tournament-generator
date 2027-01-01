@@ -11,7 +11,7 @@ use TournamentGenerator\Withdrawal;
  *
  * @internal
  */
-final readonly class Withdrawn implements Change
+final readonly class WithdrawalEntry implements Entry
 {
     public const string KIND = 'withdrawal';
 

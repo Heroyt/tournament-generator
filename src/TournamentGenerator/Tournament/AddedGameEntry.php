@@ -5,13 +5,13 @@ declare(strict_types=1);
 namespace TournamentGenerator\Tournament;
 
 /**
- * A deciding game was added. The game itself is with the others.
+ * A game was added by hand. The game itself is with the others, and says so too, see Game::$added.
  *
  * @internal
  */
-final readonly class AddedDecidingGame implements Change
+final readonly class AddedGameEntry implements Entry
 {
-    public const string KIND = 'decidingGame';
+    public const string KIND = 'addedGame';
 
     public function __construct(public string $game) {}
 

@@ -10,12 +10,14 @@ use TournamentGenerator\Exception\CannotFinishRoundException;
 use TournamentGenerator\Group;
 use TournamentGenerator\Pairing\RoundRobin;
 use TournamentGenerator\Plan;
+use TournamentGenerator\PointsAdjustment;
 use TournamentGenerator\Progression\Best;
 use TournamentGenerator\Ranking\TotalPoints;
 use TournamentGenerator\Result;
 use TournamentGenerator\Round;
 use TournamentGenerator\SingleResult;
 use TournamentGenerator\Tournament;
+use TournamentGenerator\WithdrawnEntrant;
 
 /**
  * What PHPStan knows about the entrants of a tournament. Nothing runs this file, "composer phpstan" checks it.
@@ -99,10 +101,10 @@ final class EntrantTypes
      */
     public static function lateEntrants(array $teams, Team $late) : void {
         $tournament = Tournament::start(new Plan(new Round(new Group('A', $teams, new RoundRobin()))));
-        assertType('TournamentGenerator\Tournament<TournamentGenerator\Tests\Team>', $tournament->addEntrant('A', $late));
+        assertType('TournamentGenerator\Tournament<TournamentGenerator\Tests\Team>', $tournament->addLateEntrant('A', $late));
         assertType(
             'TournamentGenerator\Tournament<TournamentGenerator\SimpleEntrant|TournamentGenerator\Tests\Team>',
-            $tournament->addEntrant('A', 'late'),
+            $tournament->addLateEntrant('A', 'late'),
         );
         assertType('list<TournamentGenerator\Tests\Team>', $tournament->playingMore('A'));
         assertType('TournamentGenerator\Tournament<TournamentGenerator\Tests\Team>', $tournament->removeLateEntrant('A', $late));
@@ -156,6 +158,32 @@ final class EntrantTypes
             assertType('TournamentGenerator\Tournament<TournamentGenerator\Tests\Team>', $tournament->finishRound());
         } catch (CannotFinishRoundException $e) {
             assertType('list<TournamentGenerator\Game<TournamentGenerator\Entrant>>', $e->openGames);
+        }
+    }
+
+    /**
+     * What's read back keeps the type, and instanceof tells the changes apart.
+     *
+     * @param list<Team> $teams
+     */
+    public static function readingBack(array $teams) : void {
+        $tournament = Tournament::start(new Plan(new Round(new Group('A', $teams, new RoundRobin()))));
+        assertType('list<TournamentGenerator\Change<TournamentGenerator\Tests\Team>>', $tournament->changes());
+        assertType('list<TournamentGenerator\OrderByHand<TournamentGenerator\Tests\Team>>', $tournament->ordersByHand());
+        assertType('list<TournamentGenerator\Tie<TournamentGenerator\Tests\Team>>', $tournament->tiesDecidedBySeeding());
+
+        foreach ($tournament->changes() as $change) {
+            if ($change instanceof WithdrawnEntrant) {
+                assertType('TournamentGenerator\Tests\Team', $change->entrant);
+            }
+            if ($change instanceof PointsAdjustment) {
+                assertType('TournamentGenerator\Tests\Team', $change->entrant);
+            }
+        }
+        foreach ($tournament->finishedRounds() as $round) {
+            foreach ($round->spots as $spot) {
+                assertType('TournamentGenerator\Tests\Team|null', $spot->entrant);
+            }
         }
     }
 }

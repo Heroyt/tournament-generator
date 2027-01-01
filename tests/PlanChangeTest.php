@@ -11,6 +11,7 @@ use PHPUnit\Framework\TestCase;
 use Random\Engine\Xoshiro256StarStar;
 use Random\Randomizer;
 use TournamentGenerator\Category;
+use TournamentGenerator\CorrectedResult;
 use TournamentGenerator\Entrant;
 use TournamentGenerator\Exception\CannotFinishRoundException;
 use TournamentGenerator\Exception\CannotReopenRoundException;
@@ -588,7 +589,7 @@ final class PlanChangeTest extends TestCase
         $b = new Group('B', [new Rest($a), 'x'], new RoundRobin());
         $best = new Group('B', [new Best(1, $a), 'late'], new RoundRobin());
         $tournament = Tournament::start(new Plan(new Round($a), new Round($b)), 1);
-        $tournament = self::reload($tournament->addEntrant('A', 'late'));
+        $tournament = self::reload($tournament->addLateEntrant('A', 'late'));
 
         $changed = self::reload($tournament->changePlan($tournament->plan->withGroup(new Group('B', [new Rest($a), 'x', 'y'], new RoundRobin()))));
         // Four of the rest, x and y
@@ -768,7 +769,7 @@ final class PlanChangeTest extends TestCase
         $a = new Group('A', ['red', 'blue', 'gold'], new RoundRobin());
         $b = new Group('B', [Best::rank(1, $a), 'x'], new RoundRobin());
         $tournament = Tournament::start(new Plan(new Round($a), new Round($b)), 1);
-        $late = self::reload($tournament->addEntrant('A', 'late')->adjustPoints('A', 'late', 2, 'Came far.'));
+        $late = self::reload($tournament->addLateEntrant('A', 'late')->adjustPoints('A', 'late', 2, 'Came far.'));
         $refusal = self::refusal(InvalidLineupChangeException::class, static fn () => $late->removeLateEntrant('A', 'late'));
         self::assertStringContainsString('removeAdjustment()', $refusal->getMessage());
 
@@ -779,7 +780,8 @@ final class PlanChangeTest extends TestCase
         self::assertSame(['red'], array_map(static fn (PointsAdjustment $one) : int|string => $one->entrant->id(), $correction->adjustments));
         self::assertTrue($correction->needsChoice());
         $moved = self::reload($finished->correct($correction, LaterRounds::MoveEntrants));
-        self::assertSame([], $moved->changes());
+        // The points are gone with the spot, only the correction is left
+        self::assertContainsOnlyInstancesOf(CorrectedResult::class, $moved->changes());
         self::assertSame(['blue', 'x'], self::members($moved, 'B'));
     }
 
@@ -1007,7 +1009,7 @@ final class PlanChangeTest extends TestCase
         return match ($random->getInt(0, 14)) {
             0       => $tournament->withdraw($entrant, Withdrawal::cases()[$random->getInt(0, 2)]),
             1       => $tournament->replace($entrant, $next++, Replacement::cases()[$random->getInt(0, 1)]),
-            2       => $tournament->addEntrant($group, $next++),
+            2       => $tournament->addLateEntrant($group, $next++),
             3       => $tournament->adjustPoints($group, $entrant, $random->getInt(-3, 3), 'Referee.'),
             4       => [] === $any ? $tournament : $tournament->moveGame($any[$random->getInt(0, count($any) - 1)], $random->getInt(0, 1) ? null : $any[0]),
             5       => $tournament->reopenRound($category, dropChanges: true),

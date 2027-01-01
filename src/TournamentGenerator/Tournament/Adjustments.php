@@ -90,7 +90,7 @@ final readonly class Adjustments
         // Two that say the same are as good as each other, the later one goes
         $found = array_find_key(
             array_reverse($this->state->changes, true),
-            static fn (Change $change) : bool => $change instanceof PointsAdjustment
+            static fn (Entry $change) : bool => $change instanceof PointsAdjustment
                 && $change->toState() === $adjustment->toState(),
         );
         if (null === $found) {

@@ -9,7 +9,7 @@ namespace TournamentGenerator\Tournament;
  *
  * @internal
  */
-final readonly class Cancellation implements Change
+final readonly class CancellationEntry implements Entry
 {
     public const string KIND = 'cancellation';
 

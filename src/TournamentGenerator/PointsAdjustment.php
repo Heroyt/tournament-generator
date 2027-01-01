@@ -4,14 +4,16 @@ declare(strict_types=1);
 
 namespace TournamentGenerator;
 
-use TournamentGenerator\Tournament\Change;
+use TournamentGenerator\Tournament\Entry;
 
 /**
  * Points added or taken in a group by hand, see Tournament::adjustPoints().
  *
  * @template-covariant TEntrant of Entrant = Entrant the class of the entrant
+ *
+ * @implements Change<TEntrant>
  */
-final readonly class PointsAdjustment implements Change
+final readonly class PointsAdjustment implements Change, Entry
 {
     /** The kind of change in a saved state */
     public const string KIND = 'points';

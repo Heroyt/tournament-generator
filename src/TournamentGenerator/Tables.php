@@ -28,7 +28,8 @@ final readonly class Tables
 
     public function of(Group $group) : Table {
         return $this->tables[$group->id] ?? throw new UnknownGroupException(
-            sprintf('There is no table of group %s: a rule only gets those of its sources.', Id::shown($group->id))
+            sprintf('There is no table of group %s: a rule only gets those of its sources.', Id::shown($group->id)),
+            $group->id,
         );
     }
 

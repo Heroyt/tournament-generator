@@ -7,7 +7,6 @@ namespace TournamentGenerator\Tournament;
 use TournamentGenerator\Exception\CannotFinishRoundException;
 use TournamentGenerator\Exception\InvalidLineupChangeException;
 use TournamentGenerator\Exception\InvalidPlanException;
-use TournamentGenerator\FinishedRound;
 use TournamentGenerator\Game;
 use TournamentGenerator\Group;
 use TournamentGenerator\LateEntrant;
@@ -84,7 +83,7 @@ final readonly class MovingEntrants
         return array_values(
             array_filter(
                 $this->state->changes,
-                fn (Change $change) : bool => $change instanceof LateEntrant
+                fn (Entry $change) : bool => $change instanceof LateEntrant
                     && isset($this->dependents[$this->state->plan->roundOf($change->group)]),
             )
         );
@@ -120,11 +119,11 @@ final readonly class MovingEntrants
     }
 
     /**
-     * @param FinishedRound $selected of the corrected round
+     * @param Finishing $selected of the corrected round
      *
-     * @return array<int,FinishedRound> the rounds that are still finished after the entrants have moved
+     * @return array<int,Finishing> the rounds that are still finished after the entrants have moved
      */
-    private function finishedAgain(FinishedRound $selected) : array {
+    private function finishedAgain(Finishing $selected) : array {
         $plan = $this->state->plan;
         $reselection = new Reselection($this->state);
         $corrected = $reselection->correctedRounds();
@@ -175,7 +174,7 @@ final readonly class MovingEntrants
             if (isset($corrected[$round])) {
                 $table = $reselection->byTable($round);
                 if (null !== $table && !self::same($table, $old->moved) && self::same($table, $again->moved)) {
-                    $again = new FinishedRound($old->moved, $old->ties);
+                    $again = new Finishing($old->moved, $old->ties);
                 }
             }
             $finished[$round] = $again->withUndo($old->cancelled, $old->removed, $old->order);
@@ -195,17 +194,17 @@ final readonly class MovingEntrants
     }
 
     /**
-     * @param array<int,FinishedRound> $finished
+     * @param array<int,Finishing> $finished
      *
-     * @return list<Change> the changes as they are with only these rounds finished
+     * @return list<Entry> the changes as they are with only these rounds finished
      */
     private function changes(array $finished) : array {
         $changes = $this->state->changes;
         foreach (array_keys(array_diff_key($this->state->finished, $finished)) as $round) {
             $changes = array_map(
-                static fn (Change $change) : Change => $change instanceof Withdrawn
-                    || $change instanceof Replaced
-                    || $change instanceof MovedGame
+                static fn (Entry $change) : Entry => $change instanceof WithdrawalEntry
+                    || $change instanceof ReplacementEntry
+                    || $change instanceof MovedGameEntry
                     || $change instanceof PlanChange ? $change->withoutRound($round) : $change,
                 $changes,
             );
@@ -218,7 +217,7 @@ final readonly class MovingEntrants
      * The tournament with these rounds finished. Rounds that aren't finished anymore get their stopped games and
      * removed deciding games back, as when they're reopened. The order of games isn't changed yet.
      *
-     * @param array<int,FinishedRound> $finished
+     * @param array<int,Finishing> $finished
      */
     private function built(array $finished) : State {
         $state = $this->state;
@@ -420,13 +419,13 @@ final readonly class MovingEntrants
     }
 
     /**
-     * @param array<int,FinishedRound> $finished
-     * @param list<Change>             $changes
-     * @param array<string,?Game>      $adjusted
-     * @param list<Game>               $new
-     * @param array<string,true>       $lost        ids of games whose results are gone
-     * @param array<int>               $gameNumbers
-     * @param array<list<int>>         $taken
+     * @param array<int,Finishing> $finished
+     * @param list<Entry>          $changes
+     * @param array<string,?Game>  $adjusted
+     * @param list<Game>           $new
+     * @param array<string,true>   $lost        ids of games whose results are gone
+     * @param array<int>           $gameNumbers
+     * @param array<list<int>>     $taken
      */
     private function assembled(
         array $finished,
@@ -539,13 +538,13 @@ final readonly class MovingEntrants
     }
 
     /**
-     * @param list<Change>             $changes
-     * @param array<int,FinishedRound> $finished
-     * @param array<Game>              $games    those there are, by id, also the removed deciding games
-     * @param array<string,true>       $gone     ids of games that are gone
-     * @param array<string,true>       $lost     ids of games whose results are gone
+     * @param list<Entry>          $changes
+     * @param array<int,Finishing> $finished
+     * @param array<Game>          $games    those there are, by id, also the removed deciding games
+     * @param array<string,true>   $gone     ids of games that are gone
+     * @param array<string,true>   $lost     ids of games whose results are gone
      *
-     * @return list<Change> those that stay
+     * @return list<Entry> those that stay
      */
     private function keptChanges(
         array $changes,
@@ -558,8 +557,8 @@ final readonly class MovingEntrants
         $plan = $this->state->plan;
         // A game that's played again is no longer one that stayed with whoever was replaced
         $changes = array_map(
-            static fn (Change $change) : Change => $change instanceof Replaced
-                ? new Replaced(
+            static fn (Entry $change) : Entry => $change instanceof ReplacementEntry
+                ? new ReplacementEntry(
                     $change->entrant,
                     $change->by,
                     $change->results,
@@ -573,14 +572,14 @@ final readonly class MovingEntrants
         return array_values(
             array_filter(
                 $changes,
-                function (Change $change) use ($plan, $finished, $lineups, $games, $gone, $lost) : bool {
-                    if ($change instanceof Cancellation) {
+                function (Entry $change) use ($plan, $finished, $lineups, $games, $gone, $lost) : bool {
+                    if ($change instanceof CancellationEntry) {
                         return isset($games[$change->game]) && null !== $games[$change->game]->cancelReason;
                     }
-                    if ($change instanceof AddedGame || $change instanceof AddedDecidingGame) {
+                    if ($change instanceof AddedGameEntry || $change instanceof AddedDecidingGameEntry) {
                         return isset($games[$change->game]);
                     }
-                    if ($change instanceof MovedGame || $change instanceof Corrected) {
+                    if ($change instanceof MovedGameEntry || $change instanceof CorrectionEntry) {
                         return !isset($gone[$change->game]);
                     }
                     if ($change instanceof PointsAdjustment) {

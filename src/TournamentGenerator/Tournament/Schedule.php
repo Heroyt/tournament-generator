@@ -8,8 +8,8 @@ use Random\Engine\Xoshiro256StarStar;
 use Random\Randomizer;
 use TournamentGenerator\Entrant;
 use TournamentGenerator\Exception\CannotFinishRoundException;
+use TournamentGenerator\Exception\FinishRefusal;
 use TournamentGenerator\Exception\InvalidPlanException;
-use TournamentGenerator\FinishedRound;
 use TournamentGenerator\Game;
 use TournamentGenerator\Group;
 use TournamentGenerator\Id;
@@ -68,7 +68,7 @@ final readonly class Schedule
      * rounds after them.
      *
      * @param int                              $finished the index of the round that was finished
-     * @param array<int,FinishedRound>         $done     all finished rounds by now
+     * @param array<int,Finishing>             $done     all finished rounds by now
      * @param array<list<int|OpenSpot|string>> $lineups  who has each spot by now
      * @param list<Game>                       $games    those that are left, with who plays in them by now
      *
@@ -95,7 +95,9 @@ final readonly class Schedule
             return $this->arrangedAnew($done, $created, $games, $this->state->moves);
         } catch (InvalidPlanException $e) {
             throw new CannotFinishRoundException(
-                sprintf("%s can't be finished. %s", ucfirst($plan->roundName($finished)), $e->getMessage())
+                sprintf("%s can't be finished. %s", ucfirst($plan->roundName($finished)), $e->getMessage()),
+                FinishRefusal::TooManyGames,
+                previous: $e,
             );
         }
     }
@@ -106,11 +108,11 @@ final readonly class Schedule
      *
      * @param null|list<string>             $order   ids in the order they had, null if it isn't known: then they're
      *                                               ordered anew if finishing the round could have moved any
-     * @param list<array{Game,null|string}> $removed the removed deciding games, see FinishedRound
-     * @param array<int,FinishedRound>      $done    the rounds that are still finished
+     * @param list<array{Game,null|string}> $removed the removed deciding games, see Finishing
+     * @param array<int,Finishing>          $done    the rounds that are still finished
      * @param list<Game>                    $games   those that are left, with who plays in them by now
      * @param bool                          $dropped whether games of open groups or moves by hand are gone
-     * @param list<MovedGame>               $moves   the moves by hand that are left, as they were made
+     * @param list<MovedGameEntry>          $moves   the moves by hand that are left, as they were made
      *
      * @return list<Game>
      *
@@ -169,10 +171,10 @@ final readonly class Schedule
     }
 
     /**
-     * @param array<int,FinishedRound> $done    all finished rounds
-     * @param array<list<Game>>        $created the games that are new, by the id of their group
-     * @param list<Game>               $games   those there are already
-     * @param list<MovedGame>          $moves   the moves by hand, as they were made
+     * @param array<int,Finishing> $done    all finished rounds
+     * @param array<list<Game>>    $created the games that are new, by the id of their group
+     * @param list<Game>           $games   those there are already
+     * @param list<MovedGameEntry> $moves   the moves by hand, as they were made
      *
      * @return list<Game> all of them, what comes after the last played game ordered again: first the games of all current
      *                    rounds together, then those of the rounds after them. Deciding and added games come after the
@@ -231,10 +233,10 @@ final readonly class Schedule
      * The games after the plan ahead was changed: those of the other groups keep their order, and the games of the
      * groups that haven't started are ordered anew after them, by the plan's order. Then the moves by hand are repeated.
      *
-     * @param array<int,FinishedRound> $done  the finished rounds
-     * @param list<Game>               $games those of started rounds, in their order
-     * @param array<list<Game>>        $ahead those of the other groups, by the id of their group
-     * @param list<MovedGame>          $moves the moves by hand, as they were made
+     * @param array<int,Finishing> $done  the finished rounds
+     * @param list<Game>           $games those of started rounds, in their order
+     * @param array<list<Game>>    $ahead those of the other groups, by the id of their group
+     * @param list<MovedGameEntry> $moves the moves by hand, as they were made
      *
      * @return list<Game>
      *
@@ -266,9 +268,9 @@ final readonly class Schedule
      * behind a played one by now, or if the game it was put before is gone or over. A game never goes before the last
      * played one, which ordering anew keeps as it was, nor further than window() allows.
      *
-     * @param list<MovedGame>          $moves as they were made
-     * @param array<int,FinishedRound> $done  the finished rounds
-     * @param list<Game>               $games
+     * @param list<MovedGameEntry> $moves as they were made
+     * @param array<int,Finishing> $done  the finished rounds
+     * @param list<Game>           $games
      *
      * @return list<Game>
      */
@@ -295,7 +297,7 @@ final readonly class Schedule
     /**
      * Whether nothing can be played before the game anymore: it has a result or its round is finished.
      *
-     * @param array<int,FinishedRound> $done the finished rounds
+     * @param array<int,Finishing> $done the finished rounds
      */
     public function isOver(Game $game, array $done) : bool {
         return isset($this->state->results[$game->id]) || isset($done[$this->state->plan->roundOf($game->group)]);
@@ -305,8 +307,8 @@ final readonly class Schedule
      * Where a game can be played: after all games of the rounds its round waits for, and before all games of the rounds
      * that wait for its round. Games of finished rounds are over and don't matter.
      *
-     * @param array<int,FinishedRound> $done  the finished rounds
-     * @param list<Game>               $games without the game itself
+     * @param array<int,Finishing> $done  the finished rounds
+     * @param list<Game>           $games without the game itself
      *
      * @return array{int,int} the first and the last place among the others that the game can be put at
      */
@@ -370,9 +372,9 @@ final readonly class Schedule
      * A game added since a round was finished isn't in the old order, which can have put games of later rounds in front
      * of it.
      *
-     * @param list<string>             $order ids of the games in the old order
-     * @param array<int,FinishedRound> $done  the finished rounds
-     * @param list<Game>               $games
+     * @param list<string>         $order ids of the games in the old order
+     * @param array<int,Finishing> $done  the finished rounds
+     * @param list<Game>           $games
      *
      * @return list<Game>
      */
@@ -395,8 +397,8 @@ final readonly class Schedule
     }
 
     /**
-     * @param array<int,FinishedRound> $done  the finished rounds
-     * @param list<Game>               $games
+     * @param array<int,Finishing> $done  the finished rounds
+     * @param list<Game>           $games
      *
      * @return list<Game> the games with one more at the place, or as near to it as window() allows: a game moved by
      *                    hand can have games of later rounds in front of the usual places
@@ -409,8 +411,8 @@ final readonly class Schedule
     }
 
     /**
-     * @param array<int,FinishedRound> $done  the finished rounds
-     * @param list<Game>               $games
+     * @param array<int,Finishing> $done  the finished rounds
+     * @param list<Game>           $games
      *
      * @return int where another game of a current round goes: after those, but not before a played one
      */
@@ -767,7 +769,10 @@ final readonly class Schedule
                         ? ''
                         : ' If an entrant who has withdrawn is what makes the number not fit, undo the withdrawal with '
                         . 'restoreEntrant(), finish the round and withdraw them again.',
-                )
+                ),
+                FinishRefusal::Pairing,
+                groups: [$group->id],
+                previous: $e,
             );
         }
     }

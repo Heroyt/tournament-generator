@@ -26,8 +26,8 @@ use TournamentGenerator\Ranking\RankingRule;
 use TournamentGenerator\Tournament\Additions;
 use TournamentGenerator\Tournament\Adjustments;
 use TournamentGenerator\Tournament\Cancellations;
-use TournamentGenerator\Tournament\Change;
 use TournamentGenerator\Tournament\Corrections;
+use TournamentGenerator\Tournament\History;
 use TournamentGenerator\Tournament\LineupChanges;
 use TournamentGenerator\Tournament\Moves;
 use TournamentGenerator\Tournament\PlanChanges;
@@ -151,17 +151,43 @@ final readonly class Tournament
      * @throws UnknownCategoryException
      */
     public function currentRound(Category|int|string|null $category = null) : ?Round {
+        $round = $this->currentIndex($category);
+
+        return null === $round ? null : $this->plan->rounds[$round];
+    }
+
+    /**
+     * Which round of its category is being played, from 1; null where currentRound() is. FinishedRound numbers the
+     * finished ones in the same way.
+     *
+     * @param null|Category|int|string $category the round of this category; it has to be named if several rounds are
+     *                                           being played
+     *
+     * @throws AmbiguousRoundException  if several rounds are being played and no category is given
+     * @throws UnknownCategoryException
+     */
+    public function currentRoundNumber(Category|int|string|null $category = null) : ?int {
+        $round = $this->currentIndex($category);
+
+        return null === $round ? null : $this->plan->roundNumber($round);
+    }
+
+    /**
+     * @return null|int the index of the round that's meant by currentRound()
+     */
+    private function currentIndex(Category|int|string|null $category) : ?int {
         if (null !== $category) {
             $round = $this->state->currentOf($this->plan->category($category));
         } elseif (count($this->state->current) > 1) {
             throw new AmbiguousRoundException(
-                sprintf('Several rounds are being played, name the category: %s.', $this->state->currentCategories())
+                sprintf('Several rounds are being played, name the category: %s.', $this->state->categoriesOf($this->state->current)),
+                $this->state->categoryIds($this->state->current),
             );
         } else {
             $round = $this->state->current[0] ?? null;
         }
 
-        return null === $round ? null : $this->plan->rounds[$round];
+        return $round;
     }
 
     /**
@@ -361,14 +387,14 @@ final readonly class Tournament
      *                                      work with one more or the tournament would get too many games
      */
     #[NoDiscard]
-    public function addEntrant(Group|int|string $group, Entrant|int|string $entrant) : self {
+    public function addLateEntrant(Group|int|string $group, Entrant|int|string $entrant) : self {
         return self::of(new LineupChanges($this->state)->join($group, $entrant));
     }
 
     /**
      * Removes a late entrant from a group of a current round, as if it had never joined: its games are gone, and so are
      * cancellations and moves of them and orders by hand that name it. Their ids aren't used again. Later groups that
-     * had got more entrants are paired again, as addEntrant() does.
+     * had got more entrants are paired again, as addLateEntrant() does.
      *
      * Only somebody who has no result can be removed, and of several late entrants of a group the one who joined last
      * first.
@@ -517,19 +543,31 @@ final readonly class Tournament
     }
 
     /**
+     * The finished rounds with who moved on from which group to which spot, and the ties that the seeding settled.
+     *
+     * @param null|Category|int|string $category only the rounds of this category
+     *
+     * @return list<FinishedRound<TEntrant>> in the order they were finished
+     *
+     * @throws UnknownCategoryException
+     */
+    public function finishedRounds(Category|int|string|null $category = null) : array {
+        /** @var array<int,FinishedRound<TEntrant>> $rounds the state doesn't know the class of the entrants */
+        $rounds = new History($this->state)->finishedRounds(null === $category ? null : $this->plan->category($category));
+
+        return array_values($rounds);
+    }
+
+    /**
      * The ties of the finished rounds in which the seeding decided the order of those who moved on.
      *
-     * @return list<Tie> in the order they were decided
+     * @return list<Tie<TEntrant>> in the order they were decided
      */
     public function tiesDecidedBySeeding() : array {
-        $ties = [];
-        foreach ($this->state->finished as $round) {
-            foreach ($round->ties as [$group, $ids]) {
-                $ties[] = new Tie($group, array_map($this->plan->entrant(...), $ids));
-            }
-        }
+        /** @var array<int,Tie<TEntrant>> $ties the state doesn't know the class of the entrants */
+        $ties = new History($this->state)->tiesDecidedBySeeding();
 
-        return $ties;
+        return array_values($ties);
     }
 
     /**
@@ -563,6 +601,9 @@ final readonly class Tournament
      * with fromState().
      *
      * Reopening a round after that keeps the changed plan.
+     *
+     * A correction of a game whose result was removed after reopening its round isn't listed by changes() anymore if it
+     * names somebody whom the new plan doesn't have.
      *
      * @template TNew of Entrant|int|string
      *
@@ -619,19 +660,17 @@ final readonly class Tournament
     }
 
     /**
-     * @return list<PlanChange|PointsAdjustment<TEntrant>> the changes of the plan and the points added or taken, in the
-     *                                                     order of time
+     * Everything the organiser has done by hand that still applies, in the order of time: one object of its kind for
+     * each, see Change. An undone change isn't listed: a restored game or entrant, a removed game or adjustment, or a
+     * change of a round that reopenRound() dropped. A correction stays, with what it set.
+     *
+     * @return list<Change<TEntrant>>
      */
     public function changes() : array {
-        /** @var list<PlanChange|PointsAdjustment<TEntrant>> $changes the state doesn't know the class of the entrants */
-        $changes = array_values(
-            array_filter(
-                $this->state->changes,
-                static fn (Change $change) : bool => $change instanceof PlanChange || $change instanceof PointsAdjustment,
-            )
-        );
+        /** @var array<int,Change<TEntrant>> $changes the state doesn't know the class of the entrants */
+        $changes = new History($this->state)->changes();
 
-        return $changes;
+        return array_values($changes);
     }
 
     /**
@@ -704,11 +743,24 @@ final readonly class Tournament
     }
 
     /**
-     * @return list<OrderByHand> those that change nothing, as the results are now: their entrants aren't level anymore,
-     *                           or somebody else is level with them
+     * The orders set by hand, with their group, entrants, reason and whether they count: they name who has taken over
+     * results, and not those who have left. One of which fewer than two are left keeps its entrants and doesn't count.
+     *
+     * @return list<OrderByHand<TEntrant>> in the order they were set
+     */
+    public function ordersByHand() : array {
+        /** @var array<int,OrderByHand<TEntrant>> $orders the state doesn't know the class of the entrants */
+        $orders = new Ties($this->state)->orders();
+
+        return array_values($orders);
+    }
+
+    /**
+     * @return list<OrderByHand<TEntrant>> those that change nothing, as the results are now: their entrants aren't level
+     *                                     anymore, or somebody else is level with them
      */
     public function ordersByHandNotCounting() : array {
-        return new Ties($this->state)->ordersNotCounting();
+        return array_values(array_filter($this->ordersByHand(), static fn (OrderByHand $order) : bool => !$order->counts));
     }
 
     /**

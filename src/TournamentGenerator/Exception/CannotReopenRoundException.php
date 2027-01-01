@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace TournamentGenerator\Exception;
 
 use RuntimeException;
+use Throwable;
 use TournamentGenerator\Category;
 use TournamentGenerator\Entrant;
 use TournamentGenerator\Game;
@@ -32,9 +33,14 @@ final class CannotReopenRoundException extends RuntimeException implements Tourn
      *                                                        finished, would be dropped
      * @param list<LateEntrant>               $lateEntrants   who joined groups of those rounds late
      * @param list<PointsAdjustment<Entrant>> $adjustments    points added or taken in groups of those rounds
+     * @param null|int|string                 $category       the id of the category whose round was to be reopened, if
+     *                                                        it has no finished one
+     * @param list<int|string>                $groups         ids of the groups that are in the way
+     * @param list<int|string>                $entrants       ids of the entrants the refusal is about
      */
     public function __construct(
         string $message,
+        public readonly ReopenRefusal $refusal,
         public readonly array $playedGames = [],
         public readonly ?Category $reopenFirst = null,
         public readonly array $cancelledGames = [],
@@ -44,7 +50,11 @@ final class CannotReopenRoundException extends RuntimeException implements Tourn
         public readonly array $movedGames = [],
         public readonly array $lateEntrants = [],
         public readonly array $adjustments = [],
+        public readonly int|string|null $category = null,
+        public readonly array $groups = [],
+        public readonly array $entrants = [],
+        ?Throwable $previous = null,
     ) {
-        parent::__construct($message);
+        parent::__construct($message, previous: $previous);
     }
 }

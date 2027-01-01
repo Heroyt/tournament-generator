@@ -12,7 +12,7 @@ use TournamentGenerator\Replacement;
  *
  * @internal
  */
-final readonly class Replaced implements Change
+final readonly class ReplacementEntry implements Entry
 {
     public const string KIND = 'replacement';
 

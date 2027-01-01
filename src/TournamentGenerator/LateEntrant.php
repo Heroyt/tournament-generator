@@ -4,12 +4,16 @@ declare(strict_types=1);
 
 namespace TournamentGenerator;
 
-use TournamentGenerator\Tournament\Change;
+use TournamentGenerator\Tournament\Entry;
 
 /**
- * An entrant who joined a group of a round that had already started, see Tournament::addEntrant().
+ * An entrant who joined a group of a round that had already started, see Tournament::addLateEntrant().
+ *
+ * @template-covariant TEntrant of Entrant = Entrant
+ *
+ * @implements Change<TEntrant>
  */
-final readonly class LateEntrant implements Change
+final readonly class LateEntrant implements Change, Entry
 {
     /** The kind of change in a saved state */
     public const string KIND = 'lateEntrant';
@@ -17,8 +21,9 @@ final readonly class LateEntrant implements Change
     /**
      * @internal a tournament makes it
      *
-     * @param int|string $group id of the group
-     * @param int|string $id    the entrant's id as it was when it joined
+     * @param int|string $group   id of the group
+     * @param TEntrant   $entrant
+     * @param int|string $id      the entrant's id as it was when it joined
      */
     public function __construct(
         public int|string $group,

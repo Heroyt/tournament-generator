@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace TournamentGenerator\Tournament;
 
 use TournamentGenerator\Entrant;
-use TournamentGenerator\FinishedRound;
 use TournamentGenerator\OpenSpot;
 use TournamentGenerator\Progression\Selection;
 use TournamentGenerator\TableDifference;
@@ -20,7 +19,7 @@ final readonly class Reselection
     public function __construct(private State $state) {}
 
     /**
-     * @param array<int,FinishedRound> $previous the rounds finished before the given one, by their index
+     * @param array<int,Finishing> $previous the rounds finished before the given one, by their index
      *
      * @return Selection who moves after the round, by the rules and the tables as they are now; those who left since the
      *                   round was finished count in it
@@ -42,7 +41,7 @@ final readonly class Reselection
     }
 
     /**
-     * @return array<int,FinishedRound> the finished rounds without this one and those that couldn't start before it
+     * @return array<int,Finishing> the finished rounds without this one and those that couldn't start before it
      */
     public function before(int $round) : array {
         $dependents = $this->state->plan->dependentRounds($round);
@@ -61,7 +60,7 @@ final readonly class Reselection
     public function byTable(int $round) : ?array {
         $moved = $this->selection($round, $this->before($round))->selected();
 
-        return is_string($moved) ? null : $moved;
+        return is_array($moved) ? $moved : null;
     }
 
     /**
@@ -70,7 +69,7 @@ final readonly class Reselection
     public function correctedRounds() : array {
         $corrected = [];
         foreach ($this->state->changes as $change) {
-            if ($change instanceof Corrected) {
+            if ($change instanceof CorrectionEntry) {
                 $round = $this->state->plan->roundOf($this->state->anyGameOrRemoved($change->game)->group);
                 if (isset($this->state->finished[$round])) {
                     $corrected[$round] = true;
@@ -91,7 +90,7 @@ final readonly class Reselection
         foreach (array_keys($this->correctedRounds()) as $round) {
             $moved = $this->byTable($round);
             if (null !== $moved) {
-                $finished[$round] = new FinishedRound($moved, []);
+                $finished[$round] = new Finishing($moved, []);
             }
         }
         if ($finished === $this->state->finished) {

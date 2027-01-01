@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace TournamentGenerator\Tournament;
 
-use TournamentGenerator\FinishedRound;
 use TournamentGenerator\Game;
 use TournamentGenerator\IdentifiedEntrant;
 use TournamentGenerator\OpenSpot;
@@ -27,8 +26,8 @@ final readonly class Lineups
     private array $original;
 
     /**
-     * @param array<int,FinishedRound> $finished by the index of each finished round
-     * @param list<Change>             $changes  with the withdrawals and replacements among them
+     * @param array<int,Finishing> $finished by the index of each finished round
+     * @param list<Entry>          $changes  with the withdrawals and replacements among them
      */
     public function __construct(
         private Plan $plan,

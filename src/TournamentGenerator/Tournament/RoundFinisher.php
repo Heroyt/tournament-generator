@@ -8,6 +8,7 @@ use TournamentGenerator\Category;
 use TournamentGenerator\Entrant;
 use TournamentGenerator\Exception\AmbiguousRoundException;
 use TournamentGenerator\Exception\CannotFinishRoundException;
+use TournamentGenerator\Exception\FinishRefusal;
 use TournamentGenerator\Game;
 use TournamentGenerator\Id;
 use TournamentGenerator\Progression\Selection;
@@ -69,7 +70,8 @@ final readonly class RoundFinisher
                     Id::shown($deciding[0]->id),
                     Id::listed(array_map(static fn (Entrant $entrant) : int|string => $entrant->id(), $level[0]->entrants)),
                 ),
-                openGames: $deciding,
+                FinishRefusal::DecidingGameOpen,
+                openGames: array_map($this->state->shown(...), $deciding),
                 tie: $level[0],
             );
         }
@@ -87,7 +89,9 @@ final readonly class RoundFinisher
                     $e->getMessage(),
                     null === $e->tie->group ? 'orderByHand()' : 'orderByHand() or addDecidingGame()',
                 ),
+                FinishRefusal::Tie,
                 tie: $e->tie,
+                previous: $e,
             );
         }
     }
@@ -174,7 +178,10 @@ final readonly class RoundFinisher
      */
     private function roundToFinish(Category|int|string|null $category) : int {
         if ($this->state->isOver()) {
-            throw new CannotFinishRoundException('The tournament is over, every round is finished already.');
+            throw new CannotFinishRoundException(
+                'The tournament is over, every round is finished already.',
+                FinishRefusal::TournamentOver,
+            );
         }
         if (null !== $category) {
             return $this->roundOf($this->state->plan->category($category));
@@ -183,8 +190,9 @@ final readonly class RoundFinisher
             throw new AmbiguousRoundException(
                 sprintf(
                     'Several rounds are being played, say which category\'s to finish: %s.',
-                    $this->state->currentCategories(),
-                )
+                    $this->state->categoriesOf($this->state->current),
+                ),
+                $this->state->categoryIds($this->state->current),
             );
         }
 
@@ -208,7 +216,9 @@ final readonly class RoundFinisher
                     $name,
                     $plan->roundName($next),
                     $plan->roundName($plan->blockingRound($next, $this->state->finished)),
-                )
+                ),
+            null === $next ? FinishRefusal::CategoryOver : FinishRefusal::CategoryWaits,
+            category: $category->id,
         );
     }
 
@@ -232,6 +242,7 @@ final readonly class RoundFinisher
                 ucfirst($this->state->plan->roundName($round)),
                 Id::ofGames($open),
             ),
+            FinishRefusal::OpenGames,
             openGames: array_map($this->state->shown(...), $open),
         );
     }

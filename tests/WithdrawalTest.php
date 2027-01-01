@@ -646,9 +646,9 @@ final class WithdrawalTest extends TestCase
             [fn () => $twice->withdraw(7), LineupRefusal::Replaced],
             // The old one still has a row in the group
             [fn () => $twice->replace(9, 1), LineupRefusal::AlreadyInRound],
-            [fn () => $twice->addEntrant('B', 1), LineupRefusal::AlreadyInRound],
-            [fn () => $tournament->replace(3, 7)->addEntrant('B', 3), LineupRefusal::Replaced],
-            [fn () => $tournament->withdraw(8)->addEntrant('A', 8), LineupRefusal::Withdrawn],
+            [fn () => $twice->addLateEntrant('B', 1), LineupRefusal::AlreadyInRound],
+            [fn () => $tournament->replace(3, 7)->addLateEntrant('B', 3), LineupRefusal::Replaced],
+            [fn () => $tournament->withdraw(8)->addLateEntrant('A', 8), LineupRefusal::Withdrawn],
         ];
         foreach ($refusals as $i => [$change, $why]) {
             self::assertSame($why, self::refused($change)->refusal, (string) $i);
@@ -755,7 +755,7 @@ final class WithdrawalTest extends TestCase
 
     public function testLateEntrantsWithdrawAndAreReplaced() : void {
         $tournament = self::group([1, 2, 3]);
-        $late = $tournament->withdraw(1)->addEntrant('A', 4);
+        $late = $tournament->withdraw(1)->addLateEntrant('A', 4);
 
         // Everyone who is there wins against whoever has withdrawn, also who came late
         $game = self::between($late, 4, 1);
@@ -769,9 +769,9 @@ final class WithdrawalTest extends TestCase
         self::assertTrue(self::playOut($restored)->isOver());
 
         // A replaced late entrant's spot goes to the new one, also after somebody else joins
-        $substituted = $tournament->addEntrant('A', 4)->replace(4, 5);
+        $substituted = $tournament->addLateEntrant('A', 4)->replace(4, 5);
         self::assertSame(LineupRefusal::Replaced, self::refused(static fn () => $substituted->removeLateEntrant('A', 4))->refusal);
-        $replaced = self::reload($substituted->addEntrant('A', 6));
+        $replaced = self::reload($substituted->addLateEntrant('A', 6));
         self::between($replaced, 5, 6);
         self::assertSame([], array_filter($replaced->games(), static fn (Game $game) : bool => in_array(4, self::names($game->entrants), true)));
         self::assertSame(LineupRefusal::NotLateEntrant, self::refused(static fn () => $replaced->removeLateEntrant('A', 5))->refusal);
@@ -894,7 +894,7 @@ final class WithdrawalTest extends TestCase
             $choice < 3              => $tournament->withdraw($entrant, self::pick(Withdrawal::cases(), $random) ?? Withdrawal::OpenGamesLost),
             3 === $choice            => $tournament->restoreEntrant(self::pick($withdrawn, $random) ?? $entrant),
             $choice < 6              => $tournament->replace($entrant, $next++, self::pick(Replacement::cases(), $random) ?? Replacement::StartsAtZero),
-            6 === $choice            => $tournament->addEntrant($group, $next++),
+            6 === $choice            => $tournament->addLateEntrant($group, $next++),
             7 === $choice            => $tournament->removeLateEntrant($group, $next - $random->getInt(1, 3)),
             8 === $choice && null !== $game  => $tournament->cancelGame($game, 'Time.'),
             9 === $choice && null !== $game  => $tournament->addGame($game->group, self::names(array_filter($game->entrants, static fn (Entrant $one) : bool => !in_array($one, $game->withdrawn, true)))),

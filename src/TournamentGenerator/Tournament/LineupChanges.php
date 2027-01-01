@@ -32,7 +32,7 @@ final readonly class LineupChanges
     public function __construct(private State $state) {}
 
     /**
-     * See Tournament::addEntrant().
+     * See Tournament::addLateEntrant().
      */
     public function join(Group|int|string $group, Entrant|int|string $entrant) : State {
         $group = $this->state->group($group);
@@ -129,7 +129,7 @@ final readonly class LineupChanges
         if (null === $id) {
             throw new InvalidLineupChangeException(
                 sprintf(
-                    'Group %s has no late entrant %s. Only somebody who joined with addEntrant() can be removed.',
+                    'Group %s has no late entrant %s. Only somebody who joined with addLateEntrant() can be removed.',
                     $name,
                     Id::shown($given),
                 ),
@@ -199,7 +199,7 @@ final readonly class LineupChanges
         $adjustments = array_values(
             array_filter(
                 $this->state->changes,
-                static fn (Change $change) : bool => $change instanceof PointsAdjustment
+                static fn (Entry $change) : bool => $change instanceof PointsAdjustment
                     && $change->group === $group->id
                     && $change->id() === $id,
             )
@@ -239,7 +239,7 @@ final readonly class LineupChanges
         $kept = array_values(
             array_filter(
                 $this->state->changes,
-                fn (Change $change) : bool => match (true) {
+                fn (Entry $change) : bool => match (true) {
                     $change instanceof LateEntrant => !$change->isOf($group->id, $id),
                     $change instanceof OrderByHand => !$change->names($id)
                         || ($change->round ?? $this->state->plan->roundOf((string) $change->group)) !== $round,
@@ -375,7 +375,7 @@ final readonly class LineupChanges
             );
         }
         $changes = array_map(
-            static fn (Change $change) : Change => $change instanceof OrderByHand ? $change->of($plan) : $change,
+            static fn (Entry $change) : Entry => $change instanceof OrderByHand ? $change->of($plan) : $change,
             $next->changesWithout(...$removed),
         );
 

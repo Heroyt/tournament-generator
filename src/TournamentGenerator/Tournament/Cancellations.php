@@ -89,7 +89,7 @@ final readonly class Cancellations
         $cancelled = $changes = [];
         foreach ($games as $open) {
             $cancelled[$open->id] = $open->withCancelReason($reason);
-            $changes[] = new Cancellation($open->id, $reason);
+            $changes[] = new CancellationEntry($open->id, $reason);
         }
 
         return $this->state->with(
@@ -125,7 +125,7 @@ final readonly class Cancellations
             changes: array_values(
                 array_filter(
                     $this->state->changes,
-                    static fn (Change $change) : bool => !$change instanceof Cancellation || $change->game !== $game->id,
+                    static fn (Entry $change) : bool => !$change instanceof CancellationEntry || $change->game !== $game->id,
                 )
             ),
         );

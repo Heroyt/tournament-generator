@@ -6,7 +6,9 @@ namespace TournamentGenerator\Tournament;
 
 use TournamentGenerator\Category;
 use TournamentGenerator\Entrant;
+use TournamentGenerator\Exception\InvalidPlanException;
 use TournamentGenerator\Exception\InvalidSettlementException;
+use TournamentGenerator\Exception\SettlementRefusal;
 use TournamentGenerator\Game;
 use TournamentGenerator\Group;
 use TournamentGenerator\Id;
@@ -41,7 +43,10 @@ final readonly class Ties
         $plan = $this->state->plan;
         if (null === $group || $group instanceof Category || (!$group instanceof Group && $plan->hasCategory($group))) {
             if ($this->state->isOver()) {
-                throw new InvalidSettlementException("The tournament is over, its ties can't be settled anymore.");
+                throw new InvalidSettlementException(
+                    "The tournament is over, its ties can't be settled anymore.",
+                    SettlementRefusal::TournamentOver,
+                );
             }
             $category = null === $group ? null : $this->state->plan->category($group);
             $group = null;
@@ -51,7 +56,7 @@ final readonly class Ties
             $this->refuseSettling($group);
             $subject = sprintf('Group %s', Id::shown($group->id));
         }
-        $this->refuseReason($subject, $reason);
+        $this->refuseReason($subject, $reason, $group);
         $round = null === $group ? $this->roundAcross($category, $entrants) : $this->state->plan->roundOf($group->id);
 
         return $this->ordered($group, $round, $entrants, $reason);
@@ -74,19 +79,21 @@ final readonly class Ties
                         "%s isn't in %s, whose result is corrected: only its ties can be settled with the correction.",
                         $subject,
                         $this->state->plan->roundName($round),
-                    )
+                    ),
+                    SettlementRefusal::OtherRound,
+                    $group->id,
                 );
             }
         }
-        $this->refuseReason($subject, $reason);
+        $this->refuseReason($subject, $reason, $group);
 
         return $this->ordered($group, $round, $entrants, $reason);
     }
 
-    private function refuseReason(string $subject, string $reason) : void {
+    private function refuseReason(string $subject, string $reason, ?Group $group) : void {
         $problem = Reason::problem($reason, 'an order by hand');
         if (null !== $problem) {
-            throw new InvalidSettlementException("{$subject}: {$problem}");
+            throw new InvalidSettlementException("{$subject}: {$problem}", SettlementRefusal::InvalidReason, $group?->id);
         }
     }
 
@@ -109,15 +116,20 @@ final readonly class Ties
                     $subject,
                     self::named($missing),
                     self::named($chosen),
-                )
+                ),
+                SettlementRefusal::IncompleteTie,
+                $group?->id,
+                array_map(static fn (Entrant $entrant) : int|string => $entrant->id(), $missing),
             );
         }
 
-        $order = new OrderByHand($group?->id, $chosen, $reason, $ids, null === $group ? $round : null);
+        $order = null === $group
+            ? new OrderByHand(null, $chosen, $reason, $ids, $round, array_map(fn (int|string $id) : int|string => $this->groupIn($round, $id), $ids))
+            : new OrderByHand($group->id, $chosen, $reason, $ids, null, [$group->id]);
         $changes = array_values(
             array_filter(
                 $this->state->changes,
-                function (Change $other) use ($order) : bool {
+                function (Entry $other) use ($order) : bool {
                     $standing = $other instanceof OrderByHand ? $this->state->standingOrder($other) : null;
 
                     return null === $standing || !$order->isOfSameEntrants($standing);
@@ -149,21 +161,48 @@ final readonly class Ties
     }
 
     /**
-     * @return list<OrderByHand> those that change nothing, as the results are now
+     * Every order by hand as it applies by now, saying whether it counts: naming who has taken over results, without
+     * those who have left, as it was set if fewer than two are left of it.
+     *
+     * @return array<int,OrderByHand> by their place among the changes, in the order of time
      */
-    public function ordersNotCounting() : array {
-        return array_values(
-            array_filter(
-                $this->state->orders,
-                function (OrderByHand $order) : bool {
-                    $ties = null === $order->group
-                        ? $this->tiesAcross((int) $order->round)
-                        : $this->tiesOf($this->state->group($order->group));
+    public function orders() : array {
+        $orders = $later = [];
+        foreach (array_reverse($this->state->changes, true) as $place => $change) {
+            if (!$change instanceof OrderByHand) {
+                continue;
+            }
+            $standing = $this->state->standingOrder($change);
+            // Where those who left made two alike, the later one counts
+            $orders[$place] = ($standing ?? $change)->counting(
+                null !== $standing && !array_any($later, $standing->isOfSameEntrants(...)) && $this->isCounting($standing)
+            );
+            if (null !== $standing) {
+                $later[] = $standing;
+            }
+        }
 
-                    return !array_any($ties, $order->isFor(...));
-                },
-            )
-        );
+        return array_reverse($orders, true);
+    }
+
+    /**
+     * @return OrderByHand the order as given, saying whether it counts
+     */
+    public function marked(OrderByHand $order) : OrderByHand {
+        $standing = $this->state->standingOrder($order);
+
+        return $order->counting(null !== $standing && $this->isCounting($standing));
+    }
+
+    /**
+     * Whether exactly the entrants of the order are level, as the results are now.
+     */
+    private function isCounting(OrderByHand $order) : bool {
+        $ties = null === $order->group
+            ? $this->tiesAcross((int) $order->round)
+            : $this->tiesOf($this->state->group($order->group));
+
+        return array_any($ties, $order->isFor(...));
     }
 
     /**
@@ -185,19 +224,43 @@ final readonly class Ties
                     'Group %s: the numbers of its games are used up, %d is the highest one.',
                     Id::shown($group->id),
                     Limits::GAME_NUMBER,
-                )
+                ),
+                SettlementRefusal::TooManyGames,
+                $group->id,
             );
         }
         $spots = array_map(static fn (int|string $id) : int => (int) array_search($id, $lineup, true), $ids);
-        $game = Game::at($this->state->plan, $group, $lineup, "{$group->id}-{$number}", $spots, deciding: true);
+
+        try {
+            $game = Game::at($this->state->plan, $group, $lineup, "{$group->id}-{$number}", $spots, deciding: true);
+        } catch (InvalidPlanException $e) {
+            throw new InvalidSettlementException(
+                $e->getMessage() . ' Settle the tie with fewer entrants a game, or with orderByHand().',
+                SettlementRefusal::GameSize,
+                $group->id,
+                $ids,
+                previous: $e,
+            );
+        }
         assert(null !== $game);
+
+        try {
+            $games = new Schedule($this->state)->adding($game);
+        } catch (InvalidPlanException $e) {
+            throw new InvalidSettlementException(
+                sprintf('Group %s: %s', Id::shown($group->id), $e->getMessage()),
+                SettlementRefusal::TooManyGames,
+                $group->id,
+                previous: $e,
+            );
+        }
 
         $gameNumbers = $this->state->gameNumbers;
         $gameNumbers[$group->id] = $number;
 
         return $this->state->with(
-            games: new Schedule($this->state)->adding($game),
-            changes: [...$this->state->changes, new AddedDecidingGame($game->id)],
+            games: $games,
+            changes: [...$this->state->changes, new AddedDecidingGameEntry($game->id)],
             gameNumbers: $gameNumbers,
         );
     }
@@ -214,13 +277,19 @@ final readonly class Ties
                         ? "Game %s isn't a deciding game, removeGame() removes it."
                         : "Game %s isn't a deciding game, only those can be removed.",
                     Id::shown($game->id),
-                )
+                ),
+                SettlementRefusal::NotDecidingGame,
+                $game->group,
+                game: $this->state->shown($game),
             );
         }
-        $this->refuseSettling($this->state->group($game->group));
+        $this->refuseSettling($this->state->group($game->group), $game);
         if (isset($this->state->results[$game->id])) {
             throw new InvalidSettlementException(
-                sprintf('Game %s has a result, which has to be removed first.', Id::shown($game->id))
+                sprintf('Game %s has a result, which has to be removed first.', Id::shown($game->id)),
+                SettlementRefusal::HasResult,
+                $game->group,
+                game: $this->state->shown($game),
             );
         }
 
@@ -323,7 +392,10 @@ final readonly class Ties
      */
     private function tieToSettle(Group $group, array $entrants) : array {
         return self::tieOf($this->tiesOf($group), $entrants) ?? throw new InvalidSettlementException(
-            sprintf("Group %s: %s aren't level.", Id::shown($group->id), self::named($entrants))
+            sprintf("Group %s: %s aren't level.", Id::shown($group->id), self::named($entrants)),
+            SettlementRefusal::NotLevel,
+            $group->id,
+            self::idsOf($entrants),
         );
     }
 
@@ -334,7 +406,9 @@ final readonly class Ties
      */
     private function tieAcrossToSettle(int $round, array $entrants) : array {
         return self::tieOf($this->tiesAcross($round), $entrants) ?? throw new InvalidSettlementException(
-            sprintf("Across groups: %s aren't level.", self::named($entrants))
+            sprintf("Across groups: %s aren't level.", self::named($entrants)),
+            SettlementRefusal::NotLevel,
+            entrants: self::idsOf($entrants),
         );
     }
 
@@ -353,7 +427,7 @@ final readonly class Ties
 
         $round = $this->state->plan->roundOf($group->id);
 
-        return self::members($known, $this->left($known, $round), $entrants, sprintf('Group %s', Id::shown($group->id)));
+        return self::members($known, $this->left($known, $round), $entrants, sprintf('Group %s', Id::shown($group->id)), $group->id);
     }
 
     /**
@@ -376,10 +450,27 @@ final readonly class Ties
                         isset($this->state->finished[$round])
                             ? 'with null in place of the group: settle(null, ...)'
                             : OrderByHand::howToOrderAcross($this->state->plan, $round),
-                    )
+                    ),
+                    SettlementRefusal::ForeignEntrant,
+                    $group->id,
+                    [$id],
+                    $other->id,
                 );
             }
         }
+    }
+
+    /**
+     * @return int|string the id of the group of the round that has the entrant
+     */
+    private function groupIn(int $round, int|string $entrant) : int|string {
+        $group = array_find(
+            $this->state->plan->rounds[$round]->groups,
+            fn (Group $group) : bool => in_array($entrant, $this->state->lineups->known($group->id), true),
+        );
+        assert(null !== $group);
+
+        return $group->id;
     }
 
     /**
@@ -390,7 +481,7 @@ final readonly class Ties
     private function membersOfRound(int $round, array $entrants) : array {
         $known = $this->knownInRound($round);
 
-        return self::members($known, $this->left($known, $round), $entrants, ucfirst($this->state->plan->roundName($round)));
+        return self::members($known, $this->left($known, $round), $entrants, ucfirst($this->state->plan->roundName($round)), null);
     }
 
     /**
@@ -414,7 +505,9 @@ final readonly class Ties
     private function roundAcross(?Category $category, array $entrants) : int {
         if (null !== $category) {
             return $this->state->currentOf($category) ?? throw new InvalidSettlementException(
-                sprintf("Across groups: category %s has no round that's being played.", Id::shown($category->id))
+                sprintf("Across groups: category %s has no round that's being played.", Id::shown($category->id)),
+                SettlementRefusal::NoCurrentRound,
+                categories: [$category->id],
             );
         }
         if (1 === count($this->state->current)) {
@@ -428,14 +521,23 @@ final readonly class Ties
         }
         $names = self::named($entrants);
 
+        if ([] === $level) {
+            throw new InvalidSettlementException(
+                "Across groups: {$names} aren't level in any round that's being played.",
+                SettlementRefusal::NotLevel,
+                entrants: self::idsOf($entrants),
+            );
+        }
+
         throw new InvalidSettlementException(
-            [] === $level
-                ? "Across groups: {$names} aren't level in any round that's being played."
-                : sprintf(
-                    'Across groups: %s are level in several categories, name one of them in place of the group: %s.',
-                    $names,
-                    $this->state->categoriesOf($level),
-                )
+            sprintf(
+                'Across groups: %s are level in several categories, name one of them in place of the group: %s.',
+                $names,
+                $this->state->categoriesOf($level),
+            ),
+            SettlementRefusal::AmbiguousRound,
+            entrants: self::idsOf($entrants),
+            categories: $this->state->categoryIds($level),
         );
     }
 
@@ -489,31 +591,40 @@ final readonly class Ties
      *
      * @return non-empty-list<int|string> their ids as they were when the tournament started
      */
-    private static function members(array $known, array $left, array $entrants, string $where) : array {
+    private static function members(array $known, array $left, array $entrants, string $where, int|string|null $group) : array {
         $ids = [];
         foreach ($entrants as $entrant) {
+            $given = $entrant instanceof Entrant ? $entrant->id() : $entrant;
             $id = self::idAmong($known, $entrant) ?? throw new InvalidSettlementException(
-                sprintf(
-                    '%s has no entrant %s.',
-                    $where,
-                    Id::shown($entrant instanceof Entrant ? $entrant->id() : $entrant),
-                )
+                sprintf('%s has no entrant %s.', $where, Id::shown($given)),
+                SettlementRefusal::ForeignEntrant,
+                $group,
+                [$given],
             );
             if (in_array($id, $left, true)) {
                 throw new InvalidSettlementException(
-                    sprintf('%s: the entrant %s has left the tournament, there is nothing to settle.', $where, Id::shown($id))
+                    sprintf('%s: the entrant %s has left the tournament, there is nothing to settle.', $where, Id::shown($id)),
+                    SettlementRefusal::Withdrawn,
+                    $group,
+                    [$id],
                 );
             }
             if (in_array($id, $ids, true)) {
                 throw new InvalidSettlementException(
-                    sprintf('%s: the entrant %s is named twice.', $where, Id::shown($id))
+                    sprintf('%s: the entrant %s is named twice.', $where, Id::shown($id)),
+                    SettlementRefusal::EntrantTwice,
+                    $group,
+                    [$id],
                 );
             }
             $ids[] = $id;
         }
         if (count($ids) < 2) {
             throw new InvalidSettlementException(
-                sprintf('%s: it takes two or more entrants, not %d.', $where, count($ids))
+                sprintf('%s: it takes two or more entrants, not %d.', $where, count($ids)),
+                SettlementRefusal::TooFewEntrants,
+                $group,
+                $ids,
             );
         }
 
@@ -522,29 +633,43 @@ final readonly class Ties
 
     /**
      * @param array<Entrant|int|string> $entrants
+     *
+     * @return list<int|string>
      */
-    private static function named(array $entrants) : string {
-        return Id::listed(array_map(
+    private static function idsOf(array $entrants) : array {
+        return array_values(array_map(
             static fn (Entrant|int|string $entrant) : int|string => $entrant instanceof Entrant ? $entrant->id() : $entrant,
             $entrants,
         ));
     }
 
-    private function refuseSettling(Group $group) : void {
+    /**
+     * @param array<Entrant|int|string> $entrants
+     */
+    private static function named(array $entrants) : string {
+        return Id::listed(self::idsOf($entrants));
+    }
+
+    private function refuseSettling(Group $group, ?Game $game = null) : void {
         $round = $this->state->plan->roundOf($group->id);
         if (in_array($round, $this->state->current, true)) {
             return;
         }
         $name = Id::shown($group->id);
 
+        $finished = isset($this->state->finished[$round]);
+
         throw new InvalidSettlementException(
-            isset($this->state->finished[$round])
+            $finished
                 ? sprintf(
                     "Group %s is in %s, which is finished: its ties can't be settled anymore.",
                     $name,
                     $this->state->plan->roundName($round),
                 )
-                : "Group {$name} is in {$this->state->notStarted($round)}"
+                : "Group {$name} is in {$this->state->notStarted($round)}",
+            $finished ? SettlementRefusal::RoundFinished : SettlementRefusal::RoundNotStarted,
+            $group->id,
+            game: null === $game ? null : $this->state->shown($game),
         );
     }
 }

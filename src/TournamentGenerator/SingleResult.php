@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace TournamentGenerator;
 
 use TournamentGenerator\Exception\InvalidResultException;
+use TournamentGenerator\Exception\ResultRefusal;
 
 /**
  * How a game ended for one of its entrants.
@@ -35,7 +36,9 @@ final readonly class SingleResult
 
         if (null === $score && null === $position) {
             throw new InvalidResultException(
-                sprintf('The result of %s needs a score, a position or both.', Id::shown($this->id))
+                sprintf('The result of %s needs a score, a position or both.', Id::shown($this->id)),
+                ResultRefusal::NoScoreOrPosition,
+                entrants: [$this->id],
             );
         }
         if (null !== $score && ($score > Limits::SCORE || $score < -Limits::SCORE)) {
@@ -45,7 +48,9 @@ final readonly class SingleResult
                     Id::shown($this->id),
                     Limits::SCORE,
                     $score,
-                )
+                ),
+                ResultRefusal::ScoreOutOfRange,
+                entrants: [$this->id],
             );
         }
     }

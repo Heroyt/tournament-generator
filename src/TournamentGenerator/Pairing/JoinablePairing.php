@@ -8,7 +8,7 @@ use Random\Randomizer;
 use TournamentGenerator\Exception\InvalidPlanException;
 
 /**
- * A pairing that a late entrant can join while the group is playing, see Tournament::addEntrant(). The games there are
+ * A pairing that a late entrant can join while the group is playing, see Tournament::addLateEntrant(). The games there are
  * stay as they are, the pairing only says which new ones the newcomer brings. A pairing without this refuses late
  * entrants.
  */

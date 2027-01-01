@@ -18,21 +18,21 @@ use TournamentGenerator\Withdrawal;
  */
 final readonly class Departures
 {
-    /** @var list<Withdrawn> in the order of time */
+    /** @var list<WithdrawalEntry> in the order of time */
     public array $withdrawals;
 
-    /** @var list<Replaced> in the order of time */
+    /** @var list<ReplacementEntry> in the order of time */
     public array $replacements;
 
     /**
-     * @param list<Change> $changes
+     * @param list<Entry> $changes
      */
     public function __construct(array $changes) {
         $this->withdrawals = array_values(
-            array_filter($changes, static fn (Change $change) : bool => $change instanceof Withdrawn)
+            array_filter($changes, static fn (Entry $change) : bool => $change instanceof WithdrawalEntry)
         );
         $this->replacements = array_values(
-            array_filter($changes, static fn (Change $change) : bool => $change instanceof Replaced)
+            array_filter($changes, static fn (Entry $change) : bool => $change instanceof ReplacementEntry)
         );
     }
 
@@ -40,8 +40,8 @@ final readonly class Departures
         return [] === $this->withdrawals && [] === $this->replacements;
     }
 
-    public function withdrawalOf(int|string $id) : ?Withdrawn {
-        return array_find($this->withdrawals, static fn (Withdrawn $one) : bool => $one->entrant === $id);
+    public function withdrawalOf(int|string $id) : ?WithdrawalEntry {
+        return array_find($this->withdrawals, static fn (WithdrawalEntry $one) : bool => $one->entrant === $id);
     }
 
     /**
@@ -89,7 +89,7 @@ final readonly class Departures
 
         return null !== $this->replacedBy($id) && array_any(
             $this->replacements,
-            static fn (Replaced $one) : bool => $one->entrant === $id && !in_array($round, $one->finished, true),
+            static fn (ReplacementEntry $one) : bool => $one->entrant === $id && !in_array($round, $one->finished, true),
         );
     }
 
@@ -169,7 +169,7 @@ final readonly class Departures
     public function isDeleted(array $players, int $round) : bool {
         return array_any(
             $this->withdrawals,
-            static fn (Withdrawn $one) : bool => Withdrawal::AllGamesDeleted === $one->games
+            static fn (WithdrawalEntry $one) : bool => Withdrawal::AllGamesDeleted === $one->games
                 && !in_array($round, $one->finished, true)
                 && in_array($one->entrant, $players, true),
         );

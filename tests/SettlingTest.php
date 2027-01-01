@@ -12,7 +12,6 @@ use PHPUnit\Framework\TestCase;
 use TournamentGenerator\DecidingGames;
 use TournamentGenerator\Entrant;
 use TournamentGenerator\Exception\CannotFinishRoundException;
-use TournamentGenerator\Exception\InvalidPlanException;
 use TournamentGenerator\Exception\InvalidResultException;
 use TournamentGenerator\Exception\InvalidSettlementException;
 use TournamentGenerator\Exception\TournamentException;
@@ -398,7 +397,6 @@ final class SettlingTest extends TestCase
         self::assertRefused(
             static fn () : Tournament => $tournament->addDecidingGame('A', range(1, 5)),
             "Group 'A': game 'A-11': There are no points for a game of 5 entrants",
-            InvalidPlanException::class,
         );
     }
 

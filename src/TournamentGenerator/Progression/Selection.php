@@ -8,7 +8,7 @@ use Closure;
 use Generator;
 use TournamentGenerator\Entrant;
 use TournamentGenerator\Exception\CannotFinishRoundException;
-use TournamentGenerator\FinishedRound;
+use TournamentGenerator\Exception\FinishRefusal;
 use TournamentGenerator\Group;
 use TournamentGenerator\Id;
 use TournamentGenerator\OrderByHand;
@@ -18,7 +18,8 @@ use TournamentGenerator\Table;
 use TournamentGenerator\TableRow;
 use TournamentGenerator\Tables;
 use TournamentGenerator\Tie;
-use TournamentGenerator\Tournament\Change;
+use TournamentGenerator\Tournament\Entry;
+use TournamentGenerator\Tournament\Finishing;
 use TournamentGenerator\Tournament\Lineups;
 
 /**
@@ -57,7 +58,7 @@ final readonly class Selection
     /** @var list<array{Group,int,ProgressionRule}> */
     private array $rules;
 
-    /** @var array<int,FinishedRound> */
+    /** @var array<int,Finishing> */
     private array $previous;
 
     /** @var array<Group> the source groups of all rules, by id */
@@ -90,12 +91,12 @@ final readonly class Selection
 
     /**
      * @param Lineups                                                  $lineups  who has each spot before the round is finished
-     * @param list<Change>                                             $changes  what was done by hand, which says who has left
+     * @param list<Entry>                                              $changes  what was done by hand, which says who has left
      * @param Closure(array<Group>,bool):array<Table>                  $byHand   tables of groups, by id, with their orders by
      *                                                                           hand or without them
      * @param Closure(list<TableRow>,list<OrderByHand>):list<TableRow> $across   ranks rows of different groups of the round
      * @param list<OrderByHand>                                        $orders   those across groups that count
-     * @param array<int,FinishedRound>                                 $previous the rounds finished before, by their index
+     * @param array<int,Finishing>                                     $previous the rounds finished before, by their index
      * @param null|array<int,true>                                     $gone     who left during the round, by the object of
      *                                                                           the entrant; without it everyone who has left
      */
@@ -143,10 +144,10 @@ final readonly class Selection
     }
 
     /**
-     * @return list<list<int|string>>|string who the tables move for each rule as they are, ties in the order of the
-     *                                       seeding, without any check of who that puts where; or what's wrong
+     * @return list<list<int|string>>|Problem who the tables move for each rule as they are, ties in the order of the
+     *                                        seeding, without any check of who that puts where; or what's wrong
      */
-    public function selected() : array|string {
+    public function selected() : array|Problem {
         return $this->moved(new Ordering($this->tables, $this->ordered));
     }
 
@@ -154,10 +155,10 @@ final readonly class Selection
      * @throws CannotFinishRoundException if a tie decides who moves on or into which group, if a rule selects
      *                                    something impossible or if an entrant would be in a later round twice
      */
-    public function finish() : FinishedRound {
+    public function finish() : Finishing {
         $now = new Ordering($this->tables, $this->ordered);
         $moved = $this->possible($now);
-        if (is_string($moved)) {
+        if ($moved instanceof Problem) {
             throw $this->refusedAsTheyAre($moved);
         }
         $members = $this->members($moved);
@@ -192,7 +193,7 @@ final readonly class Selection
             throw $this->refusedByTie($tie);
         }
 
-        return new FinishedRound($moved, array_values($ties));
+        return new Finishing($moved, array_values($ties));
     }
 
     /**
@@ -427,10 +428,10 @@ final readonly class Selection
      * Why the round can't be filled as the tables are. If another order of level entrants can, even against an order by
      * hand, that tie is named.
      */
-    private function refusedAsTheyAre(string $problem) : CannotFinishRoundException {
+    private function refusedAsTheyAre(Problem $problem) : CannotFinishRoundException {
         $gone = $this->gone;
         $tables = array_map(static fn (Table $table) : Table => $table->standing($gone), ($this->byHand)($this->sources, false));
-        $works = fn (Ordering $ordering) : bool => !is_string($this->possible($ordering));
+        $works = fn (Ordering $ordering) : bool => is_array($this->possible($ordering));
         // First the orders of the groups are kept, then the orders across groups, and then neither
         $orderings = (function () use ($tables) : Generator {
             foreach ([[$this->tables, $this->plain], [$tables, $this->ordered], [$tables, $this->plain]] as [$from, $across]) {
@@ -448,11 +449,11 @@ final readonly class Selection
             // An order across groups that was set for other places of the tables can't be taken back, and if it can't
             // be set differently either, something else has to change
             if (null !== $tie && (!$this->isOrdered($tie) || $this->isSettleable($tie))) {
-                return $this->refusedByTie($tie, " In this order {$problem}");
+                return $this->refusedByTie($tie, " In this order {$problem->message}");
             }
         }
 
-        return $this->refused($problem);
+        return $this->refused($problem->message, $problem->refusal, groups: $problem->groups, entrants: $problem->entrants);
     }
 
     /**
@@ -493,7 +494,7 @@ final readonly class Selection
         );
         $across = fn (TableRow ...$rows) : array => ($this->across)(array_values($rows), $orders);
         foreach ($this->candidates($tie->entrants) as $order) {
-            if (!is_string($this->possible(new Ordering($this->tables, $this->ordering($order, $orders))))) {
+            if (is_array($this->possible(new Ordering($this->tables, $this->ordering($order, $orders))))) {
                 return true;
             }
         }
@@ -800,16 +801,27 @@ final readonly class Selection
      * Who every rule moves, if that can be done: every rule selects something possible and nobody would be in a later
      * round twice.
      *
-     * @return list<list<int|string>>|string who moves for each rule, or what's wrong
+     * @return list<list<int|string>>|Problem who moves for each rule, or what's wrong
      */
-    private function possible(Ordering $ordering) : array|string {
+    private function possible(Ordering $ordering) : array|Problem {
         $moved = $this->moved($ordering);
-        if (is_string($moved)) {
+        if ($moved instanceof Problem) {
             return $moved;
         }
-        $lineups = new Lineups($this->plan, $this->previous + [$this->round => new FinishedRound($moved, [])], $this->changes)->byGroup;
+        $lineups = new Lineups($this->plan, $this->previous + [$this->round => new Finishing($moved, [])], $this->changes)->byGroup;
 
-        return FinishedRound::twice($this->plan, $lineups) ?? $moved;
+        $twice = Finishing::duplicate($lineups, $this->plan);
+        if (null === $twice) {
+            return $moved;
+        }
+        [, $id, $first, $second] = $twice;
+
+        return new Problem(
+            (string) Finishing::twice($this->plan, $lineups),
+            FinishRefusal::EntrantTwice,
+            [$first, $second],
+            [$id],
+        );
     }
 
     /**
@@ -819,14 +831,14 @@ final readonly class Selection
      * @param null|int|string             $changed       the group with another table
      * @param bool                        $acrossChanged whether the order across groups changed
      *
-     * @return list<list<int|string>>|string for each rule, or what's wrong
+     * @return list<list<int|string>>|Problem for each rule, or what's wrong
      */
     private function moved(
         Ordering $ordering,
         ?array $before = null,
         int|string|null $changed = null,
         bool $acrossChanged = false,
-    ) : array|string {
+    ) : array|Problem {
         $moved = $rests = $taken = $into = [];
         foreach ($this->rules as $n => [$group, , $rule]) {
             if ($rule instanceof Rest) {
@@ -839,7 +851,7 @@ final readonly class Selection
                 && (null === $changed || !array_any($rule->sources(), static fn (Group $source) : bool => $source->id === $changed))
                 && !($acrossChanged && $rule instanceof BestAcross);
             $ids = $unchanged ? $before[$n] : $this->select($n, $ordering);
-            if (is_string($ids)) {
+            if ($ids instanceof Problem) {
                 return $ids;
             }
             $moved[] = $ids;
@@ -847,13 +859,18 @@ final readonly class Selection
             foreach ($ids as $id) {
                 $other = $into[$round][$id] ?? null;
                 if (null !== $other) {
-                    return sprintf(
-                        'the entrant %s would move into %s twice%s.',
-                        Id::shown($id),
-                        $other === $group->id ? 'group ' . Id::shown($group->id) : $this->plan->roundName($round),
-                        $other === $group->id
-                            ? ''
-                            : sprintf(', into group %s and into group %s', Id::shown($other), Id::shown($group->id)),
+                    return new Problem(
+                        sprintf(
+                            'the entrant %s would move into %s twice%s.',
+                            Id::shown($id),
+                            $other === $group->id ? 'group ' . Id::shown($group->id) : $this->plan->roundName($round),
+                            $other === $group->id
+                                ? ''
+                                : sprintf(', into group %s and into group %s', Id::shown($other), Id::shown($group->id)),
+                        ),
+                        FinishRefusal::EntrantTwice,
+                        $other === $group->id ? [$group->id] : [$other, $group->id],
+                        [$id],
                     );
                 }
                 $into[$round][$id] = $group->id;
@@ -862,7 +879,7 @@ final readonly class Selection
         }
         foreach ($rests as $n) {
             $ids = $this->select($n, $ordering, $taken);
-            if (is_string($ids)) {
+            if ($ids instanceof Problem) {
                 return $ids;
             }
             $moved[$n] = $ids;
@@ -876,9 +893,9 @@ final readonly class Selection
      *
      * @param array<true> $taken those the other rules take, only for the rest
      *
-     * @return list<int|string>|string the ids, or what's wrong with them
+     * @return list<int|string>|Problem the ids, or what's wrong with them
      */
-    private function select(int $n, Ordering $ordering, array $taken = []) : array|string {
+    private function select(int $n, Ordering $ordering, array $taken = []) : array|Problem {
         [$group, $entry, $rule] = $this->rules[$n];
         $allowed = [];
         foreach ($rule->sources() as $source) {
@@ -889,16 +906,20 @@ final readonly class Selection
             }
         }
 
-        $ids = [];
+        $ids = $wrong = [];
         $problem = null;
         foreach ($rule->select($this->tablesOf($rule, $ordering->tables, $ordering->acrossFor($n), $taken)) as $entrant) {
             // An own rule may give back another object with the id of an entrant
             $id = $this->idOf[spl_object_id($entrant)] ?? $entrant->id();
-            $problem ??= match (true) {
+            $found = match (true) {
                 ($allowed[$id] ?? null) !== $id => sprintf('%s, who is in none of its source groups', Id::shown($id)),
                 in_array($id, $ids, true)       => sprintf('%s twice', Id::shown($id)),
                 default                         => null,
             };
+            if (null !== $found) {
+                $problem ??= $found;
+                $wrong[] = $id;
+            }
             $ids[] = $id;
         }
         $count = $this->plan->progressions->count($group, $entry);
@@ -909,11 +930,11 @@ final readonly class Selection
             $problem = sprintf('%d entrants, more than its %d', count($ids), $most);
         }
 
-        return null === $problem ? $ids : sprintf(
-            'the rule %s of group %s moved %s.',
-            var_export($rule::type(), true),
-            Id::shown($group->id),
-            $problem,
+        return null === $problem ? $ids : new Problem(
+            sprintf('the rule %s of group %s moved %s.', var_export($rule::type(), true), Id::shown($group->id), $problem),
+            FinishRefusal::ImpossibleSelection,
+            [$group->id],
+            $wrong,
         );
     }
 
@@ -1037,18 +1058,18 @@ final readonly class Selection
     }
 
     /**
-     * @param list<list<int|string>>|string $after   what is selected with level entrants in another order
-     * @param array<array<true>>            $members who moves where otherwise
+     * @param list<list<int|string>>|Problem $after   what is selected with level entrants in another order
+     * @param array<array<true>>             $members who moves where otherwise
      */
-    private function differs(array|string $after, array $members) : bool {
-        return is_string($after) || $this->members($after) != $members;
+    private function differs(array|Problem $after, array $members) : bool {
+        return $after instanceof Problem || $this->members($after) != $members;
     }
 
     /**
-     * @param list<list<int|string>>|string $after
-     * @param array<array<true>>            $members
+     * @param list<list<int|string>>|Problem $after
+     * @param array<array<true>>             $members
      */
-    private function refuseDeciding(Tie $tie, array|string $after, array $members) : void {
+    private function refuseDeciding(Tie $tie, array|Problem $after, array $members) : void {
         if ($this->differs($after, $members) && $this->isSettleable($tie)) {
             throw $this->refusedByTie($tie);
         }
@@ -1064,6 +1085,7 @@ final readonly class Selection
 
         return $this->refused(
             "{$names} are level {$where}, and that decides who moves on or into which group.{$more}{$how}",
+            FinishRefusal::Tie,
             $tie,
         );
     }
@@ -1075,10 +1097,23 @@ final readonly class Selection
         return array_map(fn (Entrant $entrant) : int|string => $this->idOf[spl_object_id($entrant)], $tie->entrants);
     }
 
-    private function refused(string $problem, ?Tie $tie = null) : CannotFinishRoundException {
+    /**
+     * @param list<int|string> $groups
+     * @param list<int|string> $entrants
+     */
+    private function refused(
+        string $problem,
+        FinishRefusal $refusal,
+        ?Tie $tie = null,
+        array $groups = [],
+        array $entrants = [],
+    ) : CannotFinishRoundException {
         return new CannotFinishRoundException(
             sprintf("%s can't be finished: %s", ucfirst($this->plan->roundName($this->round)), $problem),
+            $refusal,
             tie: $tie,
+            groups: $groups,
+            entrants: $entrants,
         );
     }
 

@@ -48,7 +48,7 @@ final readonly class Withdrawals
         }
 
         return $this->state->with(
-            changes: [...$this->state->changes, new Withdrawn($id, $games, array_keys($this->state->finished))],
+            changes: [...$this->state->changes, new WithdrawalEntry($id, $games, array_keys($this->state->finished))],
         );
     }
 
@@ -115,7 +115,7 @@ final readonly class Withdrawals
 
         return $this->state->with(
             changes: array_values(
-                array_filter($this->state->changes, static fn (Change $change) : bool => $change !== $withdrawal)
+                array_filter($this->state->changes, static fn (Entry $change) : bool => $change !== $withdrawal)
             ),
         );
     }
@@ -245,12 +245,12 @@ final readonly class Withdrawals
 
         // With the objects the plan has now: one can stand in place of a plain id
         $changes = array_map(
-            static fn (Change $change) : Change => $change instanceof OrderByHand ? $change->of($plan) : $change,
+            static fn (Entry $change) : Entry => $change instanceof OrderByHand ? $change->of($plan) : $change,
             $state->changes,
         );
 
         return $state->with(
-            changes: [...$changes, new Replaced($old, $id, $results, array_keys($state->finished), $kept)],
+            changes: [...$changes, new ReplacementEntry($old, $id, $results, array_keys($state->finished), $kept)],
             plan: $plan,
         );
     }

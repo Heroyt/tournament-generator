@@ -10,7 +10,6 @@ use TournamentGenerator\Exception\CannotFinishRoundException;
 use TournamentGenerator\Exception\InvalidPlanChangeException;
 use TournamentGenerator\Exception\InvalidPlanException;
 use TournamentGenerator\Exception\PlanChangeRefusal;
-use TournamentGenerator\FinishedRound;
 use TournamentGenerator\Game;
 use TournamentGenerator\Group;
 use TournamentGenerator\Id;
@@ -64,7 +63,13 @@ final readonly class PlanChanges
 
         [$map, $finished] = $this->startedRounds($new);
         [$plan, $gone] = $this->withEntrantsOfTheTournament($new);
-        $changes = $this->renumbered($plan, $map);
+        // A correction of a reopened round can name somebody whom the tournament doesn't know anymore, and goes then
+        $changes = array_values(
+            array_filter(
+                $this->renumbered($plan, $map),
+                static fn (Entry $change) : bool => !$change instanceof CorrectionEntry || $change->isKnownTo($plan),
+            )
+        );
         $done = $this->finishedRounds($plan, $map, $finished, $changes);
 
         $lineups = new Lineups($plan, $done, $changes)->byGroup;
@@ -101,9 +106,9 @@ final readonly class PlanChanges
     /**
      * Finds every started round again: at the same place of its category, with the same groups.
      *
-     * @return array{array<int,int>,array<int,FinishedRound>} the index in the new plan of every started round by its
-     *                                                        index in the old one, and the finished rounds by their new
-     *                                                        index, still as they were
+     * @return array{array<int,int>,array<int,Finishing>} the index in the new plan of every started round by its
+     *                                                    index in the old one, and the finished rounds by their new
+     *                                                    index, still as they were
      */
     private function startedRounds(Plan $new) : array {
         $state = $this->state;
@@ -242,20 +247,20 @@ final readonly class PlanChanges
     /**
      * @param array<int,int> $map the new index of every started round
      *
-     * @return list<Change> the changes, with the rounds as they're numbered in the new plan
+     * @return list<Entry> the changes, with the rounds as they're numbered in the new plan
      */
     private function renumbered(Plan $plan, array $map) : array {
         return array_map(
-            static fn (Change $change) : Change => match (true) {
-                $change instanceof Withdrawn => new Withdrawn($change->entrant, $change->games, self::mappedRounds($change->finished, $map)),
-                $change instanceof Replaced  => new Replaced(
+            static fn (Entry $change) : Entry => match (true) {
+                $change instanceof WithdrawalEntry => new WithdrawalEntry($change->entrant, $change->games, self::mappedRounds($change->finished, $map)),
+                $change instanceof ReplacementEntry  => new ReplacementEntry(
                     $change->entrant,
                     $change->by,
                     $change->results,
                     self::mappedRounds($change->finished, $map),
                     $change->kept,
                 ),
-                $change instanceof MovedGame   => new MovedGame($change->game, $change->before, self::mappedRounds($change->finished, $map)),
+                $change instanceof MovedGameEntry   => new MovedGameEntry($change->game, $change->before, self::mappedRounds($change->finished, $map)),
                 $change instanceof PlanChange  => $change->withFinished(self::mappedRounds($change->finished(), $map)),
                 $change instanceof OrderByHand => null === $change->round
                     ? $change->of($plan)
@@ -283,11 +288,11 @@ final readonly class PlanChanges
      * also if a correction kept them against the table. New rules, and the rest where others changed, are decided by
      * the tables of the finished round.
      *
-     * @param array<int,int>           $map      the new index of every started round
-     * @param array<int,FinishedRound> $finished by their new index
-     * @param list<Change>             $changes
+     * @param array<int,int>       $map      the new index of every started round
+     * @param array<int,Finishing> $finished by their new index
+     * @param list<Entry>          $changes
      *
-     * @return array<int,FinishedRound>
+     * @return array<int,Finishing>
      */
     private function finishedRounds(Plan $plan, array $map, array $finished, array $changes) : array {
         $state = $this->state;
@@ -309,7 +314,7 @@ final readonly class PlanChanges
             }
             if (count($kept) === count($rules) && [] === array_filter($had)) {
                 ksort($kept);
-                $done[$round] = new FinishedRound(
+                $done[$round] = new Finishing(
                     array_values($kept),
                     $record->ties,
                     $record->cancelled,
@@ -381,7 +386,7 @@ final readonly class PlanChanges
                     );
                 }
             }
-            $done[$round] = new FinishedRound($moved, $again->ties, $record->cancelled, $record->removed, $record->order);
+            $done[$round] = new Finishing($moved, $again->ties, $record->cancelled, $record->removed, $record->order);
         }
         if (!$plan->parallelCategories) {
             ksort($done);
@@ -435,12 +440,12 @@ final readonly class PlanChanges
     }
 
     /**
-     * @param array<int,FinishedRound>         $done
-     * @param list<Change>                     $changes
+     * @param array<int,Finishing>             $done
+     * @param list<Entry>                      $changes
      * @param array<list<int|OpenSpot|string>> $lineups
      */
     private function refuseDuplicates(Plan $plan, array $done, array $changes, array $lineups) : void {
-        $twice = FinishedRound::duplicate($lineups, $plan);
+        $twice = Finishing::duplicate($lineups, $plan);
         if (null !== $twice) {
             [$round, $id, $first, $second] = $twice;
 
@@ -539,8 +544,8 @@ final readonly class PlanChanges
      * as long as its group's pairing has one between the same spots: a spot is the same one if it's for the same
      * entrant or the same rank of the same group, and otherwise if it's at the same place.
      *
-     * @param array<int,FinishedRound>         $done
-     * @param list<Change>                     $changes
+     * @param array<int,Finishing>             $done
+     * @param list<Entry>                      $changes
      * @param array<list<int|OpenSpot|string>> $lineups who has each spot by the new plan
      * @param array<true>                      $frozen  the ids of the groups of started rounds
      * @param bool                             $reorder whether the order of all games changes
@@ -840,11 +845,11 @@ final readonly class PlanChanges
     /**
      * Only games of rounds that haven't started can be gone, and only moves are made by hand there.
      *
-     * @param list<Change>             $changes
-     * @param list<Game>               $games
-     * @param array<int,FinishedRound> $done
+     * @param list<Entry>          $changes
+     * @param list<Game>           $games
+     * @param array<int,Finishing> $done
      *
-     * @return list<Change>
+     * @return list<Entry>
      */
     private function withoutMovesOfRemoved(array $changes, array $games, array $done, bool $dropChanges) : array {
         $there = array_column($games, 'id', 'id');
@@ -855,7 +860,7 @@ final readonly class PlanChanges
         }
         $kept = $moved = [];
         foreach ($changes as $change) {
-            if ($change instanceof MovedGame && !isset($there[$change->game])) {
+            if ($change instanceof MovedGameEntry && !isset($there[$change->game])) {
                 $game = $this->state->anyGame($change->game);
                 $moved[$game->id] = $this->state->shown($game);
             } else {

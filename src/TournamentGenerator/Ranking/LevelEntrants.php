@@ -85,7 +85,7 @@ final readonly class LevelEntrants
      */
     public function result(Game $game) : Result {
         return $this->ranker->results[$game->id]
-            ?? throw new UnknownGameException(sprintf('Game %s has no result in this table.', Id::shown($game->id)));
+            ?? throw new UnknownGameException(sprintf('Game %s has no result in this table.', Id::shown($game->id)), $game->id);
     }
 
     /**

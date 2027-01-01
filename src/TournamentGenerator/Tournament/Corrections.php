@@ -9,10 +9,10 @@ use TournamentGenerator\Correction;
 use TournamentGenerator\Entrant;
 use TournamentGenerator\Exception\CannotFinishRoundException;
 use TournamentGenerator\Exception\CorrectionRefusal;
+use TournamentGenerator\Exception\FinishRefusal;
 use TournamentGenerator\Exception\InvalidCorrectionException;
 use TournamentGenerator\Exception\InvalidLineupChangeException;
 use TournamentGenerator\Exception\InvalidPlanException;
-use TournamentGenerator\FinishedRound;
 use TournamentGenerator\Game;
 use TournamentGenerator\Group;
 use TournamentGenerator\Id;
@@ -67,9 +67,11 @@ final readonly class Corrections
             $moved = new MovingEntrants($corrected, $round)->moved();
         } catch (CannotFinishRoundException $e) {
             $tie = $e->tie;
-            $cannotMove = null === $tie ? $e->getMessage() : null;
-        } catch (InvalidPlanException|InvalidLineupChangeException $e) {
-            $cannotMove = $e->getMessage();
+            $cannotMove = null === $tie ? $e : null;
+        } catch (InvalidLineupChangeException $e) {
+            $cannotMove = $e;
+        } catch (InvalidPlanException $e) {
+            $cannotMove = new CannotFinishRoundException($e->getMessage(), FinishRefusal::TooManyGames, previous: $e);
         }
 
         return $this->effect($game, $round, $result, $reason, $settlements, $corrected, $moved, $tie, $cannotMove);
@@ -105,7 +107,7 @@ final readonly class Corrections
                     static fn (Game $other) : Game => $other->id === $id ? $other->withCancelReason($reason) : $other,
                     $state->games,
                 ),
-                changes: [...$state->changes, new Cancellation($id, $reason)],
+                changes: [...$state->changes, new CancellationEntry($id, $reason)],
             );
         } else {
             if (null !== $reason) {
@@ -131,7 +133,7 @@ final readonly class Corrections
                     changes: array_values(
                         array_filter(
                             $state->changes,
-                            static fn (Change $change) : bool => !$change instanceof Cancellation || $change->game !== $id,
+                            static fn (Entry $change) : bool => !$change instanceof CancellationEntry || $change->game !== $id,
                         )
                     ),
                     finished: $done,
@@ -154,7 +156,9 @@ final readonly class Corrections
             $state = new Results($state)->recorded($game, $result);
         }
 
-        return $state->with(changes: [...$state->changes, new Corrected($id)]);
+        $before = $this->state->results[$id] ?? null;
+
+        return $state->with(changes: [...$state->changes, new CorrectionEntry($id, $before, $state->results[$id] ?? null, $reason)]);
     }
 
     private function refused(Game $game, CorrectionRefusal $refusal, string $problem) : InvalidCorrectionException {
@@ -183,7 +187,7 @@ final readonly class Corrections
         State $corrected,
         ?State $moved,
         ?Tie $tie,
-        ?string $cannotMove,
+        CannotFinishRoundException|InvalidLineupChangeException|null $cannotMove,
     ) : Correction {
         $plan = $this->state->plan;
         $after = $moved?->lineups->byGroup;
@@ -192,7 +196,7 @@ final readonly class Corrections
             $selected = new Reselection($corrected)->byTable($round);
             if (null !== $selected) {
                 $finished = $corrected->finished;
-                $finished[$round] = new FinishedRound($selected, []);
+                $finished[$round] = new Finishing($selected, []);
                 $after = new Lineups($plan, $finished, $corrected->changes)->byGroup;
             }
         }
@@ -237,22 +241,22 @@ final readonly class Corrections
             }
             $stay = [];
             foreach ($moved->changes as $change) {
-                if ($change instanceof Cancellation || $change instanceof AddedGame || $change instanceof AddedDecidingGame) {
+                if ($change instanceof CancellationEntry || $change instanceof AddedGameEntry || $change instanceof AddedDecidingGameEntry) {
                     $stay[$change::class . $change->game] = true;
                 } elseif ($change instanceof LateEntrant) {
                     $stay[$change::class . serialize([$change->group, $change->id()])] = true;
                 }
             }
             foreach ($corrected->changes as $change) {
-                if ($change instanceof Cancellation) {
+                if ($change instanceof CancellationEntry) {
                     if (!isset($stay[$change::class . $change->game]) && !isset($stopped[$change->game])) {
                         $cancelled[] = $corrected->shown($corrected->anyGameOrRemoved($change->game));
                     }
-                } elseif ($change instanceof AddedDecidingGame) {
+                } elseif ($change instanceof AddedDecidingGameEntry) {
                     if (!isset($stay[$change::class . $change->game])) {
                         $deciding[] = $corrected->shown($corrected->anyGameOrRemoved($change->game));
                     }
-                } elseif ($change instanceof AddedGame) {
+                } elseif ($change instanceof AddedGameEntry) {
                     if (!isset($stay[$change::class . $change->game])) {
                         $added[] = $corrected->shown($corrected->anyGameOrRemoved($change->game));
                     }
@@ -271,6 +275,7 @@ final readonly class Corrections
                     static fn (OrderByHand $order) : bool => !array_any($moved->orders, $order->isOfSameEntrants(...)),
                 )
             );
+            $orders = array_map(new Ties($this->state)->marked(...), $orders);
         }
 
         return new Correction(

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace TournamentGenerator\Exception;
 
 use InvalidArgumentException;
+use Throwable;
 use TournamentGenerator\Entrant;
 use TournamentGenerator\Game;
 use TournamentGenerator\OpenSpot;
@@ -24,7 +25,8 @@ final class InvalidCorrectionException extends InvalidArgumentException implemen
         public readonly CorrectionRefusal $refusal,
         public readonly Game $game,
         public readonly ?Tie $tie = null,
+        ?Throwable $previous = null,
     ) {
-        parent::__construct($message);
+        parent::__construct($message, previous: $previous);
     }
 }

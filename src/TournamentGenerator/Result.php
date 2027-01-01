@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace TournamentGenerator;
 
 use TournamentGenerator\Exception\InvalidResultException;
+use TournamentGenerator\Exception\ResultRefusal;
 
 /**
  * How a game ended: a position for every entrant, with or without their scores.
@@ -26,7 +27,9 @@ final readonly class Result
      */
     public function position(Entrant|int|string $entrant) : int {
         return $this->of($entrant)->position ?? throw new InvalidResultException(
-            sprintf('The result has no position for %s.', Id::shown($entrant instanceof Entrant ? $entrant->id() : $entrant))
+            sprintf('The result has no position for %s.', Id::shown($entrant instanceof Entrant ? $entrant->id() : $entrant)),
+            ResultRefusal::MissingPosition,
+            entrants: [$entrant instanceof Entrant ? $entrant->id() : $entrant],
         );
     }
 
@@ -95,11 +98,11 @@ final readonly class Result
         foreach ($ids as $seat => $id) {
             $single = $given[$seat] ?? null;
             if ($hasScores) {
-                $scores[$seat] = $single->score ?? throw self::lacks($game, 'score', $id);
+                $scores[$seat] = $single->score ?? throw self::lacks($game, ResultRefusal::MissingScore, $id);
             }
             // A result without any score has to have positions
             if ($hasPositions || !$hasScores) {
-                $positions[$seat] = $single->position ?? throw self::lacks($game, 'position', $id);
+                $positions[$seat] = $single->position ?? throw self::lacks($game, ResultRefusal::MissingPosition, $id);
             }
         }
 
@@ -117,9 +120,17 @@ final readonly class Result
         return new self(...$results);
     }
 
-    private static function lacks(Game $game, string $what, int|string $entrant) : InvalidResultException {
+    private static function lacks(Game $game, ResultRefusal $refusal, int|string $entrant) : InvalidResultException {
         return new InvalidResultException(
-            sprintf('Game %s: the result has no %s for %s.', Id::shown($game->id), $what, Id::shown($entrant))
+            sprintf(
+                'Game %s: the result has no %s for %s.',
+                Id::shown($game->id),
+                ResultRefusal::MissingScore === $refusal ? 'score' : 'position',
+                Id::shown($entrant),
+            ),
+            $refusal,
+            $game,
+            [$entrant],
         );
     }
 
@@ -145,11 +156,17 @@ final readonly class Result
                         'Game %s: the result names %s, who does not play in it.',
                         Id::shown($game->id),
                         Id::shown($single->id),
-                    )
+                    ),
+                    ResultRefusal::ForeignEntrant,
+                    $game,
+                    [$single->id],
                 );
             if (isset($given[$seat])) {
                 throw new InvalidResultException(
-                    sprintf('Game %s: the result has %s twice.', Id::shown($game->id), Id::shown($ids[$seat]))
+                    sprintf('Game %s: the result has %s twice.', Id::shown($game->id), Id::shown($ids[$seat])),
+                    ResultRefusal::EntrantTwice,
+                    $game,
+                    [$ids[$seat]],
                 );
             }
             $given[$seat] = $single;
@@ -189,7 +206,9 @@ final readonly class Result
                         . 'k entrants, k - 1 positions are left out, as in 1, 1, 3.',
                         Id::shown($game->id),
                         implode(', ', $positions),
-                    )
+                    ),
+                    ResultRefusal::ImpossiblePositions,
+                    $game,
                 );
             }
             $previous = $position;

@@ -6,11 +6,12 @@ namespace TournamentGenerator\Tournament;
 
 use TournamentGenerator\Entrant;
 use TournamentGenerator\Exception\InvalidPlanException;
-use TournamentGenerator\FinishedRound;
+use TournamentGenerator\Exception\InvalidResultException;
 use TournamentGenerator\Game;
 use TournamentGenerator\Id;
 use TournamentGenerator\IdentifiedEntrant;
 use TournamentGenerator\LateEntrant;
+use TournamentGenerator\LaterRounds;
 use TournamentGenerator\Limits;
 use TournamentGenerator\OrderByHand;
 use TournamentGenerator\Plan;
@@ -21,6 +22,7 @@ use TournamentGenerator\Replacement;
 use TournamentGenerator\Result;
 use TournamentGenerator\SavedState;
 use TournamentGenerator\SimpleEntrant;
+use TournamentGenerator\SingleResult;
 use TournamentGenerator\Withdrawal;
 
 /**
@@ -36,10 +38,10 @@ final readonly class SavedChanges
      *
      * @param array<Entrant> $objects the application's objects, by id
      *
-     * @return array{Plan,array<LateEntrant|Replaced|Withdrawn>,list<int|string>} the plan with the late entrants, those
-     *                                                                            who came in and those without a spot,
-     *                                                                            the changes by their place in the list
-     *                                                                            and the ids of those without a spot
+     * @return array{Plan,array<LateEntrant|ReplacementEntry|WithdrawalEntry>,list<int|string>} the plan with the late entrants, those
+     *                                                                                          who came in and those without a spot,
+     *                                                                                          the changes by their place in the list
+     *                                                                                          and the ids of those without a spot
      */
     public static function lineups(SavedState $saved, Plan $plan, array $objects) : array {
         $changes = $late = [];
@@ -94,7 +96,7 @@ final readonly class SavedChanges
                 $known[] = $id;
                 // A placeholder keeps the place, the object follows
                 $changes[$place] = new LateEntrant($groupId, new SimpleEntrant($id), $id);
-            } elseif (Withdrawn::KIND === $kind) {
+            } elseif (WithdrawalEntry::KIND === $kind) {
                 $entry->only('change', 'entrant', 'games', 'finished');
                 $id = self::knownId($entry, new Departures(array_values($changes)), $known);
                 $name = $entry->string('games');
@@ -102,8 +104,8 @@ final readonly class SavedChanges
                     sprintf('there is no withdrawal of the kind %s.', var_export($name, true)),
                     'games',
                 );
-                $changes[$place] = new Withdrawn($id, $games, self::finishedList($entry));
-            } elseif (Replaced::KIND === $kind) {
+                $changes[$place] = new WithdrawalEntry($id, $games, self::finishedList($entry));
+            } elseif (ReplacementEntry::KIND === $kind) {
                 $entry->only('change', 'entrant', 'by', 'results', 'finished', 'kept');
                 $departures = new Departures(array_values($changes));
                 // Who has withdrawn can be replaced, who has been replaced can't
@@ -137,7 +139,7 @@ final readonly class SavedChanges
                     throw $entry->invalid($e->getMessage(), 'by', $e);
                 }
                 $known[] = $by;
-                $changes[$place] = new Replaced($id, $by, $results, self::finishedList($entry), $kept);
+                $changes[$place] = new ReplacementEntry($id, $by, $results, self::finishedList($entry), $kept);
             }
         }
         // The objects are only now the final ones, a late one can stand in place of a plain id
@@ -212,8 +214,8 @@ final readonly class SavedChanges
     /**
      * What withdrawals and replacements say about rounds and spots has to fit, once the finished rounds are read.
      *
-     * @param array<LateEntrant|Replaced|Withdrawn> $changes  see lineups()
-     * @param array<int,mixed>                      $finished by the index of each finished round
+     * @param array<LateEntrant|ReplacementEntry|WithdrawalEntry> $changes  see lineups()
+     * @param array<int,mixed>                                    $finished by the index of each finished round
      */
     public static function checkDepartures(
         SavedState $saved,
@@ -223,7 +225,7 @@ final readonly class SavedChanges
         array $finished,
     ) : void {
         foreach ($changes as $place => $change) {
-            if (!$change instanceof Withdrawn && !$change instanceof Replaced) {
+            if (!$change instanceof WithdrawalEntry && !$change instanceof ReplacementEntry) {
                 continue;
             }
             foreach ($change->finished as $i => $round) {
@@ -235,7 +237,7 @@ final readonly class SavedChanges
                 }
             }
         }
-        $twice = FinishedRound::twice($plan, $lineups->byGroup);
+        $twice = Finishing::twice($plan, $lineups->byGroup);
         if (null !== $twice) {
             throw $saved->invalid($twice, 'changes');
         }
@@ -282,17 +284,17 @@ final readonly class SavedChanges
     }
 
     /**
-     * @param array<int,string>                     $paths         where the entries were in a converted state, by their place in the list
-     * @param Lineups                               $lineups       who has each spot
-     * @param array<int,mixed>                      $finished      by the index of each finished round
-     * @param array<Game>                           $games         the saved ones, by id
-     * @param array<Game>                           $removed       deciding games that finishing a round removed, by id: the
-     *                                                             changes that added them stay
-     * @param array<string,Result>                  $results       by the id of the game
-     * @param array<LateEntrant|Replaced|Withdrawn> $lineupChanges see lineups()
+     * @param array<int,string>                                   $paths         where the entries were in a converted state, by their place in the list
+     * @param Lineups                                             $lineups       who has each spot
+     * @param array<int,mixed>                                    $finished      by the index of each finished round
+     * @param array<Game>                                         $games         the saved ones, by id
+     * @param array<Game>                                         $removed       deciding games that finishing a round removed, by id: the
+     *                                                                           changes that added them stay
+     * @param array<string,Result>                                $results       by the id of the game
+     * @param array<LateEntrant|ReplacementEntry|WithdrawalEntry> $lineupChanges see lineups()
      *
-     * @return array{list<Change>,array<Game>} the changes, and the games with what they say about them; whether the
-     *                                         games named by moves were there is checked later
+     * @return array{list<Entry>,array<Game>} the changes, and the games with what they say about them; whether the
+     *                                        games named by moves were there is checked later
      */
     public static function read(
         SavedState $saved,
@@ -327,8 +329,8 @@ final readonly class SavedChanges
 
                     break;
 
-                case Withdrawn::KIND:
-                case Replaced::KIND:
+                case WithdrawalEntry::KIND:
+                case ReplacementEntry::KIND:
                     $changes[] = $lineupChanges[$place];
 
                     break;
@@ -361,7 +363,7 @@ final readonly class SavedChanges
 
                     break;
 
-                case AddedDecidingGame::KIND:
+                case AddedDecidingGameEntry::KIND:
                     $entry->only('change', 'game');
                     $game = self::game($entry, $games + $removed);
                     if (!$game->deciding) {
@@ -380,11 +382,11 @@ final readonly class SavedChanges
                         );
                     }
                     $added[$game->id] = true;
-                    $changes[] = new AddedDecidingGame($game->id);
+                    $changes[] = new AddedDecidingGameEntry($game->id);
 
                     break;
 
-                case AddedGame::KIND:
+                case AddedGameEntry::KIND:
                     $entry->only('change', 'game');
                     $game = self::game($entry, $games);
                     $name = Id::shown($game->id);
@@ -401,11 +403,11 @@ final readonly class SavedChanges
                         throw $entry->invalid($problem, 'game');
                     }
                     $games[$game->id] = $game->asAdded();
-                    $changes[] = new AddedGame($game->id);
+                    $changes[] = new AddedGameEntry($game->id);
 
                     break;
 
-                case MovedGame::KIND:
+                case MovedGameEntry::KIND:
                     $entry->only('change', 'game', 'before', 'finished');
                     $game = self::game($entry, $games + $removed);
                     $before = $entry->isNull('before') ? null : $entry->string('before');
@@ -422,18 +424,17 @@ final readonly class SavedChanges
                         }
                     }
                     $moved[$game->id] = true;
-                    $changes[] = new MovedGame($game->id, $before, $rounds);
+                    $changes[] = new MovedGameEntry($game->id, $before, $rounds);
 
                     break;
 
-                case Corrected::KIND:
-                    $entry->only('change', 'game');
+                case CorrectionEntry::KIND:
                     // Also of a round that was reopened since
-                    $changes[] = new Corrected(self::game($entry, $games + $removed)->id);
+                    $changes[] = self::correction($entry, $plan, self::game($entry, $games + $removed)->id);
 
                     break;
 
-                case Cancellation::KIND:
+                case CancellationEntry::KIND:
                     $entry->only('change', 'game', 'reason');
                     $game = self::game($entry, $games);
                     $name = Id::shown($game->id);
@@ -454,7 +455,7 @@ final readonly class SavedChanges
                         throw $entry->invalid($problem, 'reason');
                     }
                     $games[$game->id] = $game->withCancelReason($reason);
-                    $changes[] = new Cancellation($game->id, $reason);
+                    $changes[] = new CancellationEntry($game->id, $reason);
 
                     break;
 
@@ -476,6 +477,67 @@ final readonly class SavedChanges
         }
 
         return [$changes, $games];
+    }
+
+    /**
+     * The results of a correction are what was decided then: they aren't checked against the game as it is now.
+     */
+    private static function correction(SavedState $entry, Plan $plan, string $game) : CorrectionEntry {
+        $entry->only('change', 'game', 'before', 'after', 'reason', 'laterRounds');
+        $results = [];
+        foreach (['before', 'after'] as $key) {
+            if ($entry->isNull($key)) {
+                $results[$key] = null;
+
+                continue;
+            }
+            $singles = [];
+            foreach ($entry->maps($key) as $one) {
+                $one->only('entrant', 'score', 'position');
+                $id = $one->id('entrant');
+                if (!$plan->hasEntrant($id)) {
+                    throw $one->invalid(sprintf('the tournament has no entrant %s.', Id::shown($id)), 'entrant');
+                }
+                $position = $one->isNull('position') ? null : $one->int('position');
+                if (null !== $position && $position < 1) {
+                    throw $one->invalid(sprintf('%d is no position.', $position), 'position');
+                }
+
+                try {
+                    $singles[] = new SingleResult(
+                        new IdentifiedEntrant($id, $plan->entrant($id)),
+                        $one->isNull('score') ? null : $one->int('score'),
+                        $position,
+                    );
+                } catch (InvalidResultException $e) {
+                    throw $one->invalid($e->getMessage(), previous: $e);
+                }
+            }
+            $results[$key] = new Result(...$singles);
+        }
+        if (null === $results['before'] && null === $results['after']) {
+            throw $entry->invalid('a correction has a result before or after it.', 'after');
+        }
+        $reason = $entry->isNull('reason') ? null : $entry->string('reason');
+        if ((null === $reason) === (null === $results['after'])) {
+            throw $entry->invalid('a reason is there exactly if the result was taken back.', 'reason');
+        }
+        $problem = null === $reason ? null : Reason::problem($reason, 'a cancellation');
+        if (null !== $problem) {
+            throw $entry->invalid($problem, 'reason');
+        }
+        $choice = $entry->isNull('laterRounds') ? null : $entry->string('laterRounds');
+
+        return new CorrectionEntry(
+            $game,
+            $results['before'],
+            $results['after'],
+            $reason,
+            null === $choice ? null : LaterRounds::tryFrom($choice) ?? throw $entry->invalid(
+                sprintf('there is no choice of the kind %s.', var_export($choice, true)),
+                'laterRounds',
+            ),
+        );
     }
 
     /**

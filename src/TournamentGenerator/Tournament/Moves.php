@@ -45,7 +45,7 @@ final readonly class Moves
             games: $games,
             changes: [
                 ...$this->state->changes,
-                new MovedGame($game->id, $before?->id, array_keys($this->state->finished)),
+                new MovedGameEntry($game->id, $before?->id, array_keys($this->state->finished)),
             ],
         );
     }
