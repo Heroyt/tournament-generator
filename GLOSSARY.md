@@ -66,6 +66,9 @@ _Avoid_: Points
 What an entrant earns in a table for the position in a game, as a whole number.
 _Avoid_: Score
 
+**Shared position**:
+A position that several entrants of one game have, and the points it earns each of them.
+
 **Result**:
 How a game ended: a position for every entrant, with or without their scores. A game with a result is played, one without is open.
 
@@ -107,6 +110,10 @@ The explicit step that closes a round and moves its entrants on.
 **Reopening a round**:
 The step back that undoes finishing the last round, as long as nothing later has been played.
 
+**Stopping a round**:
+Finishing a round while games are still open: they're cancelled in the same step.
+_Avoid_: Aborting, closing early
+
 **Skipped group**:
 A group with a condition that wasn't met, so its games are never played. The second final of double elimination is one when the first final decides everything.
 
@@ -130,6 +137,28 @@ An entrant who joins a group of a round that has already started.
 A game that won't be played. It counts for nobody.
 _Avoid_: Deleted game, skipped game
 
+**Playing fewer**, **playing more**:
+Who has fewer or more games in a group than is due there, for example because a game was cancelled or added.
+
+**Decided without being played**:
+A game that a withdrawal decided: the one who's left wins, without a score.
+_Avoid_: Forfeit, walkover
+
 **Added game**:
 A game the organiser adds to a group by hand. It counts in the table like every other game.
 _Avoid_: Extra game
+
+**Adjustment**:
+Points the organiser adds to an entrant in a group or takes away, with a reason, for example as a penalty.
+_Avoid_: Penalty, bonus
+
+**Change**:
+Something the organiser did by hand to a running tournament. The log of changes lists those that still apply, in the order of time.
+_Avoid_: Event, action, history
+
+**Difference from the tables**:
+A group whose entrants aren't those the tables say, after a correction that kept the later rounds.
+
+**Refusal**:
+Why something can't be done, with a case to match on and the ids it's about, so that an application can say it in its own words.
+_Avoid_: Error code

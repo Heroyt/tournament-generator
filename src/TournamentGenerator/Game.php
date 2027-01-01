@@ -30,6 +30,7 @@ final readonly class Game
      * @param null|Absence                                    $absence      why it isn't played by everybody: it was decided without being played, it
      *                                                                      isn't played at all or only the others play it; null for any other game
      * @param list<(TEntrant is OpenSpot ? never : TEntrant)> $withdrawn    those among the entrants who don't play it, as they have withdrawn
+     * @param bool                                            $deleted      see isDeleted()
      */
     public function __construct(
         public string $id,
@@ -41,7 +42,17 @@ final readonly class Game
         public bool $added = false,
         public ?Absence $absence = null,
         public array $withdrawn = [],
+        private bool $deleted = false,
     ) {}
+
+    /**
+     * @internal
+     *
+     * @return bool whether a withdrawal deleted it with one of its entrants: the tournament doesn't give it out anymore
+     */
+    public function isDeleted() : bool {
+        return $this->deleted;
+    }
 
     /**
      * @internal
@@ -59,6 +70,7 @@ final readonly class Game
             $this->added,
             $this->absence,
             $this->withdrawn,
+            $this->deleted,
         );
     }
 
@@ -80,6 +92,7 @@ final readonly class Game
             $this->added,
             $this->absence,
             $this->withdrawn,
+            $this->deleted,
         );
     }
 
@@ -104,6 +117,7 @@ final readonly class Game
             $this->absence,
             // Whoever has the same spots now is to be worked out again
             [],
+            $this->deleted,
         );
     }
 
@@ -123,6 +137,7 @@ final readonly class Game
             true,
             $this->absence,
             $this->withdrawn,
+            $this->deleted,
         );
     }
 
@@ -135,7 +150,7 @@ final readonly class Game
      *
      * @return self<TEntrant|TOther> the same game with who is missing in it
      */
-    public function withAbsence(?Absence $absence, array $withdrawn) : self {
+    public function withAbsence(?Absence $absence, array $withdrawn, bool $deleted = false) : self {
         return new self(
             $this->id,
             $this->group,
@@ -146,6 +161,7 @@ final readonly class Game
             $this->added,
             $absence,
             $withdrawn,
+            $deleted,
         );
     }
 
@@ -156,7 +172,8 @@ final readonly class Game
      *              played or left out
      */
     public function isInPlay() : bool {
-        return null === $this->cancelReason && (null === $this->absence || Absence::OthersPlay === $this->absence);
+        return !$this->deleted && null === $this->cancelReason
+            && (null === $this->absence || Absence::OthersPlay === $this->absence);
     }
 
     /**
@@ -165,7 +182,7 @@ final readonly class Game
      * @return bool whether it takes time and counts for somebody: as isInPlay(), also if it's decided
      */
     public function counts() : bool {
-        return null === $this->cancelReason && Absence::NotPlayed !== $this->absence && Absence::Deleted !== $this->absence;
+        return !$this->deleted && null === $this->cancelReason && Absence::NotPlayed !== $this->absence;
     }
 
     /**
@@ -202,6 +219,7 @@ final readonly class Game
             $this->added,
             $this->absence,
             $this->withdrawn,
+            $this->deleted,
         );
     }
 

@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace TournamentGenerator\Tournament;
 
-use TournamentGenerator\Absence;
 use TournamentGenerator\Category;
 use TournamentGenerator\Exception\AmbiguousRoundException;
 use TournamentGenerator\Exception\CannotReopenRoundException;
@@ -14,10 +13,6 @@ use TournamentGenerator\Exception\ReopenRefusal;
 use TournamentGenerator\Game;
 use TournamentGenerator\Group;
 use TournamentGenerator\Id;
-use TournamentGenerator\LateEntrant;
-use TournamentGenerator\OrderByHand;
-use TournamentGenerator\PlanChange;
-use TournamentGenerator\PointsAdjustment;
 use TournamentGenerator\Progression\ProgressionRule;
 
 /**
@@ -41,14 +36,14 @@ final readonly class RoundReopener
         if (!$dropChanges && [] !== $byHand) {
             throw $this->refusedToDrop($round, $byHand);
         }
-        if (array_any($byHand, static fn (Entry $change) : bool => $change instanceof LateEntrant)) {
+        if (array_any($byHand, static fn (Entry $change) : bool => $change instanceof LateEntrantEntry)) {
             // Their games go first, then the round is reopened without them
             $dropped = array_values(
                 array_filter(
                     $byHand,
-                    static fn (Entry $change) : bool => $change instanceof LateEntrant
-                        || $change instanceof OrderByHand
-                        || $change instanceof PointsAdjustment,
+                    static fn (Entry $change) : bool => $change instanceof LateEntrantEntry
+                        || $change instanceof OrderByHandEntry
+                        || $change instanceof PointsAdjustmentEntry,
                 )
             );
 
@@ -121,7 +116,7 @@ final readonly class RoundReopener
         // A changed plan stays, and the order from before doesn't know its games
         $plannedSince = array_any(
             $this->state->changes,
-            static fn (Entry $change) : bool => $change instanceof PlanChange && in_array($round, $change->finishedBefore(), true),
+            static fn (Entry $change) : bool => $change instanceof PlanChangeEntry && in_array($round, $change->finished, true),
         );
 
         try {
@@ -179,8 +174,8 @@ final readonly class RoundReopener
         $plan = $this->state->plan;
         // The last one of a group first, as each has the last spot when it's removed
         foreach (array_reverse($dropped) as $change) {
-            if ($change instanceof LateEntrant) {
-                $plan = $plan->withoutLateEntrant($change->group);
+            if ($change instanceof LateEntrantEntry) {
+                $plan = $plan->withoutLateEntrant($change->late->group);
             }
         }
         // A late entrant who is gone can't have withdrawn or been replaced either
@@ -219,16 +214,17 @@ final readonly class RoundReopener
             array_filter(
                 $kept,
                 static function (Entry $change) use ($plan, $lineups) : bool {
-                    if ($change instanceof PointsAdjustment) {
-                        return in_array($change->id(), $lineups->held($change->group), true);
+                    if ($change instanceof PointsAdjustmentEntry) {
+                        return in_array($change->adjustment->id(), $lineups->held($change->adjustment->group), true);
                     }
-                    if (!$change instanceof OrderByHand) {
+                    if (!$change instanceof OrderByHandEntry) {
                         return true;
                     }
-                    $groups = null === $change->group ? $plan->rounds[(int) $change->round]->groups : [$plan->groups[$change->group]];
+                    $order = $change->order;
+                    $groups = null === $order->group ? $plan->rounds[(int) $order->round]->groups : [$plan->groups[$order->group]];
                     $held = array_merge([], ...array_map(static fn (Group $group) : array => $lineups->held($group->id), $groups));
 
-                    return array_all($change->ids(), static fn (int|string $id) : bool => in_array($id, $held, true));
+                    return array_all($order->ids(), static fn (int|string $id) : bool => in_array($id, $held, true));
                 },
             )
         );
@@ -298,7 +294,7 @@ final readonly class RoundReopener
                 $this->state->games,
                 fn (Game $game) : bool => isset($dependents[$plan->roundOf($game->group)])
                     && isset($this->state->results[$game->id])
-                    && Absence::Deleted !== $game->absence,
+                    && !$game->isDeleted(),
             )
         );
         if ([] !== $played) {
@@ -322,7 +318,7 @@ final readonly class RoundReopener
                 $this->state->games,
                 fn (Game $game) : bool => isset($dependents[$plan->roundOf($game->group)])
                     && isset($this->state->results[$game->id])
-                    && Absence::Deleted === $game->absence,
+                    && $game->isDeleted(),
             )
         );
         if (null === $later && !$dropChanges && [] !== $deleted) {
@@ -377,12 +373,13 @@ final readonly class RoundReopener
             array_filter(
                 $this->state->changes,
                 static fn (Entry $change) : bool => match (true) {
-                    $change instanceof OrderByHand => isset(
-                        $dependents[null === $change->group ? $change->round : $plan->roundOf($change->group)]
+                    $change instanceof OrderByHandEntry => isset(
+                        $dependents[null === $change->order->group ? $change->order->round : $plan->roundOf($change->order->group)]
                     ),
-                    $change instanceof LateEntrant, $change instanceof PointsAdjustment => isset($dependents[$plan->roundOf($change->group)]),
+                    $change instanceof LateEntrantEntry      => isset($dependents[$plan->roundOf($change->late->group)]),
+                    $change instanceof PointsAdjustmentEntry => isset($dependents[$plan->roundOf($change->adjustment->group)]),
                     // The changed plan stays
-                    $change instanceof PlanChange => false,
+                    $change instanceof PlanChangeEntry => false,
                     // One of a deciding game that finishing another round removed waits for that round's reopening
                     $change instanceof MovedGameEntry => in_array($round, $change->finished, true)
                         && isset($there[$change->game])
@@ -414,28 +411,29 @@ final readonly class RoundReopener
                 $game = $this->state->anyGame($change->game);
                 $moved[$game->id] = $game;
                 $named[] = sprintf('the move of game %s', Id::shown($game->id));
-            } elseif ($change instanceof LateEntrant) {
-                $late[] = $change;
+            } elseif ($change instanceof LateEntrantEntry) {
+                $late[] = $change->late;
                 $named[] = sprintf(
                     'late entrant %s of group %s',
-                    Id::shown($change->entrant->id()),
-                    Id::shown($change->group),
+                    Id::shown($change->late->entrant->id()),
+                    Id::shown($change->late->group),
                 );
-            } elseif ($change instanceof PointsAdjustment) {
-                $adjustments[] = $change;
+            } elseif ($change instanceof PointsAdjustmentEntry) {
+                $adjustments[] = $change->adjustment;
                 $named[] = sprintf(
                     '%d points of %s in group %s',
-                    $change->points,
-                    Id::shown($change->id()),
-                    Id::shown($change->group),
+                    $change->adjustment->points,
+                    Id::shown($change->adjustment->id()),
+                    Id::shown($change->adjustment->group),
                 );
             } else {
-                assert($change instanceof OrderByHand);
-                $orders[] = new Ties($this->state)->marked($change);
+                assert($change instanceof OrderByHandEntry);
+                $order = $change->order;
+                $orders[] = new Ties($this->state)->marked($order);
                 $named[] = sprintf(
                     'the order by hand of %s %s',
-                    Id::listed(array_map(static fn ($entrant) => $entrant->id(), $change->entrants)),
-                    null === $change->group ? 'across groups' : 'in group ' . Id::shown($change->group),
+                    Id::listed(array_map(static fn ($entrant) => $entrant->id(), $order->entrants)),
+                    null === $order->group ? 'across groups' : 'in group ' . Id::shown($order->group),
                 );
             }
         }

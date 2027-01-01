@@ -1,0 +1,467 @@
+{
+    "version": 2,
+    "seed": 99,
+    "gameOrder": {
+        "type": "taking-turns"
+    },
+    "rankingRules": [
+        {
+            "type": "points-per-game"
+        },
+        {
+            "type": "score-per-game"
+        }
+    ],
+    "parallelCategories": true,
+    "categories": [
+        {
+            "id": "youth",
+            "rounds": [
+                {
+                    "groups": [
+                        {
+                            "id": "YA",
+                            "entrants": [
+                                "a",
+                                "b",
+                                "c"
+                            ],
+                            "pairing": {
+                                "type": "round-robin",
+                                "passes": 1,
+                                "entrantsPerGame": 2
+                            },
+                            "points": {
+                                "win": 3,
+                                "draw": 1,
+                                "loss": 0,
+                                "second": 2,
+                                "third": 1,
+                                "largerGames": [],
+                                "sharedPosition": "average"
+                            },
+                            "lowestScoreWins": false,
+                            "rankingRules": null
+                        },
+                        {
+                            "id": "YB",
+                            "entrants": [
+                                "d",
+                                "e",
+                                "f"
+                            ],
+                            "pairing": {
+                                "type": "round-robin",
+                                "passes": 1,
+                                "entrantsPerGame": 2
+                            },
+                            "points": {
+                                "win": 3,
+                                "draw": 1,
+                                "loss": 0,
+                                "second": 2,
+                                "third": 1,
+                                "largerGames": [],
+                                "sharedPosition": "average"
+                            },
+                            "lowestScoreWins": false,
+                            "rankingRules": null
+                        }
+                    ]
+                },
+                {
+                    "groups": [
+                        {
+                            "id": "YF",
+                            "entrants": [
+                                {
+                                    "type": "best-across",
+                                    "count": 1,
+                                    "rank": 2,
+                                    "from": [
+                                        "YA",
+                                        "YB"
+                                    ]
+                                },
+                                {
+                                    "type": "best",
+                                    "count": 1,
+                                    "from": "YA",
+                                    "first": 1
+                                },
+                                {
+                                    "type": "best",
+                                    "count": 1,
+                                    "from": "YB",
+                                    "first": 1
+                                }
+                            ],
+                            "pairing": {
+                                "type": "round-robin",
+                                "passes": 1,
+                                "entrantsPerGame": 2
+                            },
+                            "points": {
+                                "win": 3,
+                                "draw": 1,
+                                "loss": 0,
+                                "second": 2,
+                                "third": 1,
+                                "largerGames": [],
+                                "sharedPosition": "average"
+                            },
+                            "lowestScoreWins": false,
+                            "rankingRules": null
+                        }
+                    ]
+                }
+            ]
+        },
+        {
+            "id": "adults",
+            "rounds": [
+                {
+                    "groups": [
+                        {
+                            "id": "AA",
+                            "entrants": [
+                                "k",
+                                "l",
+                                "m",
+                                "n"
+                            ],
+                            "pairing": {
+                                "type": "round-robin",
+                                "passes": 1,
+                                "entrantsPerGame": 2
+                            },
+                            "points": {
+                                "win": 3,
+                                "draw": 1,
+                                "loss": 0,
+                                "second": 2,
+                                "third": 1,
+                                "largerGames": [],
+                                "sharedPosition": "average"
+                            },
+                            "lowestScoreWins": false,
+                            "rankingRules": null
+                        }
+                    ]
+                },
+                {
+                    "groups": [
+                        {
+                            "id": "AF",
+                            "entrants": [
+                                {
+                                    "type": "matching",
+                                    "from": "AA",
+                                    "any": false,
+                                    "conditions": [
+                                        {
+                                            "column": "wins",
+                                            "comparison": "at-least",
+                                            "value": 1
+                                        }
+                                    ]
+                                },
+                                {
+                                    "type": "best",
+                                    "count": 1,
+                                    "from": "YF",
+                                    "first": 1
+                                }
+                            ],
+                            "pairing": {
+                                "type": "round-robin",
+                                "passes": 1,
+                                "entrantsPerGame": 2
+                            },
+                            "points": {
+                                "win": 3,
+                                "draw": 1,
+                                "loss": 0,
+                                "second": 2,
+                                "third": 1,
+                                "largerGames": [],
+                                "sharedPosition": "average"
+                            },
+                            "lowestScoreWins": false,
+                            "rankingRules": null
+                        }
+                    ]
+                }
+            ]
+        }
+    ],
+    "games": [
+        {
+            "id": "YA-1",
+            "group": "YA",
+            "spots": [
+                0,
+                2
+            ]
+        },
+        {
+            "id": "YB-1",
+            "group": "YB",
+            "spots": [
+                0,
+                2
+            ]
+        },
+        {
+            "id": "AA-1",
+            "group": "AA",
+            "spots": [
+                0,
+                3
+            ]
+        },
+        {
+            "id": "YA-2",
+            "group": "YA",
+            "spots": [
+                1,
+                2
+            ]
+        },
+        {
+            "id": "YB-2",
+            "group": "YB",
+            "spots": [
+                1,
+                2
+            ]
+        },
+        {
+            "id": "AA-2",
+            "group": "AA",
+            "spots": [
+                1,
+                2
+            ]
+        },
+        {
+            "id": "YA-3",
+            "group": "YA",
+            "spots": [
+                0,
+                1
+            ]
+        },
+        {
+            "id": "YB-3",
+            "group": "YB",
+            "spots": [
+                0,
+                1
+            ]
+        },
+        {
+            "id": "AA-3",
+            "group": "AA",
+            "spots": [
+                1,
+                3
+            ]
+        },
+        {
+            "id": "YF-1",
+            "group": "YF",
+            "spots": [
+                0,
+                2
+            ]
+        },
+        {
+            "id": "AA-4",
+            "group": "AA",
+            "spots": [
+                0,
+                2
+            ]
+        },
+        {
+            "id": "YF-2",
+            "group": "YF",
+            "spots": [
+                1,
+                2
+            ]
+        },
+        {
+            "id": "YF-3",
+            "group": "YF",
+            "spots": [
+                0,
+                1
+            ]
+        },
+        {
+            "id": "AA-5",
+            "group": "AA",
+            "spots": [
+                2,
+                3
+            ]
+        },
+        {
+            "id": "AA-6",
+            "group": "AA",
+            "spots": [
+                0,
+                1
+            ]
+        }
+    ],
+    "gameNumbers": [],
+    "results": [
+        {
+            "game": "YA-1",
+            "positions": [
+                1,
+                2
+            ],
+            "scores": [
+                9,
+                7
+            ]
+        },
+        {
+            "game": "YB-1",
+            "positions": [
+                1,
+                2
+            ],
+            "scores": [
+                9,
+                4
+            ]
+        },
+        {
+            "game": "AA-1",
+            "positions": [
+                1,
+                2
+            ],
+            "scores": [
+                3,
+                1
+            ]
+        },
+        {
+            "game": "YA-2",
+            "positions": [
+                1,
+                2
+            ],
+            "scores": [
+                8,
+                7
+            ]
+        },
+        {
+            "game": "YB-2",
+            "positions": [
+                1,
+                2
+            ],
+            "scores": [
+                8,
+                4
+            ]
+        },
+        {
+            "game": "YA-3",
+            "positions": [
+                1,
+                2
+            ],
+            "scores": [
+                9,
+                8
+            ]
+        },
+        {
+            "game": "YB-3",
+            "positions": [
+                1,
+                2
+            ],
+            "scores": [
+                9,
+                8
+            ]
+        },
+        {
+            "game": "YF-1",
+            "positions": [
+                1,
+                2
+            ],
+            "scores": [
+                2,
+                0
+            ]
+        }
+    ],
+    "changes": [
+        {
+            "type": "orderByHand",
+            "group": null,
+            "round": 0,
+            "entrants": [
+                "e",
+                "b"
+            ],
+            "reason": "Toss of a coin."
+        },
+        {
+            "type": "cancellation",
+            "game": "AA-2",
+            "reason": "No time."
+        }
+    ],
+    "finishedRounds": [
+        {
+            "category": "youth",
+            "moved": [
+                {
+                    "group": "YF",
+                    "rule": 0,
+                    "entrants": [
+                        "e"
+                    ]
+                },
+                {
+                    "group": "YF",
+                    "rule": 1,
+                    "entrants": [
+                        "a"
+                    ]
+                },
+                {
+                    "group": "YF",
+                    "rule": 2,
+                    "entrants": [
+                        "d"
+                    ]
+                }
+            ],
+            "ties": [],
+            "stoppedGames": [],
+            "removedDecidingGames": [],
+            "previousOrder": [
+                "AA-4",
+                "AA-5",
+                "AA-6",
+                "YF-1",
+                "YF-2",
+                "YF-3"
+            ]
+        }
+    ]
+}

@@ -130,7 +130,7 @@ final readonly class Ties
             array_filter(
                 $this->state->changes,
                 function (Entry $other, int $place) use ($order) : bool {
-                    $standing = $other instanceof OrderByHand ? $this->state->standingOrder($other, $place) : null;
+                    $standing = $other instanceof OrderByHandEntry ? $this->state->standingOrder($other->order, $place) : null;
 
                     return null === $standing || !$order->isOfSameEntrants($standing);
                 },
@@ -138,7 +138,7 @@ final readonly class Ties
             )
         );
 
-        return $this->state->with(changes: [...$changes, $order]);
+        return $this->state->with(changes: [...$changes, new OrderByHandEntry($order)]);
     }
 
     /**
@@ -169,10 +169,11 @@ final readonly class Ties
      */
     public function orders() : array {
         $orders = $later = [];
-        foreach (array_reverse($this->state->changes, true) as $place => $change) {
-            if (!$change instanceof OrderByHand) {
+        foreach (array_reverse($this->state->changes, true) as $place => $entry) {
+            if (!$entry instanceof OrderByHandEntry) {
                 continue;
             }
+            $change = $entry->order;
             $standing = $this->state->standingOrder($change, $place);
             // Where those who left made two alike, the later one counts
             $orders[$place] = ($standing ?? $change)->counting(

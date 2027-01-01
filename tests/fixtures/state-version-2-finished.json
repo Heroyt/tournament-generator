@@ -1,0 +1,730 @@
+{
+    "version": 2,
+    "seed": 7,
+    "gameOrder": {
+        "type": "taking-turns"
+    },
+    "rankingRules": [
+        {
+            "type": "points-per-game"
+        },
+        {
+            "type": "score-per-game"
+        }
+    ],
+    "rounds": [
+        {
+            "groups": [
+                {
+                    "id": "X",
+                    "entrants": [
+                        "ann",
+                        "bob",
+                        "cid",
+                        "dan",
+                        "eve",
+                        "fay"
+                    ],
+                    "pairing": {
+                        "type": "round-robin",
+                        "passes": 1,
+                        "entrantsPerGame": 3
+                    },
+                    "points": {
+                        "win": 3,
+                        "draw": 1,
+                        "loss": 0,
+                        "second": 2,
+                        "third": 1,
+                        "largerGames": [],
+                        "sharedPosition": "best"
+                    },
+                    "lowestScoreWins": false,
+                    "rankingRules": [
+                        {
+                            "type": "points-per-game"
+                        },
+                        {
+                            "type": "score-per-game"
+                        }
+                    ]
+                },
+                {
+                    "id": "Y",
+                    "entrants": [
+                        "gus",
+                        "hal",
+                        "ivy"
+                    ],
+                    "pairing": {
+                        "type": "round-robin",
+                        "passes": 1,
+                        "entrantsPerGame": 2
+                    },
+                    "points": {
+                        "win": 3,
+                        "draw": 1,
+                        "loss": 0,
+                        "second": 2,
+                        "third": 1,
+                        "largerGames": [],
+                        "sharedPosition": "average"
+                    },
+                    "lowestScoreWins": true,
+                    "rankingRules": null
+                }
+            ]
+        },
+        {
+            "groups": [
+                {
+                    "id": "top",
+                    "entrants": [
+                        {
+                            "type": "best",
+                            "count": 2,
+                            "from": "X",
+                            "first": 1
+                        },
+                        {
+                            "type": "best",
+                            "count": 1,
+                            "from": "Y",
+                            "first": 1
+                        }
+                    ],
+                    "pairing": {
+                        "type": "round-robin",
+                        "passes": 1,
+                        "entrantsPerGame": 2
+                    },
+                    "points": {
+                        "win": 3,
+                        "draw": 1,
+                        "loss": 0,
+                        "second": 2,
+                        "third": 1,
+                        "largerGames": [],
+                        "sharedPosition": "average"
+                    },
+                    "lowestScoreWins": false,
+                    "rankingRules": null
+                },
+                {
+                    "id": "low",
+                    "entrants": [
+                        {
+                            "type": "best",
+                            "count": 2,
+                            "from": "Y",
+                            "first": 2
+                        }
+                    ],
+                    "pairing": {
+                        "type": "round-robin",
+                        "passes": 1,
+                        "entrantsPerGame": 2
+                    },
+                    "points": {
+                        "win": 3,
+                        "draw": 1,
+                        "loss": 0,
+                        "second": 2,
+                        "third": 1,
+                        "largerGames": [],
+                        "sharedPosition": "average"
+                    },
+                    "lowestScoreWins": false,
+                    "rankingRules": [
+                        {
+                            "type": "points-per-game"
+                        },
+                        {
+                            "type": "drawing-by-lot"
+                        }
+                    ]
+                }
+            ]
+        }
+    ],
+    "games": [
+        {
+            "id": "X-1",
+            "group": "X",
+            "spots": [
+                0,
+                1,
+                2
+            ]
+        },
+        {
+            "id": "Y-1",
+            "group": "Y",
+            "spots": [
+                0,
+                2
+            ]
+        },
+        {
+            "id": "X-2",
+            "group": "X",
+            "spots": [
+                3,
+                4,
+                5
+            ]
+        },
+        {
+            "id": "Y-2",
+            "group": "Y",
+            "spots": [
+                1,
+                2
+            ]
+        },
+        {
+            "id": "X-3",
+            "group": "X",
+            "spots": [
+                0,
+                1,
+                3
+            ]
+        },
+        {
+            "id": "Y-3",
+            "group": "Y",
+            "spots": [
+                0,
+                1
+            ]
+        },
+        {
+            "id": "X-4",
+            "group": "X",
+            "spots": [
+                2,
+                4,
+                5
+            ]
+        },
+        {
+            "id": "X-5",
+            "group": "X",
+            "spots": [
+                0,
+                1,
+                4
+            ]
+        },
+        {
+            "id": "X-6",
+            "group": "X",
+            "spots": [
+                2,
+                3,
+                5
+            ]
+        },
+        {
+            "id": "X-7",
+            "group": "X",
+            "spots": [
+                0,
+                1,
+                5
+            ]
+        },
+        {
+            "id": "X-8",
+            "group": "X",
+            "spots": [
+                2,
+                3,
+                4
+            ]
+        },
+        {
+            "id": "X-9",
+            "group": "X",
+            "spots": [
+                0,
+                2,
+                5
+            ]
+        },
+        {
+            "id": "X-10",
+            "group": "X",
+            "spots": [
+                1,
+                3,
+                4
+            ]
+        },
+        {
+            "id": "X-11",
+            "group": "X",
+            "spots": [
+                0,
+                2,
+                3
+            ]
+        },
+        {
+            "id": "X-12",
+            "group": "X",
+            "spots": [
+                1,
+                4,
+                5
+            ]
+        },
+        {
+            "id": "X-13",
+            "group": "X",
+            "spots": [
+                0,
+                2,
+                4
+            ]
+        },
+        {
+            "id": "X-14",
+            "group": "X",
+            "spots": [
+                1,
+                3,
+                5
+            ]
+        },
+        {
+            "id": "X-15",
+            "group": "X",
+            "spots": [
+                0,
+                3,
+                4
+            ]
+        },
+        {
+            "id": "X-16",
+            "group": "X",
+            "spots": [
+                1,
+                2,
+                5
+            ]
+        },
+        {
+            "id": "X-17",
+            "group": "X",
+            "spots": [
+                0,
+                3,
+                5
+            ]
+        },
+        {
+            "id": "X-18",
+            "group": "X",
+            "spots": [
+                1,
+                2,
+                4
+            ]
+        },
+        {
+            "id": "X-19",
+            "group": "X",
+            "spots": [
+                0,
+                4,
+                5
+            ]
+        },
+        {
+            "id": "X-20",
+            "group": "X",
+            "spots": [
+                1,
+                2,
+                3
+            ]
+        },
+        {
+            "id": "top-1",
+            "group": "top",
+            "spots": [
+                0,
+                2
+            ]
+        },
+        {
+            "id": "low-1",
+            "group": "low",
+            "spots": [
+                0,
+                1
+            ]
+        },
+        {
+            "id": "top-2",
+            "group": "top",
+            "spots": [
+                1,
+                2
+            ]
+        },
+        {
+            "id": "top-3",
+            "group": "top",
+            "spots": [
+                0,
+                1
+            ]
+        },
+        {
+            "id": "top-4",
+            "group": "top",
+            "spots": [
+                0,
+                2
+            ]
+        }
+    ],
+    "gameNumbers": [
+        {
+            "group": "X",
+            "last": 21
+        },
+        {
+            "group": "top",
+            "last": 4
+        }
+    ],
+    "results": [
+        {
+            "game": "X-1",
+            "positions": [
+                1,
+                2,
+                3
+            ],
+            "scores": [
+                8,
+                7,
+                6
+            ]
+        },
+        {
+            "game": "Y-1",
+            "positions": [
+                1,
+                2
+            ],
+            "scores": [
+                3,
+                4
+            ]
+        },
+        {
+            "game": "Y-2",
+            "positions": [
+                1,
+                2
+            ],
+            "scores": [
+                2,
+                4
+            ]
+        },
+        {
+            "game": "X-3",
+            "positions": [
+                1,
+                2,
+                3
+            ],
+            "scores": [
+                8,
+                7,
+                5
+            ]
+        },
+        {
+            "game": "Y-3",
+            "positions": [
+                1,
+                2
+            ],
+            "scores": [
+                1,
+                9
+            ]
+        },
+        {
+            "game": "X-5",
+            "positions": [
+                2,
+                3,
+                1
+            ],
+            "scores": [
+                8,
+                7,
+                9
+            ]
+        },
+        {
+            "game": "X-8",
+            "positions": [
+                1,
+                2,
+                2
+            ],
+            "scores": [
+                6,
+                5,
+                5
+            ]
+        },
+        {
+            "game": "X-10",
+            "positions": [
+                1,
+                2,
+                2
+            ],
+            "scores": [
+                7,
+                5,
+                5
+            ]
+        },
+        {
+            "game": "X-11",
+            "positions": [
+                1,
+                2,
+                3
+            ],
+            "scores": [
+                8,
+                6,
+                5
+            ]
+        },
+        {
+            "game": "X-13",
+            "positions": [
+                1,
+                2,
+                3
+            ],
+            "scores": [
+                8,
+                6,
+                5
+            ]
+        },
+        {
+            "game": "X-15",
+            "positions": [
+                1,
+                2,
+                2
+            ],
+            "scores": [
+                8,
+                5,
+                5
+            ]
+        },
+        {
+            "game": "X-18",
+            "positions": [
+                1,
+                2,
+                3
+            ],
+            "scores": [
+                7,
+                6,
+                5
+            ]
+        },
+        {
+            "game": "X-20",
+            "positions": [
+                1,
+                2,
+                3
+            ],
+            "scores": [
+                7,
+                6,
+                5
+            ]
+        },
+        {
+            "game": "top-1",
+            "positions": [
+                1,
+                2
+            ],
+            "scores": [
+                8,
+                2
+            ]
+        },
+        {
+            "game": "low-1",
+            "positions": [
+                1,
+                1
+            ],
+            "scores": [
+                2,
+                2
+            ]
+        },
+        {
+            "game": "top-2",
+            "positions": [
+                1,
+                2
+            ],
+            "scores": [
+                7,
+                2
+            ]
+        },
+        {
+            "game": "top-3",
+            "positions": [
+                1,
+                2
+            ],
+            "scores": [
+                8,
+                7
+            ]
+        }
+    ],
+    "changes": [
+        {
+            "type": "withdrawal",
+            "entrant": "fay",
+            "gamesAre": "deleted",
+            "finishedBefore": []
+        },
+        {
+            "type": "replacement",
+            "entrant": "hal",
+            "by": "kim",
+            "resultsAre": "startsAtZero",
+            "finishedBefore": [],
+            "keptGames": []
+        },
+        {
+            "type": "decidingGame",
+            "game": "X-21"
+        },
+        {
+            "type": "addedGame",
+            "game": "top-4"
+        },
+        {
+            "type": "cancellation",
+            "game": "top-4",
+            "reason": "The hall closes."
+        },
+        {
+            "type": "correction",
+            "game": "Y-3",
+            "before": {
+                "entrants": [
+                    "gus",
+                    "kim"
+                ],
+                "positions": [
+                    2,
+                    1
+                ],
+                "scores": [
+                    3,
+                    2
+                ]
+            },
+            "after": {
+                "entrants": [
+                    "gus",
+                    "kim"
+                ],
+                "positions": [
+                    1,
+                    2
+                ],
+                "scores": [
+                    1,
+                    9
+                ]
+            },
+            "reason": null,
+            "laterRounds": "keep"
+        }
+    ],
+    "finishedRounds": [
+        {
+            "moved": [
+                {
+                    "group": "top",
+                    "rule": 0,
+                    "entrants": [
+                        "ann",
+                        "bob"
+                    ]
+                },
+                {
+                    "group": "top",
+                    "rule": 1,
+                    "entrants": [
+                        "kim"
+                    ]
+                },
+                {
+                    "group": "low",
+                    "rule": 0,
+                    "entrants": [
+                        "gus",
+                        "ivy"
+                    ]
+                }
+            ],
+            "ties": [],
+            "stoppedGames": [],
+            "removedDecidingGames": [
+                {
+                    "id": "X-21",
+                    "group": "X",
+                    "spots": [
+                        3,
+                        4
+                    ],
+                    "afterGame": "X-20"
+                }
+            ],
+            "previousOrder": []
+        },
+        {
+            "moved": [],
+            "ties": [],
+            "stoppedGames": [
+                "top-4"
+            ],
+            "removedDecidingGames": [],
+            "previousOrder": []
+        }
+    ]
+}

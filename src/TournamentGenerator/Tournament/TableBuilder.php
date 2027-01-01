@@ -10,7 +10,6 @@ use TournamentGenerator\Exception\InvalidTableException;
 use TournamentGenerator\Group;
 use TournamentGenerator\Id;
 use TournamentGenerator\OrderByHand;
-use TournamentGenerator\PointsAdjustment;
 use TournamentGenerator\Ranking\GotFurther;
 use TournamentGenerator\Ranking\HowFar;
 use TournamentGenerator\Ranking\Ranker;
@@ -262,10 +261,11 @@ final readonly class TableBuilder
      */
     private function adjusted(array $groups) : array {
         $points = [];
-        foreach ($this->state->changes as $place => $change) {
-            if (!$change instanceof PointsAdjustment || !isset($groups[$change->group])) {
+        foreach ($this->state->changes as $place => $entry) {
+            if (!$entry instanceof PointsAdjustmentEntry || !isset($groups[$entry->adjustment->group])) {
                 continue;
             }
+            $change = $entry->adjustment;
             // They go with the results to whoever takes those over
             $id = $this->state->lineups->departures->takenOver(
                 $change->id(),

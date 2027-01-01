@@ -7,6 +7,7 @@ namespace TournamentGenerator;
 use NoDiscard;
 use TournamentGenerator\Exception\InvalidPlanException;
 use TournamentGenerator\Exception\UnknownCategoryException;
+use TournamentGenerator\Exception\UnknownGroupException;
 use TournamentGenerator\Order\GameOrder;
 use TournamentGenerator\Order\TakingTurns;
 use TournamentGenerator\Progression\ProgressionRule;
@@ -25,10 +26,10 @@ use TournamentGenerator\Ranking\ScorePerGame;
  */
 final class Plan
 {
-    /** @var list<Round> in the order of the plan, those of categories one category after the other */
+    /** @var list<Round<ProgressionRule|TGiven>> in the order of the plan, those of categories one category after the other */
     public readonly array $rounds;
 
-    /** @var list<Category> empty for a plan without categories */
+    /** @var list<Category<ProgressionRule|TGiven>> empty for a plan without categories */
     public readonly array $categories;
 
     /** Whether the categories run at the same time. It's only ever set on a plan that nobody else has yet. */
@@ -48,7 +49,7 @@ final class Plan
     /**
      * @internal
      *
-     * @var array<Group> by id
+     * @var array<Group<ProgressionRule|TGiven>> by id
      */
     public readonly array $groups;
 
@@ -309,7 +310,7 @@ final class Plan
      * don't change as they are, for example
      * $plan->withRounds(...[...$plan->rounds, new Round($consolation)]).
      *
-     * @template TNew of Entrant|int|string
+     * @template TNew of Entrant|int|string = never
      *
      * @param Category<ProgressionRule|TNew>|Round<ProgressionRule|TNew> ...$parts rounds, or categories with their own
      *                                                                             rounds, never both
@@ -332,7 +333,7 @@ final class Plan
      * The plan with one group changed, in its place: the group with the same id is replaced by the given one. Everything
      * else stays, also the rules that take from it, as rules find their groups by id.
      *
-     * @template TNew of Entrant|int|string
+     * @template TNew of Entrant|int|string = never
      *
      * @param Group<ProgressionRule|TNew> $group
      *
@@ -458,9 +459,23 @@ final class Plan
     }
 
     /**
+     * For a plan that was made with parallel categories, for example to change a running tournament when there's only one
+     * court left. The categories are then played one after the other, in the order of the plan.
+     *
+     * @return self<TGiven> the plan with its categories running one after another, this one stays as it is
+     */
+    #[NoDiscard]
+    public function withoutParallelCategories() : self {
+        $plan = clone $this;
+        $plan->parallelCategories = false;
+
+        return $plan;
+    }
+
+    /**
      * @param Category|int|string $category the category or its id
      *
-     * @return Category the category of this plan with that id
+     * @return Category<ProgressionRule|TGiven> the category of this plan with that id
      *
      * @throws UnknownCategoryException
      */
@@ -475,6 +490,28 @@ final class Plan
         );
 
         return $this->categories[$place];
+    }
+
+    /**
+     * The group with this id, for example to change it with Group::with() or to take entrants from it with a new rule.
+     * Late entrants of a running tournament aren't among its entrants: they're those of the plan as it was made.
+     *
+     * @param Group|int|string $group the group or its id
+     *
+     * @return Group<ProgressionRule|TGiven> the group of this plan with that id
+     *
+     * @throws UnknownGroupException
+     */
+    public function group(Group|int|string $group) : Group {
+        $id = $group instanceof Group ? $group->id : $group;
+
+        return $this->groups[$id] ?? throw new UnknownGroupException(
+            sprintf(
+                $this->hasCategory($id) ? '%s is a category, not a group.' : 'The plan has no group %s.',
+                Id::shown($id),
+            ),
+            $id,
+        );
     }
 
     /**

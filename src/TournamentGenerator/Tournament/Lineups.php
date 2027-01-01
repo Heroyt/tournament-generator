@@ -9,7 +9,6 @@ use TournamentGenerator\IdentifiedEntrant;
 use TournamentGenerator\LateEntrant;
 use TournamentGenerator\OpenSpot;
 use TournamentGenerator\Plan;
-use TournamentGenerator\PlanChange;
 
 /**
  * Who has which spot of every group. A spot holds the id an entrant had when they came into the tournament, or is open.
@@ -71,10 +70,10 @@ final readonly class Lineups
     private function named(array $finished, array $changes) : array {
         $late = $again = [];
         foreach ($changes as $place => $change) {
-            if ($change instanceof LateEntrant) {
-                $late[serialize([$change->group, $change->id()])] = $place;
-            } elseif ($change instanceof PlanChange) {
-                foreach ($change->namedAgain() as $one) {
+            if ($change instanceof LateEntrantEntry) {
+                $late[serialize([$change->late->group, $change->late->id()])] = $place;
+            } elseif ($change instanceof PlanChangeEntry) {
+                foreach ($change->namedAgain as $one) {
                     $again[serialize($one)] = $place;
                 }
             }

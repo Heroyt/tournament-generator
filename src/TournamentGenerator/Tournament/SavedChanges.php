@@ -54,10 +54,10 @@ final readonly class SavedChanges
      *
      * @param array<Entrant> $objects the application's objects, by id
      *
-     * @return array{Plan,array<int,LateEntrant|PlanChange|ReplacementEntry|WithdrawalEntry>,list<int|string>} the plan with the
-     *                                                                                                         late entrants, those who came in and those without a
-     *                                                                                                         spot, these changes by their place in the list and the
-     *                                                                                                         ids of those without a spot
+     * @return array{Plan,array<int,LateEntrantEntry|PlanChangeEntry|ReplacementEntry|WithdrawalEntry>,list<int|string>} the plan with the
+     *                                                                                                                   late entrants, those who came in and those without a
+     *                                                                                                                   spot, these changes by their place in the list and the
+     *                                                                                                                   ids of those without a spot
      */
     public static function lineups(SavedState $saved, Plan $plan, array $objects) : array {
         $changes = $late = [];
@@ -72,7 +72,7 @@ final readonly class SavedChanges
         }
         $gone = [];
         foreach ($saved->maps('changes') as $entry) {
-            if (PlanChange::KIND !== $entry->string('type')) {
+            if (PlanChangeEntry::KIND !== $entry->string('type')) {
                 continue;
             }
             foreach ($entry->ids('leftWithoutSpot') as $i => $id) {
@@ -93,9 +93,9 @@ final readonly class SavedChanges
         }
         foreach ($saved->maps('changes') as $place => $entry) {
             $kind = $entry->string('type');
-            if (PlanChange::KIND === $kind) {
+            if (PlanChangeEntry::KIND === $kind) {
                 $changes[$place] = self::planChange($entry);
-            } elseif (LateEntrant::KIND === $kind) {
+            } elseif (LateEntrantEntry::KIND === $kind) {
                 $entry->only('type', 'group', 'entrant');
                 $groupId = $entry->id('group');
                 // Not the text "7" for the group 7, or the id would come back with another type
@@ -113,7 +113,7 @@ final readonly class SavedChanges
                 $late[$place] = [$groupId, $id];
                 $known[] = $id;
                 // A placeholder keeps the place, the object follows
-                $changes[$place] = new LateEntrant($groupId, new SimpleEntrant($id), $id);
+                $changes[$place] = new LateEntrantEntry(new LateEntrant($groupId, new SimpleEntrant($id), $id));
             } elseif (WithdrawalEntry::KIND === $kind) {
                 $entry->only('type', 'entrant', 'gamesAre', 'finishedBefore');
                 $id = self::knownId($entry, new Departures($changes), $known);
@@ -162,7 +162,7 @@ final readonly class SavedChanges
         }
         // The objects are only now the final ones, a late one can stand in place of a plain id
         foreach ($late as $place => [$group, $id]) {
-            $changes[$place] = new LateEntrant($group, $plan->entrant($id), $id);
+            $changes[$place] = new LateEntrantEntry(new LateEntrant($group, $plan->entrant($id), $id));
         }
 
         return [$plan, $changes, $gone];
@@ -171,7 +171,7 @@ final readonly class SavedChanges
     /**
      * The rounds it names are checked once the finished ones are read, see checkDepartures().
      */
-    private static function planChange(SavedState $entry) : PlanChange {
+    private static function planChange(SavedState $entry) : PlanChangeEntry {
         $entry->only(
             'type',
             'addedGroups',
@@ -190,13 +190,15 @@ final readonly class SavedChanges
             $namedAgain[] = [$one->id('group'), $one->id('entrant')];
         }
 
-        return new PlanChange(
-            $entry->ids('addedGroups'),
-            $entry->ids('changedGroups'),
-            $entry->ids('removedGroups'),
-            $entry->bool('rankingRulesChanged'),
-            $entry->bool('gameOrderChanged'),
-            $entry->bool('parallelCategoriesChanged'),
+        return new PlanChangeEntry(
+            new PlanChange(
+                $entry->ids('addedGroups'),
+                $entry->ids('changedGroups'),
+                $entry->ids('removedGroups'),
+                $entry->bool('rankingRulesChanged'),
+                $entry->bool('gameOrderChanged'),
+                $entry->bool('parallelCategoriesChanged'),
+            ),
             self::finishedList($entry),
             $entry->ids('leftWithoutSpot'),
             $namedAgain,
@@ -234,8 +236,8 @@ final readonly class SavedChanges
      * What withdrawals, replacements and changes of the plan say about rounds and spots has to fit, once the finished
      * rounds are read.
      *
-     * @param array<int,LateEntrant|PlanChange|ReplacementEntry|WithdrawalEntry> $changes  see lineups()
-     * @param array<int,mixed>                                                   $finished by the index of each finished round
+     * @param array<int,LateEntrantEntry|PlanChangeEntry|ReplacementEntry|WithdrawalEntry> $changes  see lineups()
+     * @param array<int,mixed>                                                             $finished by the index of each finished round
      */
     public static function checkDepartures(
         SavedState $saved,
@@ -338,14 +340,14 @@ final readonly class SavedChanges
     }
 
     /**
-     * @param array<int,string>                                                  $paths         where the entries were in a converted state, by their place in the list
-     * @param Lineups                                                            $lineups       who has each spot
-     * @param array<int,mixed>                                                   $finished      by the index of each finished round
-     * @param array<Game>                                                        $games         the saved ones, by id
-     * @param array<Game>                                                        $removed       deciding games that finishing a round removed, by id: the
-     *                                                                                          changes that added them stay
-     * @param array<string,Result>                                               $results       by the id of the game
-     * @param array<int,LateEntrant|PlanChange|ReplacementEntry|WithdrawalEntry> $lineupChanges see lineups()
+     * @param array<int,string>                                                            $paths         where the entries were in a converted state, by their place in the list
+     * @param Lineups                                                                      $lineups       who has each spot
+     * @param array<int,mixed>                                                             $finished      by the index of each finished round
+     * @param array<Game>                                                                  $games         the saved ones, by id
+     * @param array<Game>                                                                  $removed       deciding games that finishing a round removed, by id: the
+     *                                                                                                    changes that added them stay
+     * @param array<string,Result>                                                         $results       by the id of the game
+     * @param array<int,LateEntrantEntry|PlanChangeEntry|ReplacementEntry|WithdrawalEntry> $lineupChanges see lineups()
      *
      * @return array{list<Entry>,array<Game>} the changes, and the games with what they say about them; whether the
      *                                        games named by moves were there is checked later
@@ -376,15 +378,16 @@ final readonly class SavedChanges
             $kind = $entry->string('type');
 
             switch ($kind) {
-                case OrderByHand::KIND:
-                    $order = OrderByHand::fromState($entry, $plan, $held, $finished);
+                case OrderByHandEntry::KIND:
+                    $order = OrderByHandEntry::fromState($entry, $plan, $held, $finished);
                     if (array_any(
                         $orders,
                         static fn (OrderByHand $other, int $at) : bool => $at > $replaced && $order->isOfSameEntrants($other),
                     )) {
                         throw $entry->invalid('the state already has an order of these entrants.', 'entrants');
                     }
-                    $changes[] = $orders[$place] = $order;
+                    $orders[$place] = $order;
+                    $changes[] = new OrderByHandEntry($order);
 
                     break;
 
@@ -395,25 +398,26 @@ final readonly class SavedChanges
                     break;
 
                 case WithdrawalEntry::KIND:
-                case PlanChange::KIND:
+                case PlanChangeEntry::KIND:
                     $changes[] = $lineupChanges[$place];
 
                     break;
 
-                case PointsAdjustment::KIND:
-                    $changes[] = self::pointsAdjustment($entry, $plan, $held, $finished);
+                case PointsAdjustmentEntry::KIND:
+                    $changes[] = new PointsAdjustmentEntry(self::pointsAdjustment($entry, $plan, $held, $finished));
 
                     break;
 
-                case LateEntrant::KIND:
+                case LateEntrantEntry::KIND:
                     $change = $lineupChanges[$place];
-                    assert($change instanceof LateEntrant);
-                    $round = $plan->roundOf($change->group);
+                    assert($change instanceof LateEntrantEntry);
+                    $late = $change->late;
+                    $round = $plan->roundOf($late->group);
                     if (!$plan->hasStarted($round, $finished)) {
                         throw $entry->invalid(
                             sprintf(
                                 'group %s is in %s, which hasn\'t started.',
-                                Id::shown($change->group),
+                                Id::shown($late->group),
                                 $plan->roundName($round),
                             ),
                             'group',

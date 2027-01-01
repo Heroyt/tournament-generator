@@ -16,7 +16,7 @@ use TournamentGenerator\Progression\ProgressionRule;
  */
 final readonly class Category
 {
-    /** @var list<Round> in the order they're played */
+    /** @var list<Round<TGiven>> in the order they're played */
     public array $rounds;
 
     /**

@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace TournamentGenerator\Tournament;
 
-use TournamentGenerator\Absence;
 use TournamentGenerator\Entrant;
 use TournamentGenerator\Exception\InvalidLineupChangeException;
 use TournamentGenerator\Exception\InvalidPlanException;
@@ -13,7 +12,6 @@ use TournamentGenerator\Game;
 use TournamentGenerator\Group;
 use TournamentGenerator\Id;
 use TournamentGenerator\IdentifiedEntrant;
-use TournamentGenerator\OrderByHand;
 use TournamentGenerator\Replacement;
 use TournamentGenerator\Withdrawal;
 
@@ -256,7 +254,7 @@ final readonly class Withdrawals
                 && in_array($object, $game->entrants, true)
                 && (
                     Replacement::StartsAtZero === $results
-                    || Absence::Deleted === $game->absence
+                    || $game->isDeleted()
                     || in_array($object, $game->withdrawn, true)
                 )
             ) {
@@ -266,7 +264,7 @@ final readonly class Withdrawals
 
         // With the objects the plan has now: one can stand in place of a plain id
         $changes = array_map(
-            static fn (Entry $change) : Entry => $change instanceof OrderByHand ? $change->of($plan) : $change,
+            static fn (Entry $change) : Entry => $change instanceof OrderByHandEntry ? $change->of($plan) : $change,
             $state->changes,
         );
 

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace TournamentGenerator;
 
+use NoDiscard;
 use TournamentGenerator\Exception\InvalidPlanException;
 use TournamentGenerator\Pairing\Pairing;
 use TournamentGenerator\Progression\ProgressionRule;
@@ -18,8 +19,8 @@ use TournamentGenerator\Ranking\RankingRule;
 final readonly class Group
 {
     /**
-     * @var list<Entrant|ProgressionRule> in the order of their seeding, strongest first; a rule stands for those who
-     *                                    move on by it
+     * @var list<ProgressionRule|(TGiven is int|string ? SimpleEntrant : (TGiven is Entrant ? TGiven : never))> in the order of their seeding,
+     *                                                                                                          strongest first; a rule stands for those who move on by it
      */
     public array $entrants;
 
@@ -117,8 +118,45 @@ final readonly class Group
                 sprintf('Group %s needs at least two entrants, it has %d.', Id::shown($id), count($entries))
             );
         }
-        $this->entrants = $objects;
+
+        /** @var list<ProgressionRule|(TGiven is int|string ? SimpleEntrant : (TGiven is Entrant ? TGiven : never))> $kept ids became SimpleEntrants */
+        $kept = $objects;
+        $this->entrants = $kept;
         $this->entries = $entries;
+    }
+
+    /**
+     * The same group with some settings changed, each named: $group->with(pairing: new RoundRobin(2)). Whatever isn't
+     * named stays, the id always does. To change a running tournament, give it to Plan::withGroup().
+     *
+     * @template TNew of Entrant|int|string|ProgressionRule = never
+     *
+     * @param null|array<TNew>        $entrants     all of them, in the order of their seeding
+     * @param null|array<RankingRule> $rankingRules an empty list for those of the plan again
+     *
+     * @return self<($entrants is null ? TGiven : TNew)>
+     *
+     * @throws InvalidPlanException as for a new group
+     */
+    #[NoDiscard]
+    public function with(
+        ?array $entrants = null,
+        ?Pairing $pairing = null,
+        ?Points $points = null,
+        ?bool $lowestScoreWins = null,
+        ?array $rankingRules = null,
+    ) : self {
+        /** @var array<TNew> $kept those that stay are the ones of this group */
+        $kept = $entrants ?? $this->entrants;
+
+        return new self(
+            $this->id,
+            $kept,
+            $pairing ?? $this->pairing,
+            $points ?? $this->points,
+            $lowestScoreWins ?? $this->lowestScoreWins,
+            null === $rankingRules ? $this->rankingRules : ([] === $rankingRules ? null : $rankingRules),
+        );
     }
 
     /**

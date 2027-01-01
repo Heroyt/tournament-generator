@@ -10,10 +10,7 @@ use TournamentGenerator\Exception\InvalidLineupChangeException;
 use TournamentGenerator\Exception\InvalidPlanException;
 use TournamentGenerator\Game;
 use TournamentGenerator\Group;
-use TournamentGenerator\LateEntrant;
 use TournamentGenerator\OpenSpot;
-use TournamentGenerator\OrderByHand;
-use TournamentGenerator\PointsAdjustment;
 
 /**
  * Lets the entrants move as the corrected table of a finished round says, through every round that couldn't start
@@ -53,8 +50,8 @@ final readonly class MovingEntrants
         foreach ($this->state->plan->progressions->rulesAfter($this->round) as $n => [$target]) {
             foreach ($this->lateEntrants() as $change) {
                 if (
-                    $this->state->plan->roundOf($change->group) === $this->state->plan->roundOf($target->id)
-                    && in_array($this->state->lineups->lateHolder($change), $selected[$n] ?? [], true)
+                    $this->state->plan->roundOf($change->late->group) === $this->state->plan->roundOf($target->id)
+                    && in_array($this->state->lineups->lateHolder($change->late), $selected[$n] ?? [], true)
                 ) {
                     $late[] = $change;
                 }
@@ -69,7 +66,7 @@ final readonly class MovingEntrants
         $late = array_values(
             array_filter(
                 $this->lateEntrants(),
-                fn (LateEntrant $change) : bool => !$moved->hasStarted($this->state->plan->roundOf($change->group)),
+                fn (LateEntrantEntry $change) : bool => !$moved->hasStarted($this->state->plan->roundOf($change->late->group)),
             )
         );
 
@@ -109,35 +106,35 @@ final readonly class MovingEntrants
     }
 
     /**
-     * @return list<LateEntrant> those of later rounds
+     * @return list<LateEntrantEntry> those of later rounds
      */
     private function lateEntrants() : array {
         return array_values(
             array_filter(
                 $this->state->changes,
-                fn (Entry $change) : bool => $change instanceof LateEntrant
-                    && isset($this->dependents[$this->state->plan->roundOf($change->group)]),
+                fn (Entry $change) : bool => $change instanceof LateEntrantEntry
+                    && isset($this->dependents[$this->state->plan->roundOf($change->late->group)]),
             )
         );
     }
 
     /**
-     * @param non-empty-list<LateEntrant> $late
+     * @param non-empty-list<LateEntrantEntry> $late
      */
     private function without(array $late) : State {
         $dropped = $groups = $ids = [];
         foreach ($this->lateEntrants() as $change) {
             // Who joined after them has to go too, as only the last one of a group can be removed
-            if (in_array($change, $late, true) || isset($groups[$change->group])) {
-                $groups[$change->group] = true;
+            if (in_array($change, $late, true) || isset($groups[$change->late->group])) {
+                $groups[$change->late->group] = true;
                 $dropped[] = $change;
-                $ids[] = $change->id();
+                $ids[] = $change->late->id();
             }
         }
         foreach ($this->state->changes as $place => $change) {
-            if ($change instanceof OrderByHand && [] !== array_filter(
+            if ($change instanceof OrderByHandEntry && [] !== array_filter(
                 $ids,
-                fn (int|string $id) : bool => $this->state->names($change, $place, $id),
+                fn (int|string $id) : bool => $this->state->names($change->order, $place, $id),
             )) {
                 $dropped[] = $change;
             }
@@ -617,18 +614,18 @@ final readonly class MovingEntrants
                     if ($change instanceof MovedGameEntry || $change instanceof CorrectionEntry) {
                         return !isset($gone[$change->game]);
                     }
-                    if ($change instanceof PointsAdjustment) {
-                        $round = $plan->roundOf($change->group);
+                    if ($change instanceof PointsAdjustmentEntry) {
+                        $round = $plan->roundOf($change->adjustment->group);
 
                         // Points stay with somebody who is still in the group, as long as its round has started
                         return !isset($this->dependents[$round])
                             || ($plan->hasStarted($round, $finished)
-                                && in_array($change->id(), $lineups->held($change->group), true));
+                                && in_array($change->adjustment->id(), $lineups->held($change->adjustment->group), true));
                     }
-                    if (!$change instanceof OrderByHand) {
+                    if (!$change instanceof OrderByHandEntry) {
                         return true;
                     }
-                    $round = $change->round ?? $plan->roundOf((string) $change->group);
+                    $round = $change->order->round ?? $plan->roundOf((string) $change->order->group);
                     if (!isset($this->dependents[$round])) {
                         return true;
                     }
@@ -636,10 +633,10 @@ final readonly class MovingEntrants
                         return false;
                     }
                     // An order was given for a table: not for one of others, nor for one whose games are played again
-                    $groups = null === $change->group ? array_column($plan->rounds[$round]->groups, 'id') : [$change->group];
+                    $groups = null === $change->order->group ? array_column($plan->rounds[$round]->groups, 'id') : [$change->order->group];
                     $held = array_merge([], ...array_map($lineups->held(...), $groups));
 
-                    return array_all($change->ids(), static fn (int|string $id) : bool => in_array($id, $held, true))
+                    return array_all($change->order->ids(), static fn (int|string $id) : bool => in_array($id, $held, true))
                         && !array_any(
                             $this->state->games,
                             static fn (Game $game) : bool => isset($lost[$game->id]) && in_array($game->group, $groups, true),

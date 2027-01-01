@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace TournamentGenerator\Tournament;
 
-use TournamentGenerator\Absence;
 use TournamentGenerator\Entrant;
 use TournamentGenerator\Exception\InvalidLineupChangeException;
 use TournamentGenerator\Exception\InvalidPlanException;
@@ -16,10 +15,8 @@ use TournamentGenerator\IdentifiedEntrant;
 use TournamentGenerator\LateEntrant;
 use TournamentGenerator\Limits;
 use TournamentGenerator\OpenSpot;
-use TournamentGenerator\OrderByHand;
 use TournamentGenerator\Pairing\JoinablePairing;
 use TournamentGenerator\Plan;
-use TournamentGenerator\PointsAdjustment;
 use TournamentGenerator\Progression\ProgressionRule;
 use TournamentGenerator\Progression\Rest;
 
@@ -131,7 +128,7 @@ final readonly class LineupChanges
         }
         $joined = $this->reshaped($plan, $group, $id);
 
-        return $joined->with(changes: [...$joined->changes, new LateEntrant($group->id, $plan->entrant($id), $id)]);
+        return $joined->with(changes: [...$joined->changes, new LateEntrantEntry(new LateEntrant($group->id, $plan->entrant($id), $id))]);
     }
 
     /**
@@ -200,7 +197,7 @@ final readonly class LineupChanges
         $played = array_values(
             array_filter(
                 $own,
-                fn (Game $game) : bool => isset($this->state->results[$game->id]) && Absence::Deleted !== $game->absence,
+                fn (Game $game) : bool => isset($this->state->results[$game->id]) && !$game->isDeleted(),
             )
         );
         if ([] !== $played) {
@@ -239,9 +236,9 @@ final readonly class LineupChanges
         $departures = $this->state->lineups->departures;
         $adjustments = array_filter(
             $this->state->changes,
-            static fn (Entry $change, int $place) : bool => $change instanceof PointsAdjustment
-                && $change->group === $group->id
-                && $departures->takenOver($change->id(), $round, $place) === $id,
+            static fn (Entry $change, int $place) : bool => $change instanceof PointsAdjustmentEntry
+                && $change->adjustment->group === $group->id
+                && $departures->takenOver($change->adjustment->id(), $round, $place) === $id,
             ARRAY_FILTER_USE_BOTH,
         );
         if ([] !== $adjustments) {
@@ -279,10 +276,10 @@ final readonly class LineupChanges
             array_filter(
                 $this->state->changes,
                 fn (Entry $change, int $place) : bool => match (true) {
-                    $change instanceof LateEntrant => !$change->isOf($group->id, $id),
-                    $change instanceof OrderByHand => ($change->round ?? $this->state->plan->roundOf((string) $change->group)) !== $round
-                        || !$this->state->names($change, $place, $id),
-                    default                        => true,
+                    $change instanceof LateEntrantEntry => !$change->late->isOf($group->id, $id),
+                    $change instanceof OrderByHandEntry => ($change->order->round ?? $this->state->plan->roundOf((string) $change->order->group)) !== $round
+                        || !$this->state->names($change->order, $place, $id),
+                    default                             => true,
                 },
                 ARRAY_FILTER_USE_BOTH,
             )
@@ -404,7 +401,7 @@ final readonly class LineupChanges
             );
         }
         $changes = array_map(
-            static fn (Entry $change) : Entry => $change instanceof OrderByHand ? $change->of($plan) : $change,
+            static fn (Entry $change) : Entry => $change instanceof OrderByHandEntry ? $change->of($plan) : $change,
             $next->changesWithout(...$removed),
         );
 

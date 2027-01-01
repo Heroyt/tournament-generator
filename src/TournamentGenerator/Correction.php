@@ -11,6 +11,7 @@ use TournamentGenerator\Exception\CorrectionRefusal;
 use TournamentGenerator\Exception\InvalidCorrectionException;
 use TournamentGenerator\Exception\InvalidLineupChangeException;
 use TournamentGenerator\Exception\InvalidSettlementException;
+use TournamentGenerator\Progression\ProgressionRule;
 use TournamentGenerator\Tournament\CorrectionEntry;
 use TournamentGenerator\Tournament\Corrections;
 use TournamentGenerator\Tournament\SavedTournament;
@@ -40,16 +41,16 @@ final readonly class Correction
      * @param null|Result                                                         $given            the result that was given
      * @param null|Result                                                         $result           the result as the game would have it, null if it wasn't played
      * @param null|string                                                         $reason           why it wasn't played
-     * @param null|Tie                                                            $tie              a tie that the corrected result makes and that decides who moves on
+     * @param null|Tie<TEntrant>                                                  $tie              a tie that the corrected result makes and that decides who moves on
      * @param null|CannotFinishRoundException|InvalidLineupChangeException        $cannotMove       why the entrants can't move as the corrected table says: its refusal and ids
      * @param list<SpotChange<TEntrant>>                                          $spotChanges      who would move into which spot of later groups instead of whom
      * @param list<Game<TEntrant>>                                                $lostResults      the played games that would lose their results
-     * @param list<Round>                                                         $unfinishedRounds finished rounds that wouldn't be finished anymore
+     * @param list<Round<ProgressionRule|TEntrant>>                               $unfinishedRounds finished rounds that wouldn't be finished anymore
      * @param list<Game<TEntrant>>                                                $cancelledGames   games whose cancellation would be dropped
      * @param list<Game<TEntrant>>                                                $decidingGames    deciding games added by hand that would be removed
      * @param list<Game<TEntrant>>                                                $addedGames       games added by hand that would be removed
-     * @param list<OrderByHand>                                                   $orders           orders by hand that would be dropped
-     * @param list<LateEntrant>                                                   $lateEntrants     late entrants who would be removed
+     * @param list<OrderByHand<TEntrant>>                                         $orders           orders by hand that would be dropped
+     * @param list<LateEntrant<TEntrant>>                                         $lateEntrants     late entrants who would be removed
      * @param list<PointsAdjustment<TEntrant>>                                    $adjustments      points added or taken by hand that would be dropped
      */
     public function __construct(

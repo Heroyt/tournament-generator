@@ -17,10 +17,8 @@ use TournamentGenerator\IdentifiedEntrant;
 use TournamentGenerator\LateEntrant;
 use TournamentGenerator\Limits;
 use TournamentGenerator\OpenSpot;
-use TournamentGenerator\OrderByHand;
 use TournamentGenerator\Plan;
 use TournamentGenerator\PlanChange;
-use TournamentGenerator\PointsAdjustment;
 use TournamentGenerator\Progression\ProgressionRule;
 use TournamentGenerator\Progression\Rest;
 use TournamentGenerator\Progression\Selection;
@@ -223,10 +221,10 @@ final readonly class PlanChanges
         try {
             // In the order they joined, as each step was valid
             foreach ($state->changes as $change) {
-                if ($change instanceof LateEntrant) {
+                if ($change instanceof LateEntrantEntry) {
                     $plan = $plan->withLateEntrant(
-                        $change->group,
-                        new IdentifiedEntrant($change->id(), $old->entrant($change->id())),
+                        $change->late->group,
+                        new IdentifiedEntrant($change->late->id(), $old->entrant($change->late->id())),
                     );
                 }
             }
@@ -241,8 +239,8 @@ final readonly class PlanChanges
             }
             foreach ($state->changes as $change) {
                 // A late entrant is only known from where they joined, also if they had a spot before
-                if ($change instanceof LateEntrant) {
-                    $known[(string) $change->id()] = true;
+                if ($change instanceof LateEntrantEntry) {
+                    $known[(string) $change->late->id()] = true;
                 }
                 if (!$change instanceof WithdrawalEntry && !$change instanceof ReplacementEntry) {
                     continue;
@@ -321,12 +319,14 @@ final readonly class PlanChanges
                 }
 
                 return match (true) {
-                    $change instanceof OrderByHand => null === $change->round
+                    $change instanceof OrderByHandEntry => null === $change->order->round
                         ? $change->of($plan)
-                        : $change->atRound($plan, $map[$change->round]),
-                    $change instanceof PointsAdjustment => $change->of($plan),
-                    $change instanceof LateEntrant      => new LateEntrant($change->group, $plan->entrant($change->id()), $change->id()),
-                    default                             => $change,
+                        : new OrderByHandEntry($change->order->atRound($plan, $map[$change->order->round])),
+                    $change instanceof PointsAdjustmentEntry => new PointsAdjustmentEntry($change->adjustment->of($plan)),
+                    $change instanceof LateEntrantEntry      => new LateEntrantEntry(
+                        new LateEntrant($change->late->group, $plan->entrant($change->late->id()), $change->late->id())
+                    ),
+                    default => $change,
                 };
             },
             $this->state->changes,
@@ -516,12 +516,13 @@ final readonly class PlanChanges
         $next = new State($plan, $this->state->seed, [], finished: $done, changes: $changes);
         $changed = new LineupChanges($next);
         foreach ($changes as $change) {
-            if (!$change instanceof LateEntrant) {
+            if (!$change instanceof LateEntrantEntry) {
                 continue;
             }
+            $late = $change->late;
             // Who joined late can have been replaced since
-            $id = $next->lineups->lateHolder($change);
-            $place = $changed->placeLater([$plan->groups[$change->group]], $id);
+            $id = $next->lineups->lateHolder($late);
+            $place = $changed->placeLater([$plan->groups[$late->group]], $id);
             if (null !== $place) {
                 [$has, $into, $round] = $place;
 
@@ -530,14 +531,14 @@ final readonly class PlanChanges
                         'The late entrant %s of group %s would have a place in group %s in %s, and a rule of group %s '
                         . 'could give them a second one there. Leave them out of group %s.',
                         Id::shown($id),
-                        Id::shown($change->group),
+                        Id::shown($late->group),
                         Id::shown($has->id),
                         $plan->roundName($round),
                         Id::shown($into->id),
                         Id::shown($has->id),
                     ),
                     PlanChangeRefusal::EntrantTwice,
-                    [$change->group, $has->id],
+                    [$late->group, $has->id],
                     [$id],
                 );
             }
@@ -948,7 +949,7 @@ final readonly class PlanChanges
         bool $parallel,
         array $gone,
         array $namedAgain,
-    ) : PlanChange {
+    ) : PlanChangeEntry {
         $old = $this->state->plan;
         $added = $changed = $removed = [];
         foreach ($plan->groups as $key => $group) {
@@ -968,7 +969,12 @@ final readonly class PlanChanges
             }
         }
 
-        return new PlanChange($added, $changed, $removed, $rankingRules, $gameOrder, $parallel, $finished, $gone, $namedAgain);
+        return new PlanChangeEntry(
+            new PlanChange($added, $changed, $removed, $rankingRules, $gameOrder, $parallel),
+            $finished,
+            $gone,
+            $namedAgain,
+        );
     }
 
     /**

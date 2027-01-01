@@ -21,11 +21,4 @@ enum Absence
 
     /** The others play it, whoever has withdrawn is last in it */
     case OthersPlay;
-
-    /**
-     * It was deleted with the withdrawal of one of its entrants. The tournament doesn't give such a game out anymore.
-     *
-     * @internal
-     */
-    case Deleted;
 }

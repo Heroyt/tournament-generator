@@ -17,11 +17,13 @@ use TournamentGenerator\Exception\InvalidPlanChangeException;
 use TournamentGenerator\Exception\InvalidPlanException;
 use TournamentGenerator\Exception\InvalidPointsAdjustmentException;
 use TournamentGenerator\Exception\InvalidResultException;
+use TournamentGenerator\Exception\InvalidSettlementException;
 use TournamentGenerator\Exception\InvalidStateException;
 use TournamentGenerator\Exception\InvalidTableException;
 use TournamentGenerator\Exception\UnknownCategoryException;
 use TournamentGenerator\Exception\UnknownGameException;
 use TournamentGenerator\Exception\UnknownGroupException;
+use TournamentGenerator\Progression\ProgressionRule;
 use TournamentGenerator\Ranking\RankingRule;
 use TournamentGenerator\Tournament\Additions;
 use TournamentGenerator\Tournament\Adjustments;
@@ -65,6 +67,8 @@ use TournamentGenerator\Tournament\Withdrawals;
  * from the entrant lists of the plan, plain ids are SimpleEntrants there, or from the objects passed to fromState().
  *
  * @template-covariant TEntrant of Entrant = Entrant
+ *
+ * @phpstan-import-type AnyChange from Change
  */
 final readonly class Tournament
 {
@@ -147,6 +151,8 @@ final readonly class Tournament
      * @param null|Category|int|string $category the round of this category, null too while it waits for another one;
      *                                           it has to be named if several rounds are being played
      *
+     * @return null|Round<ProgressionRule|TEntrant>
+     *
      * @throws AmbiguousRoundException  if several rounds are being played and no category is given
      * @throws UnknownCategoryException
      */
@@ -194,6 +200,8 @@ final readonly class Tournament
      * Whether every round is finished.
      *
      * @param null|Category|int|string $category only the rounds of this category
+     *
+     * @throws UnknownCategoryException
      */
     public function isOver(Category|int|string|null $category = null) : bool {
         return $this->state->isOver($category);
@@ -521,6 +529,9 @@ final readonly class Tournament
      *
      * @return list<Game<TEntrant>> the cancelled games of all rounds with their reasons in cancelReason, in the order of
      *                              the games
+     *
+     * @throws UnknownGroupException    if the id is of no group and no category
+     * @throws UnknownCategoryException
      */
     public function cancelledGames(Group|Category|int|string|null $of = null) : array {
         return array_values(
@@ -575,9 +586,8 @@ final readonly class Tournament
      * removed, and whole rounds and categories. Make the new plan from the one the tournament has, for example with one
      * group changed:
      *
-     *     $tournament = $tournament->changePlan(
-     *         $tournament->plan->withGroup(new Group('final', [new Best(2, from: $a)], new RoundRobin(2))),
-     *     );
+     *     $final = $tournament->plan->group('final');
+     *     $tournament = $tournament->changePlan($tournament->plan->withGroup($final->with(pairing: new RoundRobin(2))));
      *
      * Everything that has started has to be the same in it: every group of a round that's being played or finished, with
      * its entrants, rules and settings, at the same place. Groups are recognised by their ids, and rules find the groups
@@ -652,6 +662,7 @@ final readonly class Tournament
      *
      * @return self<TEntrant> the tournament without it, this one stays as it is
      *
+     * @throws UnknownGroupException
      * @throws InvalidPointsAdjustmentException if the group's round is finished or there's no such adjustment
      */
     #[NoDiscard]
@@ -665,9 +676,11 @@ final readonly class Tournament
      * change of a round that reopenRound() dropped. A correction stays, with what it set.
      *
      * @return list<Change<TEntrant>>
+     *
+     * @phpstan-return list<AnyChange<TEntrant>>
      */
     public function changes() : array {
-        /** @var array<int,Change<TEntrant>> $changes the state doesn't know the class of the entrants */
+        /** @var array<int,AnyChange<TEntrant>> $changes the state doesn't know the class of the entrants */
         $changes = new History($this->state)->changes();
 
         return array_values($changes);
@@ -682,9 +695,25 @@ final readonly class Tournament
      * @param null|Category|Group|int|string $of only the games of this group or category, or with this id
      *
      * @return list<Game<OpenSpot|TEntrant>>
+     *
+     * @throws UnknownGroupException    if the id is of no group and no category
+     * @throws UnknownCategoryException
      */
     public function games(Group|Category|int|string|null $of = null) : array {
         return $this->state->shownGames($of);
+    }
+
+    /**
+     * The game with this id, as games() gives it now.
+     *
+     * @param Game|string $game the game or its id
+     *
+     * @return Game<OpenSpot|TEntrant>
+     *
+     * @throws UnknownGameException if there's no such game, also if a withdrawal deleted it
+     */
+    public function game(Game|string $game) : Game {
+        return $this->state->shown($this->state->game($game));
     }
 
     /**
@@ -701,6 +730,8 @@ final readonly class Tournament
      * replaced isn't listed, and whoever came in at zero has only the games left to them.
      *
      * @return list<TEntrant> in the order of their seeding; those with an open spot are listed once they're known
+     *
+     * @throws UnknownGroupException
      */
     public function playingFewer(Group|int|string $group) : array {
         /** @var array<int,TEntrant> $fewer the schedule doesn't know their class, they are those of the plan */
@@ -714,6 +745,8 @@ final readonly class Tournament
      * because of a late entrant, and with every pairing those who were given games with addGame().
      *
      * @return list<TEntrant> in the order of their seeding; those with an open spot are listed once they're known
+     *
+     * @throws UnknownGroupException
      */
     public function playingMore(Group|int|string $group) : array {
         /** @var array<int,TEntrant> $more the schedule doesn't know their class, they are those of the plan */
@@ -736,6 +769,11 @@ final readonly class Tournament
      * @param string                         $reason   why, not empty
      *
      * @return self<TEntrant> the tournament with the order, this one stays as it is
+     *
+     * @throws UnknownGroupException
+     * @throws UnknownCategoryException
+     * @throws InvalidSettlementException if the entrants aren't level with each other, there are fewer than two, the round isn't
+     *                                    being played or the reason is empty or not valid UTF-8 text
      */
     #[NoDiscard]
     public function orderByHand(Group|Category|int|string|null $group, array $entrants, string $reason) : self {
@@ -771,8 +809,9 @@ final readonly class Tournament
      *
      * @return self<TEntrant> the tournament with the game, listed after the others of the round; this one stays as it is
      *
-     * @throws InvalidPlanException if the group has no points for a game of so many entrants, or the tournament would
-     *                              have too many games
+     * @throws UnknownGroupException
+     * @throws InvalidSettlementException if the entrants aren't level, the group's round isn't being played, the group has no
+     *                                    points for a game of so many or the tournament would have too many games
      */
     #[NoDiscard]
     public function addDecidingGame(Group|int|string $group, array $entrants) : self {
@@ -785,6 +824,9 @@ final readonly class Tournament
      * @param Game|string $game the game or its id
      *
      * @return self<TEntrant> the tournament without the game, this one stays as it is
+     *
+     * @throws UnknownGameException
+     * @throws InvalidSettlementException if it isn't a deciding game, has a result or is in a finished round
      */
     #[NoDiscard]
     public function removeDecidingGame(Game|string $game) : self {
@@ -805,6 +847,9 @@ final readonly class Tournament
      * @return list<Game<OpenSpot|TEntrant>> the games without a result that still have to be played, of all rounds, in
      *                                       the order they should be played: not the cancelled ones, nor those that a
      *                                       withdrawal decided or left unplayed
+     *
+     * @throws UnknownGroupException    if the id is of no group and no category
+     * @throws UnknownCategoryException
      */
     public function openGames(Group|Category|int|string|null $of = null) : array {
         return array_values(array_filter($this->games($of), $this->state->isOpen(...)));
@@ -816,6 +861,9 @@ final readonly class Tournament
      * @param null|Category|Group|int|string $of only the games of this group or category, or with this id
      *
      * @return list<Game<TEntrant>> in the order they should be played
+     *
+     * @throws UnknownGroupException    if the id is of no group and no category
+     * @throws UnknownCategoryException
      */
     public function playableGames(Group|Category|int|string|null $of = null) : array {
         // From the state, not from openGames(): these have no open spots
@@ -833,6 +881,9 @@ final readonly class Tournament
      *
      * @return list<Game<TEntrant>> the games with a result, in the order of the games, not in which they were played;
      *                              also those decided without being played, see Game::$absence
+     *
+     * @throws UnknownGroupException    if the id is of no group and no category
+     * @throws UnknownCategoryException
      */
     public function playedGames(Group|Category|int|string|null $of = null) : array {
         return array_values(
@@ -846,6 +897,8 @@ final readonly class Tournament
      * @return null|Result null as long as the game is open and if it's cancelled or not played; otherwise it has every
      *                     entrant of the game, in their order. Whoever didn't play, as they had withdrawn, is last and
      *                     has no score. In a game decided without being played, whoever is left is first, without one
+     *
+     * @throws UnknownGameException
      */
     public function result(Game|string $game) : ?Result {
         return $this->state->counted[$this->state->game($game)->id] ?? null;
@@ -858,6 +911,7 @@ final readonly class Tournament
      *
      * @return self<TEntrant> the tournament with the result, this one stays as it is
      *
+     * @throws UnknownGameException
      * @throws InvalidResultException if the game takes no result, as a cancelled one, or if the result doesn't fit it
      */
     #[NoDiscard]
@@ -872,6 +926,9 @@ final readonly class Tournament
      * @param Game|string $game the game or its id
      *
      * @return self<TEntrant> the tournament without the result, this one stays as it is
+     *
+     * @throws UnknownGameException
+     * @throws InvalidResultException if the game is in a finished round or takes no result
      */
     #[NoDiscard]
     public function removeResult(Game|string $game) : self {
@@ -883,7 +940,8 @@ final readonly class Tournament
      * played would lose their results and which changes by hand would be dropped, through all later rounds and
      * categories. Nothing is changed; correct() applies it.
      *
-     *     $correction = $tournament->correction('A-1', Result::winner('blue'));
+     *     $result = new Result(new SingleResult('red', score: 1), new SingleResult('blue', score: 3));
+     *     $correction = $tournament->correction('A-1', $result);
      *     $tournament = $correction->needsChoice()
      *         // Ask the organiser: LaterRounds::MoveEntrants or LaterRounds::Keep
      *         ? $tournament->correct($correction, $choice)
@@ -949,6 +1007,8 @@ final readonly class Tournament
      * as nobody is.
      *
      * @return Table<TEntrant>
+     *
+     * @throws UnknownGroupException
      */
     public function table(Group|int|string $group) : Table {
         return new TableBuilder($this->state)->of($this->state->group($group));
@@ -1007,6 +1067,8 @@ final readonly class Tournament
      * @param int $betweenRounds minutes of break between two rounds
      *
      * @return int in minutes
+     *
+     * @throws InvalidPlanException if minutes are negative or more than a tournament can have
      */
     public function totalMinutes(int $perGame, int $betweenGames = 0, int $betweenRounds = 0) : int {
         return new Schedule($this->state)->totalMinutes($perGame, $betweenGames, $betweenRounds);
@@ -1028,6 +1090,8 @@ final readonly class Tournament
      * between games.
      *
      * @return Timeline<TEntrant>
+     *
+     * @throws InvalidPlanException if minutes are negative or more than a tournament can have
      */
     public function timeline(int $perGame, int $betweenGames = 0, int $betweenRounds = 0) : Timeline {
         return new Schedule($this->state)->timeline($perGame, $betweenGames, $betweenRounds);

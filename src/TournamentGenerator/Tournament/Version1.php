@@ -6,7 +6,6 @@ namespace TournamentGenerator\Tournament;
 
 use Closure;
 use TournamentGenerator\Exception\InvalidStateException;
-use TournamentGenerator\OrderByHand;
 use TournamentGenerator\Rules;
 use TournamentGenerator\SavedState;
 use TournamentGenerator\SharedPosition;
@@ -87,7 +86,7 @@ final readonly class Version1
         foreach ($orders as $i => $order) {
             assert(is_array($order));
             $paths[count($changes)] = "ordersByHand.{$i}";
-            $changes[] = self::add($order, 'type', OrderByHand::KIND, "ordersByHand.{$i}.");
+            $changes[] = self::add($order, 'type', OrderByHandEntry::KIND, "ordersByHand.{$i}.");
         }
         unset($state['ordersByHand']);
 

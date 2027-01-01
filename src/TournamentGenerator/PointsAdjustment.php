@@ -4,9 +4,6 @@ declare(strict_types=1);
 
 namespace TournamentGenerator;
 
-use TournamentGenerator\Tournament\Entry;
-use TournamentGenerator\Tournament\TimelessEntry;
-
 /**
  * Points added or taken in a group by hand, see Tournament::adjustPoints().
  *
@@ -14,13 +11,8 @@ use TournamentGenerator\Tournament\TimelessEntry;
  *
  * @implements Change<TEntrant>
  */
-final readonly class PointsAdjustment implements Change, Entry
+final readonly class PointsAdjustment implements Change
 {
-    use TimelessEntry;
-
-    /** The kind of change in a saved state */
-    public const string KIND = 'pointsAdjustment';
-
     /**
      * @internal a tournament makes it
      *
@@ -53,25 +45,5 @@ final readonly class PointsAdjustment implements Change, Entry
      */
     public function of(Plan $plan) : self {
         return new self($this->group, $plan->entrant($this->id), $this->points, $this->reason, $this->id);
-    }
-
-    /**
-     * @internal
-     */
-    public function toState() : array {
-        return [
-            'type'        => self::KIND,
-            'group'       => $this->group,
-            'entrant'     => $this->id,
-            'addedPoints' => $this->points,
-            'reason'      => $this->reason,
-        ];
-    }
-
-    /**
-     * @internal
-     */
-    public function isOfGame(string $game) : bool {
-        return false;
     }
 }

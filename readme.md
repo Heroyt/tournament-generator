@@ -3,7 +3,7 @@
 A PHP library that plans a tournament, schedules its games and works out tables and who moves on. It only calculates: your application stores the data and shows it.
 
 > [!WARNING]
-> **1.0 is an alpha.** Names of classes and methods can still change before 1.0.0. A tournament saved by an alpha is meant to stay loadable by later versions.
+> **1.0 is an alpha.** Names of classes and methods can still change before 1.0.0. A tournament saved by an alpha stays loadable, see [Saved states](#saved-states).
 >
 > It doesn't run code written for 0.x. Until 1.0.0, use version 0.6 for real events. Its code and readme are on the branch [`master`](https://github.com/Heroyt/tournament-generator/tree/master).
 
@@ -33,7 +33,7 @@ $b = new Group('B', ['Bears', 'Wolves', 'Otters'], new RoundRobin());
 $final = new Group('final', [new Best(1, from: $a), new Best(1, from: $b)], new RoundRobin());
 $tournament = Tournament::start(new Plan(new Round($a, $b), new Round($final)), seed: 2027);
 
-// A tournament never changes: record() and finishRound() return a new one
+// A tournament never changes: record(), finishRound() and every other change return a new one
 $scores = [[3, 1], [0, 2], [2, 4], [1, 0], [4, 1], [2, 3]];
 foreach ($tournament->playableGames() as $i => $game) {
     [$home, $away] = $game->entrants;
@@ -255,6 +255,192 @@ echo $club->table('club')->rows[0]->entrant->name, " lead\n";
 Green Owls lead
 ```
 
+## Saved states
+
+`toState()` gives everything there is to a tournament as a plain array. What you can rely on:
+
+- Every 1.x version loads the states of all earlier 1.x versions, also of the alphas, with the same games, results and tables. With the same seed, `DrawingByLot` draws the same order in all of them.
+- An older version can't load the state of a newer one. It refuses it with an `InvalidStateException`.
+- The array belongs to the library. Editing it by hand isn't supported: read and change a tournament through its methods. A damaged state is refused with the path of the wrong value.
+
+## The day of the event
+
+Somebody comes late, somebody leaves, the power fails, a result was written down wrong. The organiser changes the running tournament, and games, tables and who moves on follow. `record()` and every other method that changes something **returns a new tournament** and leaves the one you called it on as it was: keep what it returns, and save that. A change that can't be made throws a `TournamentException` and changes nothing.
+
+### Open, playable and played games
+
+`openGames()` still have to be played, `playableGames()` are those of them that can be played now, `playedGames()` have a result. Games of later rounds have open spots until the entrants are known:
+
+```php
+use TournamentGenerator\OpenSpot;
+
+// The two groups and the final of the first example, on the evening itself
+$night = Tournament::start(new Plan(new Round($a, $b), new Round($final)), seed: 2027);
+echo count($night->openGames()), ' open, ', count($night->playableGames()), ' to play now, ', count($night->playedGames()), " played\n";
+
+$label = static function (Entrant|OpenSpot $one) : string {
+    if ($one instanceof Entrant) {
+        return (string) $one->id();
+    }
+    $rank = null === $one->rank ? '' : ([1 => '1st', 2 => '2nd', 3 => '3rd'][$one->rank] ?? "{$one->rank}th") . ' of ';
+
+    return $rank . 'group ' . implode(' or ', array_map(static fn (Group $from) : int|string => $from->id, $one->from));
+};
+[$last] = $night->games($final);
+echo implode(' - ', array_map($label, $last->entrants)), "\n";
+```
+
+```text
+7 open, 6 to play now, 0 played
+1st of group A - 1st of group B
+```
+
+### Late, gone, replaced, cancelled
+
+```php
+use TournamentGenerator\Withdrawal;
+
+// Joins group A and gets a game against everyone there. removeLateEntrant() undoes it
+$night = $night->addLateEntrant('A', 'Lynxes');
+// Leaves for good: the open games are lost, or see Withdrawal. restoreEntrant() undoes it
+$night = $night->withdraw('Otters', Withdrawal::OpenGamesLost);
+// Somebody else takes over the spot, the games and the results, or starts at zero, see Replacement
+$night = $night->replace('Hawks', 'Eagles');
+
+[$first, $second] = $night->playableGames();
+// A cancelled game counts for nobody, restoreGame() brings it back
+$night = $night->cancelGame($first, 'The power failed.')->restoreGame($first);
+// A game moves forward, addGame() adds one that counts
+$night = $night->moveGame($second, before: $first)->addGame('A', ['Lions', 'Foxes']);
+// Points added or taken, with the reason. removeAdjustment() takes them back
+$night = $night->adjustPoints('A', 'Lions', -1, 'Started late.');
+echo count($night->playableGames()), " to play now\n";
+```
+
+```text
+8 to play now
+```
+
+### Changing what's ahead
+
+Groups, rules, settings and whole rounds that haven't started can be changed. Make the new plan from `$night->plan`: `withGroup()` changes a group, `Group::with()` one setting of it, `withRounds()` adds and removes rounds.
+
+```php
+// There's time after all: the final is played twice
+$final2 = $night->plan->group('final')->with(pairing: new RoundRobin(2));
+$night = $night->changePlan($night->plan->withGroup($final2));
+echo count($night->games('final')), " finals\n";
+```
+
+```text
+2 finals
+```
+
+### Finishing early, and refusals in your own language
+
+`finishRound()` can stop a round: with a reason it cancels the open games. A tie that decides who moves on is never skipped, settle it with `addDecidingGame()` or `orderByHand()`. Every refusal has a `$refusal` to match on and the ids it's about, so you can say it in your own words:
+
+```php
+use TournamentGenerator\Exception\FinishRefusal;
+
+// All but the last game are played
+foreach (array_slice($night->playableGames(), 0, -1) as $game) {
+    [$home, $away] = $game->entrants;
+    $night = $night->record($game, new Result(new SingleResult($home, score: 2), new SingleResult($away, score: 1)));
+}
+try {
+    $night = $night->finishRound();
+} catch (CannotFinishRoundException $e) {
+    echo match ($e->refusal) {
+        FinishRefusal::OpenGames => 'Ještě se nehrálo: ' . implode(', ', array_column($e->openGames, 'id')),
+        default                  => $e->getMessage(),
+    }, "\n";
+}
+$night = $night->finishRound(cancelOpenGames: 'The hall closes.');
+echo implode(' - ', array_map($label, $night->playableGames('final')[0]->entrants)), "\n";
+```
+
+```text
+Ještě se nehrálo: A-7
+Lions - Bears
+```
+
+### Correcting a result
+
+While the round is being played, `record()` replaces a result and `removeResult()` takes it back. After it, `reopenRound()` steps back as long as nothing later has a result. `correction()` works also then: it says what a new result would change, through all later rounds, and `correct()` applies it:
+
+```php
+use TournamentGenerator\LaterRounds;
+
+// It was the other way round: the Eagles won that one
+$correction = $night->correction('A-3', new Result(new SingleResult('Lions', score: 0), new SingleResult('Eagles', score: 9)));
+foreach ($correction->spotChanges as $change) {
+    echo "{$change->in?->id()} instead of {$change->out?->id()} in the {$change->group}\n";
+}
+// Or LaterRounds::Keep: only the table is corrected
+$night = $night->correct($correction, LaterRounds::MoveEntrants);
+```
+
+```text
+Eagles instead of Lions in the final
+```
+
+To show this on one page and apply it after a click, save `$correction->fingerprint()`, calculate the correction again in the next request and apply it only if the fingerprint is the same.
+
+### How long it takes
+
+```php
+$timeline = $night->timeline(perGame: 10, betweenGames: 2, betweenRounds: 5);
+echo "Over after {$timeline->minutes} minutes, the longest wait of the Lions is {$timeline->entrant('Lions')?->longestWait}\n";
+
+// Without a tournament: how many games each of 7 can play in an hour, three in a game
+$fit = GamesPerEntrant::mostThatFit(60, entrants: 7, perGame: 15, entrantsPerGame: 3);
+echo "{$fit?->gamesPerEntrant} games each\n";
+```
+
+```text
+Over after 109 minutes, the longest wait of the Lions is 14
+2 games each
+```
+
+### The log of changes
+
+`changes()` lists everything that was done by hand and still applies, in the order of time, with one class for each kind:
+
+```php
+use TournamentGenerator\{AddedDecidingGame, AddedGame, CancelledGame, CorrectedResult, LateEntrant, MovedGame, OrderByHand, PlanChange, PointsAdjustment, ReplacedEntrant, WithdrawnEntrant};
+
+foreach ($night->changes() as $change) {
+    echo match (true) {
+        $change instanceof LateEntrant       => "{$change->entrant->id()} came late",
+        $change instanceof WithdrawnEntrant  => "{$change->entrant->id()} left",
+        $change instanceof ReplacedEntrant   => "{$change->by->id()} plays for {$change->entrant->id()}",
+        $change instanceof CancelledGame     => "{$change->game->id} cancelled: {$change->reason}",
+        $change instanceof AddedGame         => "{$change->game->id} added",
+        $change instanceof MovedGame         => "{$change->game->id} moved",
+        $change instanceof PointsAdjustment  => "{$change->points} for {$change->entrant->id()}: {$change->reason}",
+        $change instanceof PlanChange        => 'plan changed: ' . implode(', ', $change->changedGroups),
+        $change instanceof CorrectedResult   => "{$change->game->id} corrected",
+        $change instanceof AddedDecidingGame => "{$change->game->id} decides a tie",
+        $change instanceof OrderByHand       => "order set by hand: {$change->reason}",
+    }, "\n";
+}
+```
+
+```text
+Lynxes came late
+Otters left
+Eagles plays for Hawks
+A-5 moved
+A-7 added
+-1 for Lions: Started late.
+plan changed: final
+A-7 cancelled: The hall closes.
+A-3 corrected
+```
+
+`finishedRounds()` says who moved on from where to where. For a method of your own that takes one change, type it as `AnyChange<Team>`, imported with `@phpstan-import-type AnyChange from \TournamentGenerator\Change`. Every method is described in the doc comments of [`Tournament`](src/TournamentGenerator/Tournament.php), the words in the [glossary](https://github.com/Heroyt/tournament-generator/blob/1.x/GLOSSARY.md).
+
 ## What it doesn't do
 
 - **Storage:** you get a plain array and keep it where you want.
@@ -262,7 +448,7 @@ Green Owls lead
 - **Names:** categories and groups have ids only. Names and everything else about entrants stay in your objects.
 - **Output:** no HTML, pictures or exports of brackets and tables.
 
-What the alpha is still missing is listed in the [changelog](CHANGELOG.md).
+What the alpha is still missing and its known limits are listed in the [changelog](CHANGELOG.md#whats-still-missing).
 
 ## Design
 

@@ -4,9 +4,6 @@ declare(strict_types=1);
 
 namespace TournamentGenerator;
 
-use TournamentGenerator\Tournament\Entry;
-use TournamentGenerator\Tournament\TimelessEntry;
-
 /**
  * An entrant who joined a group of a round that had already started, see Tournament::addLateEntrant().
  *
@@ -14,13 +11,8 @@ use TournamentGenerator\Tournament\TimelessEntry;
  *
  * @implements Change<TEntrant>
  */
-final readonly class LateEntrant implements Change, Entry
+final readonly class LateEntrant implements Change
 {
-    use TimelessEntry;
-
-    /** The kind of change in a saved state */
-    public const string KIND = 'lateEntrant';
-
     /**
      * @internal a tournament makes it
      *
@@ -41,14 +33,6 @@ final readonly class LateEntrant implements Change, Entry
      */
     public function id() : int|string {
         return $this->id;
-    }
-
-    public function toState() : array {
-        return ['type' => self::KIND, 'group' => $this->group, 'entrant' => $this->id];
-    }
-
-    public function isOfGame(string $game) : bool {
-        return false;
     }
 
     /**

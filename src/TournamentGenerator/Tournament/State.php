@@ -222,7 +222,7 @@ final readonly class State
     private function standingOrders() : array {
         $orders = [];
         foreach ($this->changes as $place => $change) {
-            $order = $change instanceof OrderByHand ? $this->standingOrder($change, $place) : null;
+            $order = $change instanceof OrderByHandEntry ? $this->standingOrder($change->order, $place) : null;
             if (null === $order) {
                 continue;
             }
@@ -248,7 +248,7 @@ final readonly class State
         if ($departures->isEmpty()) {
             // Also after the last withdrawal was taken back
             foreach ($games as $i => $game) {
-                if (null !== $game->absence) {
+                if (null !== $game->absence || $game->isDeleted()) {
                     $games[$i] = $game->withAbsence(null, []);
                 }
             }
@@ -274,17 +274,17 @@ final readonly class State
 
             $started = $this->hasStarted($round);
             $seats = [];
-            if ($departures->isDeleted($players, $round)) {
-                $absence = Absence::Deleted;
+            $absence = null;
+            $deleted = $departures->isDeleted($players, $round);
+            if ($deleted) {
+                // Nothing else matters about a game that's gone
             } elseif (null !== $result) {
                 $seats = $this->absent[$game->id] ?? [];
                 // Empty spots alone leave an ordinary game
                 $absence = array_any($seats, static fn (int $seat) : bool => $entrants[$seat] instanceof Entrant)
                     ? Absence::OthersPlay
                     : null;
-            } elseif (null !== $game->cancelReason) {
-                $absence = null;
-            } else {
+            } elseif (null === $game->cancelReason) {
                 [$absence, $seats] = $departures->absence($players, $round, $started);
             }
             $withdrawn = [];
@@ -293,8 +293,8 @@ final readonly class State
                     $withdrawn[] = $entrants[$seat];
                 }
             }
-            if ($absence !== $game->absence || $withdrawn !== $game->withdrawn) {
-                $game = $game->withAbsence($absence, $withdrawn);
+            if ($absence !== $game->absence || $withdrawn !== $game->withdrawn || $deleted !== $game->isDeleted()) {
+                $game = $game->withAbsence($absence, $withdrawn, $deleted);
             }
             $games[$i] = $game;
 
@@ -302,7 +302,7 @@ final readonly class State
                 $results[$game->id] = $result = $this->ofPlayers($result, $players, $seats);
             }
             $complete = match (true) {
-                Absence::Deleted === $absence                        => null,
+                $deleted                                             => null,
                 null !== $result                                     => [] === $seats ? $result : self::completed($result, $entrants, $players, $seats),
                 Absence::DecidedWithoutPlay === $absence && $started => self::completed(null, $entrants, $players, $seats),
                 default                                              => null,
@@ -448,7 +448,7 @@ final readonly class State
      */
     public function game(Game|string $game) : Game {
         $found = $this->anyGame($game);
-        if (Absence::Deleted === $found->absence) {
+        if ($found->isDeleted()) {
             throw new UnknownGameException(
                 sprintf(
                     'The tournament has no game %s anymore: it was deleted with the withdrawal of one of its entrants, '
@@ -495,7 +495,7 @@ final readonly class State
     public function shownGames(Group|Category|int|string|null $of = null) : array {
         $games = [];
         foreach ($this->games($of) as $game) {
-            if (Absence::Deleted !== $game->absence) {
+            if (!$game->isDeleted()) {
                 $games[] = $this->shown($game);
             }
         }

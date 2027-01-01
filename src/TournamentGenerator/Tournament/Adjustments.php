@@ -69,7 +69,7 @@ final readonly class Adjustments
         return $this->state->with(
             changes: [
                 ...$this->state->changes,
-                new PointsAdjustment($group->id, $this->state->plan->entrant($id), $points, $reason, $id),
+                new PointsAdjustmentEntry(new PointsAdjustment($group->id, $this->state->plan->entrant($id), $points, $reason, $id)),
             ],
         );
     }
@@ -86,8 +86,8 @@ final readonly class Adjustments
         // Two that say the same are as good as each other, the later one goes
         $found = array_find_key(
             array_reverse($this->state->changes, true),
-            static fn (Entry $change) : bool => $change instanceof PointsAdjustment
-                && $change->toState() === $adjustment->toState(),
+            static fn (Entry $change) : bool => $change instanceof PointsAdjustmentEntry
+                && $change->toState() === new PointsAdjustmentEntry($adjustment)->toState(),
         );
         if (null === $found) {
             throw new InvalidPointsAdjustmentException(

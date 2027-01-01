@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace TournamentGenerator\Tournament;
 
-use TournamentGenerator\Absence;
 use TournamentGenerator\Correction;
 use TournamentGenerator\Entrant;
 use TournamentGenerator\Exception\CannotFinishRoundException;
@@ -16,11 +15,11 @@ use TournamentGenerator\Exception\InvalidPlanException;
 use TournamentGenerator\Game;
 use TournamentGenerator\Group;
 use TournamentGenerator\Id;
-use TournamentGenerator\LateEntrant;
 use TournamentGenerator\OpenSpot;
 use TournamentGenerator\OrderByHand;
-use TournamentGenerator\PointsAdjustment;
+use TournamentGenerator\Plan;
 use TournamentGenerator\Result;
+use TournamentGenerator\Round;
 use TournamentGenerator\SpotChange;
 use TournamentGenerator\Tie;
 
@@ -189,6 +188,7 @@ final readonly class Corrections
         ?Tie $tie,
         CannotFinishRoundException|InvalidLineupChangeException|null $cannotMove,
     ) : Correction {
+        /** @var Plan<Entrant> $plan ids are SimpleEntrants in the plan of a tournament */
         $plan = $this->state->plan;
         $after = $moved?->lineups->byGroup;
         if (null === $after && null === $tie) {
@@ -222,12 +222,12 @@ final readonly class Corrections
             // Also hidden: a withdrawal made after a round was finished applies to it once it isn't anymore
             $stay = [];
             foreach ($moved->games as $other) {
-                if (isset($moved->results[$other->id]) && Absence::Deleted !== $other->absence) {
+                if (isset($moved->results[$other->id]) && !$other->isDeleted()) {
                     $stay[$other->id] = true;
                 }
             }
             foreach ($corrected->games as $other) {
-                if (isset($corrected->results[$other->id]) && Absence::Deleted !== $other->absence && !isset($stay[$other->id])) {
+                if (isset($corrected->results[$other->id]) && !$other->isDeleted() && !isset($stay[$other->id])) {
                     $lost[] = $corrected->shown($other);
                 }
             }
@@ -243,8 +243,8 @@ final readonly class Corrections
             foreach ($moved->changes as $change) {
                 if ($change instanceof CancellationEntry || $change instanceof AddedGameEntry || $change instanceof AddedDecidingGameEntry) {
                     $stay[$change::class . $change->game] = true;
-                } elseif ($change instanceof LateEntrant) {
-                    $stay[$change::class . serialize([$change->group, $change->id()])] = true;
+                } elseif ($change instanceof LateEntrantEntry) {
+                    $stay[$change::class . serialize([$change->late->group, $change->late->id()])] = true;
                 }
             }
             foreach ($corrected->changes as $change) {
@@ -260,13 +260,13 @@ final readonly class Corrections
                     if (!isset($stay[$change::class . $change->game])) {
                         $added[] = $corrected->shown($corrected->anyGameOrRemoved($change->game));
                     }
-                } elseif ($change instanceof LateEntrant && !isset($stay[$change::class . serialize([$change->group, $change->id()])])) {
-                    $late[] = $change;
+                } elseif ($change instanceof LateEntrantEntry && !isset($stay[$change::class . serialize([$change->late->group, $change->late->id()])])) {
+                    $late[] = $change->late;
                 }
             }
             foreach ($corrected->changes as $change) {
-                if ($change instanceof PointsAdjustment && !in_array($change, $moved->changes, true)) {
-                    $adjustments[] = $change;
+                if ($change instanceof PointsAdjustmentEntry && !in_array($change, $moved->changes, true)) {
+                    $adjustments[] = $change->adjustment;
                 }
             }
             $orders = array_values(

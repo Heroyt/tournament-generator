@@ -10,16 +10,15 @@ use TournamentGenerator\CancelledGame;
 use TournamentGenerator\Category;
 use TournamentGenerator\Change;
 use TournamentGenerator\CorrectedResult;
+use TournamentGenerator\Entrant;
 use TournamentGenerator\FinishedRound;
 use TournamentGenerator\Game;
 use TournamentGenerator\Group;
-use TournamentGenerator\LateEntrant;
 use TournamentGenerator\MovedGame;
-use TournamentGenerator\OrderByHand;
-use TournamentGenerator\PlanChange;
-use TournamentGenerator\PointsAdjustment;
+use TournamentGenerator\Progression\ProgressionRule;
 use TournamentGenerator\ProgressionSpot;
 use TournamentGenerator\ReplacedEntrant;
+use TournamentGenerator\Round;
 use TournamentGenerator\Table;
 use TournamentGenerator\Tie;
 use TournamentGenerator\WithdrawnEntrant;
@@ -53,9 +52,10 @@ final readonly class History
         $changes = [];
         foreach ($this->state->changes as $place => $entry) {
             $changes[] = match (true) {
-                $entry instanceof OrderByHand            => $orders[$place],
-                // Public as they're saved
-                $entry instanceof PointsAdjustment, $entry instanceof LateEntrant, $entry instanceof PlanChange => $entry,
+                $entry instanceof OrderByHandEntry       => $orders[$place],
+                $entry instanceof PointsAdjustmentEntry  => $entry->adjustment,
+                $entry instanceof LateEntrantEntry       => $entry->late,
+                $entry instanceof PlanChangeEntry        => $entry->change,
                 $entry instanceof CancellationEntry      => new CancelledGame($game($entry->game), $entry->reason, isset($stopped[$entry->game])),
                 $entry instanceof AddedGameEntry         => new AddedGame($game($entry->game)),
                 $entry instanceof MovedGameEntry         => new MovedGame($game($entry->game), $entry->before),
@@ -101,7 +101,10 @@ final readonly class History
                 }
                 $spots[] = new ProgressionSpot($group->id, $spot, $entrant, $source?->id, $rank, $rule);
             }
-            $rounds[] = new FinishedRound($own?->id, $plan->roundNumber($round), $plan->rounds[$round], $spots, $this->ties($done));
+
+            /** @var Round<Entrant|ProgressionRule> $played ids are SimpleEntrants in the plan of a tournament */
+            $played = $plan->rounds[$round];
+            $rounds[] = new FinishedRound($own?->id, $plan->roundNumber($round), $played, $spots, $this->ties($done));
         }
 
         return $rounds;

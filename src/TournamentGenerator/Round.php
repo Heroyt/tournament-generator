@@ -14,7 +14,7 @@ use TournamentGenerator\Progression\ProgressionRule;
  */
 final readonly class Round
 {
-    /** @var list<Group> */
+    /** @var list<Group<TGiven>> */
     public array $groups;
 
     /**

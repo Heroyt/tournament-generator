@@ -13,7 +13,7 @@ namespace TournamentGenerator\Tournament;
  *
  * @internal
  *
- * @phpstan-sealed \TournamentGenerator\OrderByHand|\TournamentGenerator\PointsAdjustment|\TournamentGenerator\LateEntrant|\TournamentGenerator\PlanChange|CancellationEntry|AddedGameEntry|MovedGameEntry|AddedDecidingGameEntry|WithdrawalEntry|ReplacementEntry|CorrectionEntry
+ * @phpstan-sealed OrderByHandEntry|PointsAdjustmentEntry|LateEntrantEntry|PlanChangeEntry|CancellationEntry|AddedGameEntry|MovedGameEntry|AddedDecidingGameEntry|WithdrawalEntry|ReplacementEntry|CorrectionEntry
  */
 interface Entry
 {
