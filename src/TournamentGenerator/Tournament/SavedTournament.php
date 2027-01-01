@@ -27,8 +27,8 @@ use TournamentGenerator\SavedState;
  */
 final readonly class SavedTournament
 {
-    /** The version of the saved state */
-    private const int VERSION = 1;
+    /** The version of the saved state; Version1 converts the one before */
+    private const int VERSION = 2;
 
     /**
      * @return array<string,mixed> see Tournament::toState()
@@ -87,18 +87,11 @@ final readonly class SavedTournament
             $objects[$id] = $entrant;
         }
 
-        $saved = new SavedState($data, new Rules($rules));
-        $version = $saved->value('version');
-        if (self::VERSION !== $version) {
-            throw $saved->invalid(
-                sprintf(
-                    'the state has version %s, but this library only reads version %d.',
-                    is_scalar($version) ? var_export($version, true) : get_debug_type($version),
-                    self::VERSION,
-                ),
-                'version',
-            );
+        if (1 === ($data['version'] ?? null)) {
+            $data = Version1::toVersion2($data);
         }
+        $saved = new SavedState($data, new Rules($rules));
+        self::refuseOtherVersions($saved);
         $saved->only(
             'version',
             'seed',
@@ -138,6 +131,29 @@ final readonly class SavedTournament
         }
 
         return new State($plan, $seed, $lineups, array_values($games), $results, $finished, $orders, $gameNumbers);
+    }
+
+    private static function refuseOtherVersions(SavedState $state) : void {
+        $version = $state->value('version');
+        if (self::VERSION === $version) {
+            return;
+        }
+
+        throw $state->invalid(
+            is_int($version) && $version > self::VERSION
+                ? sprintf(
+                    'the state has version %d, which is newer than this library knows: it reads versions up to %d. '
+                    . 'Update the library to load it.',
+                    $version,
+                    self::VERSION,
+                )
+                : sprintf(
+                    'the state has version %s, but this library only reads versions 1 to %d.',
+                    is_scalar($version) ? var_export($version, true) : get_debug_type($version),
+                    self::VERSION,
+                ),
+            'version',
+        );
     }
 
     /**

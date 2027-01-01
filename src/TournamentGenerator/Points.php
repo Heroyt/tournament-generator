@@ -11,8 +11,9 @@ use TournamentGenerator\Exception\InvalidPlanException;
  *
  * In games of up to four entrants, the first position earns win and the last one loss. second and third earn the
  * positions in between. So the defaults are 3, 0 for two, 3, 2, 0 for three and 3, 2, 1, 0 for four. draw is
- * what both earn when a game of two is a draw. From three entrants up, those who share a position earn the average of
- * the points of the positions they fill, rounded up. Games of five or more need their points in largerGames.
+ * what both earn when a game of two is a draw. From three entrants up, sharedPosition says what those earn who share a
+ * position: by default the average of the points of the positions they fill, rounded up. Games of five or more need
+ * their points in largerGames.
  */
 final readonly class Points
 {
@@ -30,6 +31,7 @@ final readonly class Points
         public int $second = 2,
         public int $third = 1,
         array $largerGames = [],
+        public SharedPosition $sharedPosition = SharedPosition::Average,
     ) {
         $sizes = [];
         foreach ($largerGames as $points) {
@@ -94,11 +96,11 @@ final readonly class Points
      */
     public function earned(int $entrants, int $position, int $sharers) : int {
         $points = $this->ofGame($entrants);
-        if (1 === $sharers) {
-            return $points[$position - 1];
-        }
-        if (2 === $entrants) {
+        if (2 === $entrants && $sharers > 1) {
             return $this->draw;
+        }
+        if (1 === $sharers || SharedPosition::Best === $this->sharedPosition) {
+            return $points[$position - 1];
         }
         $sum = array_sum(array_slice($points, $position - 1, $sharers));
 
@@ -113,12 +115,13 @@ final readonly class Points
      */
     public function toState() : array {
         return [
-            'win'         => $this->win,
-            'draw'        => $this->draw,
-            'loss'        => $this->loss,
-            'second'      => $this->second,
-            'third'       => $this->third,
-            'largerGames' => $this->largerGames,
+            'win'            => $this->win,
+            'draw'           => $this->draw,
+            'loss'           => $this->loss,
+            'second'         => $this->second,
+            'third'          => $this->third,
+            'largerGames'    => $this->largerGames,
+            'sharedPosition' => $this->sharedPosition->value,
         ];
     }
 
@@ -126,7 +129,12 @@ final readonly class Points
      * @internal
      */
     public static function fromState(SavedState $state) : self {
-        $state->only('win', 'draw', 'loss', 'second', 'third', 'largerGames');
+        $state->only('win', 'draw', 'loss', 'second', 'third', 'largerGames', 'sharedPosition');
+        $name = $state->string('sharedPosition');
+        $sharedPosition = SharedPosition::tryFrom($name) ?? throw $state->invalid(
+            sprintf("has to be 'average' or 'best', not %s.", var_export($name, true)),
+            'sharedPosition',
+        );
 
         try {
             return new self(
@@ -136,6 +144,7 @@ final readonly class Points
                 $state->int('second'),
                 $state->int('third'),
                 $state->intLists('largerGames'),
+                $sharedPosition,
             );
         } catch (InvalidPlanException $e) {
             $key = array_find(

@@ -47,6 +47,20 @@ final class SavingTest extends TestCase
     /** Stands for "take the key out" in a changed state */
     private const string REMOVED = '(removed)';
 
+    #[TestWith(['state-version-1'])]
+    #[TestWith(['state-version-1-categories'])]
+    #[TestWith(['state-version-1-finished-round'])]
+    #[TestWith(['state-version-1-open'])]
+    #[TestWith(['state-version-1-order'])]
+    #[TestWith(['state-version-1-settled'])]
+    public function testEveryStateOfVersion1IsSavedAsVersion2(string $name) : void {
+        $state = self::example($name);
+        $tournament = Tournament::fromState($state);
+
+        self::assertSame(UpgradedState::of($state), $tournament->toState());
+        self::assertSame($tournament->toState(), self::reload($tournament)->toState());
+    }
+
     public function testTheSavedExampleOfVersion1Loads() : void {
         $tournament = Tournament::fromState(self::example());
 
@@ -71,7 +85,7 @@ final class SavingTest extends TestCase
         $tournament = Tournament::fromState($state);
         $saved = self::ids($tournament->games());
 
-        self::assertSame($state, $tournament->toState());
+        self::assertSame(UpgradedState::of($state), $tournament->toState());
         $new = Tournament::start($tournament->plan, seed: $tournament->seed);
         foreach (['twice', 'three'] as $group) {
             self::assertNotSame(
@@ -109,8 +123,8 @@ final class SavingTest extends TestCase
         self::assertInstanceOf(DrawingByLot::class, $table->rows[1]->separatedBy);
     }
 
-    public function testTheSavedExampleIsSavedAgainUnchanged() : void {
-        self::assertSame(self::example(), Tournament::fromState(self::example())->toState());
+    public function testTheSavedExampleIsSavedAgainAsVersion2() : void {
+        self::assertSame(UpgradedState::of(self::example()), Tournament::fromState(self::example())->toState());
     }
 
     public function testALoadedTournamentGoesOn() : void {
@@ -139,8 +153,8 @@ final class SavingTest extends TestCase
         );
     }
 
-    public function testTheSavedExampleWithAFinishedRoundIsSavedAgainUnchanged() : void {
-        self::assertSame(self::finishedExample(), Tournament::fromState(self::finishedExample())->toState());
+    public function testTheSavedExampleWithAFinishedRoundIsSavedAgainAsVersion2() : void {
+        self::assertSame(UpgradedState::of(self::finishedExample()), Tournament::fromState(self::finishedExample())->toState());
     }
 
     public function testALoadedTournamentWithAFinishedRoundGoesOn() : void {
@@ -170,8 +184,8 @@ final class SavingTest extends TestCase
         self::assertSame(['A-6', '7-3'], self::ids($tournament->playableGames()));
     }
 
-    public function testTheSavedExampleWithSettledTiesIsSavedAgainUnchanged() : void {
-        self::assertSame(self::settledExample(), Tournament::fromState(self::settledExample())->toState());
+    public function testTheSavedExampleWithSettledTiesIsSavedAgainAsVersion2() : void {
+        self::assertSame(UpgradedState::of(self::settledExample()), Tournament::fromState(self::settledExample())->toState());
     }
 
     public function testALoadedTournamentWithSettledTiesGoesOn() : void {
@@ -431,7 +445,7 @@ final class SavingTest extends TestCase
         $state = self::openExample();
         $tournament = Tournament::fromState($state);
 
-        self::assertSame($state, $tournament->toState());
+        self::assertSame(UpgradedState::of($state), $tournament->toState());
         self::assertSame(['end'], array_column(array_column($tournament->openGroups(), 'group'), 'id'));
         self::assertSame([['a2', 1, 3, 3], ['silver', 2, 0, 1]], self::standing($tournament->table('late')));
         self::assertSame([], $tournament->ordersByHandNotCounting());
@@ -803,7 +817,7 @@ final class SavingTest extends TestCase
     public function testTakesTheSameRuleClassMoreThanOnce() : void {
         $tournament = Tournament::fromState(self::example(), rules: [RoundRobin::class, RoundRobin::class]);
 
-        self::assertSame(self::example(), $tournament->toState());
+        self::assertSame(UpgradedState::of(self::example()), $tournament->toState());
     }
 
     public function testRefusesToSaveARuleThatWouldBeLoadedAsAnother() : void {
@@ -896,11 +910,25 @@ final class SavingTest extends TestCase
     public static function damagedStates() : iterable {
         yield 'no version' => ['version', self::REMOVED, 'version: is missing.'];
 
-        yield 'a newer version' => ['version', 2, 'version: the state has version 2, but this library only reads version 1.'];
+        yield 'a newer version' => [
+            'version',
+            3,
+            'version: the state has version 3, which is newer than this library knows: it reads versions up to 2. Update the library to load it.',
+        ];
+
+        yield 'a version that never was' => ['version', 0, 'version: the state has version 0, but this library only reads versions 1 to 2.'];
 
         yield 'a version as text' => ['version', '1', "version: the state has version '1', but"];
 
         yield 'an unknown key' => ['sede', 1, 'sede: unknown key.'];
+
+        yield 'a key of version 2 in a state of version 1' => [
+            'rounds.0.groups.1.points.sharedPosition',
+            'best',
+            'rounds.0.groups.1.points.sharedPosition: unknown key.',
+        ];
+
+        yield 'points that are no map' => ['rounds.0.groups.0.points', [1, 2], 'rounds.0.groups.0.points: has to be a map, not array.'];
 
         yield 'no seed' => ['seed', self::REMOVED, 'seed: is missing.'];
 
@@ -1055,7 +1083,7 @@ final class SavingTest extends TestCase
                 } catch (TournamentException) {
                     continue;
                 }
-                self::assertSame($changed, $saved, $path);
+                self::assertSame(UpgradedState::of($changed), $saved, $path);
             }
         }
     }

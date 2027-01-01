@@ -2,8 +2,13 @@
 
 ## 1.0.0-alpha.2 (unreleased)
 
+### What it can do
+
+- A group can be set to give everybody the points of a shared position, with `new Points(sharedPosition: SharedPosition::Best)`: 3, 2, 2 instead of 3, 1, 1 if two of three share the last one. The average, rounded up, stays the default, and a draw of two still earns the draw value.
+
 ### What your application may notice
 
+- The saved state has version 2. States of alpha 1 load and are saved as version 2 from then on, which alpha 1 can't load. A state of a newer version than the library knows is refused with a message that says to update the library.
 - A new tournament can order its games differently than with alpha 1, where somebody played three games in a row that could be avoided: everyone against everyone of three entrants in several passes, everyone plays N games with three entrants, and games of three or more entrants. Saved tournaments keep their order. Groups that are still open get their games in the new order.
 - Loading with entrant objects takes all of them or none. If an entrant of the state isn't among the passed ones, loading is refused; `InvalidStateException::$missingEntrants` has the missing ids. Alpha 1 made them simple entrants.
 - "Everyone plays 1 game" is refused if somebody would play no game at all, for example five entrants with three in one game. In a running tournament, finishing a round is refused if an open group comes out like that.

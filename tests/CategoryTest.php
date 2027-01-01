@@ -800,7 +800,7 @@ final class CategoryTest extends TestCase
         $state = self::example();
         $tournament = Tournament::fromState($state);
 
-        self::assertSame($state, $tournament->toState());
+        self::assertSame(UpgradedState::of($state), $tournament->toState());
         self::assertTrue($tournament->isOver('beginners'));
         self::assertSame(['elite-2', 'elite-3', 'elite-4', 'elite-5', 'elite-6'], self::ids($tournament->playableGames()));
         self::assertSame(['Ada', 'Bo', 'Cy', 'Dan'], self::entrantsIn($tournament, 'elite', ['Ada', 'Bo', 'Cy', 'Dan']));
