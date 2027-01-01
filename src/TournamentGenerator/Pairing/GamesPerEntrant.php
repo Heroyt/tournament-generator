@@ -6,6 +6,7 @@ namespace TournamentGenerator\Pairing;
 
 use Random\Randomizer;
 use TournamentGenerator\Exception\InvalidPlanException;
+use TournamentGenerator\GamesThatFit;
 use TournamentGenerator\Limits;
 use TournamentGenerator\SavedState;
 
@@ -63,6 +64,55 @@ final readonly class GamesPerEntrant implements JoinablePairing
         }
     }
 
+    /**
+     * How many games everyone of one group can play in a given time, without a tournament: the largest number with
+     * which all games of this pairing fit, one after another. Everyone plays that many or one fewer.
+     *
+     * Only the games of one group are counted, not for example a deciding game or a later round.
+     *
+     * @param int $minutes      the time there is
+     * @param int $entrants     how many are in the group
+     * @param int $perGame      minutes of one game
+     * @param int $betweenGames minutes of the break between two games
+     *
+     * @return null|GamesThatFit null if not even one game for everybody fits. As the pairing never leaves somebody
+     *                           without a game, that's also so where the entrants of one game don't divide them, one
+     *                           game each would fit but two don't.
+     *
+     * @throws InvalidPlanException if there's no such group, or minutes are negative or too large
+     */
+    public static function mostThatFit(
+        int $minutes,
+        int $entrants,
+        int $perGame,
+        int $betweenGames = 0,
+        int $entrantsPerGame = 2,
+    ) : ?GamesThatFit {
+        Limits::refuseMinutes(['available' => $minutes, 'per game' => $perGame, 'between games' => $betweenGames]);
+        $smallest = new self(1, $entrantsPerGame);
+        $smallest->refuseTooFew($entrants);
+        $smallest->refuseTooMany($entrants);
+
+        // The most games the group can have, and those that fit into the time
+        $most = min(Limits::GAMES_OF_GROUP, intdiv(Limits::PLACES_OF_GROUP, $entrantsPerGame));
+        if ($perGame + $betweenGames > 0) {
+            $most = min($most, intdiv($minutes + $betweenGames, $perGame + $betweenGames));
+        }
+        // The largest number with intdiv(entrants * number, entrants per game) <= most
+        $each = min(Limits::GAMES_PER_ENTRANT, intdiv(($most + 1) * $entrantsPerGame - 1, $entrants));
+        if (0 === $each || (1 === $each && 0 !== $entrants % $entrantsPerGame)) {
+            return null;
+        }
+        $games = intdiv($entrants * $each, $entrantsPerGame);
+
+        return new GamesThatFit(
+            $each,
+            $games,
+            $games * $perGame + ($games - 1) * $betweenGames,
+            $entrants * $each % $entrantsPerGame,
+        );
+    }
+
     public static function type() : string {
         return 'games-per-entrant';
     }
@@ -80,23 +130,11 @@ final readonly class GamesPerEntrant implements JoinablePairing
     }
 
     public function games(int $spots, Randomizer $randomizer) : array {
-        if ($spots < $this->entrantsPerGame) {
-            throw new InvalidPlanException(
-                sprintf('One game needs %d entrants, there are only %d.', $this->entrantsPerGame, $spots)
-            );
-        }
+        $this->refuseTooFew($spots);
         if ($this->strict && 0 !== $spots * $this->games % $this->entrantsPerGame) {
             throw $this->uneven($spots);
         }
-        if ($this->entrantsPerGame > 2 && $spots > Limits::ENTRANTS_OF_LARGER_GAMES) {
-            throw new InvalidPlanException(
-                sprintf(
-                    'With games of three or more, a group has at most %d entrants, not %d.',
-                    Limits::ENTRANTS_OF_LARGER_GAMES,
-                    $spots,
-                )
-            );
-        }
+        $this->refuseTooMany($spots);
         Limits::refuseTooManyGames(intdiv($spots * $this->games, $this->entrantsPerGame), $this->entrantsPerGame);
         // Only with one game each can the rest of the division be left without any
         if (1 === $this->games && 0 !== $spots % $this->entrantsPerGame) {
@@ -118,15 +156,7 @@ final readonly class GamesPerEntrant implements JoinablePairing
 
     public function join(int $spots, int $joining, array $games, Randomizer $randomizer) : array {
         $size = $this->entrantsPerGame;
-        if ($size > 2 && $spots > Limits::ENTRANTS_OF_LARGER_GAMES) {
-            throw new InvalidPlanException(
-                sprintf(
-                    'With games of three or more, a group has at most %d entrants, not %d.',
-                    Limits::ENTRANTS_OF_LARGER_GAMES,
-                    $spots,
-                )
-            );
-        }
+        $this->refuseTooMany($spots);
         Limits::refuseTooManyGames(count($games) + $this->games, $size);
         $played = array_fill(0, $spots, 0);
         // How often two spots meet
@@ -189,6 +219,32 @@ final readonly class GamesPerEntrant implements JoinablePairing
         }
 
         return $new;
+    }
+
+    /**
+     * @throws InvalidPlanException if not even one game can be made
+     */
+    private function refuseTooFew(int $spots) : void {
+        if ($spots < $this->entrantsPerGame) {
+            throw new InvalidPlanException(
+                sprintf('One game needs %d entrants, there are only %d.', $this->entrantsPerGame, $spots)
+            );
+        }
+    }
+
+    /**
+     * @throws InvalidPlanException if games of three or more can't be made for so many
+     */
+    private function refuseTooMany(int $spots) : void {
+        if ($this->entrantsPerGame > 2 && $spots > Limits::ENTRANTS_OF_LARGER_GAMES) {
+            throw new InvalidPlanException(
+                sprintf(
+                    'With games of three or more, a group has at most %d entrants, not %d.',
+                    Limits::ENTRANTS_OF_LARGER_GAMES,
+                    $spots,
+                )
+            );
+        }
     }
 
     /**

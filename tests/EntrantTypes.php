@@ -186,4 +186,22 @@ final class EntrantTypes
             }
         }
     }
+
+    /**
+     * The games of a timeline can have open spots, the entrants it says something about are known.
+     *
+     * @param list<Team> $teams
+     */
+    public static function timelines(array $teams) : void {
+        $tournament = Tournament::start(new Plan(new Round(new Group('A', $teams, new RoundRobin()))));
+        $timeline = $tournament->timeline(perGame: 10);
+        assertType('TournamentGenerator\Timeline<TournamentGenerator\Tests\Team>', $timeline);
+        assertType('TournamentGenerator\TimelineEntrant<TournamentGenerator\Tests\Team>|null', $timeline->entrant($teams[0]));
+        foreach ($timeline->entrants as $one) {
+            assertType('TournamentGenerator\Tests\Team', $one->entrant);
+        }
+        foreach ($timeline->games as $timed) {
+            assertType('TournamentGenerator\Game<TournamentGenerator\OpenSpot|TournamentGenerator\Tests\Team>', $timed->game);
+        }
+    }
 }

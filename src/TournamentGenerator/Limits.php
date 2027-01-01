@@ -29,7 +29,7 @@ final class Limits
     /** The most points for a position, above or below zero */
     public const int POINTS = 1_000_000_000;
 
-    /** The most minutes of a game or a break */
+    /** The most minutes of a game, of a break, and of the time games are to fit into */
     public const int MINUTES = 1_000_000;
 
     /** The most passes of everyone against everyone */
@@ -61,6 +61,31 @@ final class Limits
 
     /** The highest number of a game in its group, the end of its id */
     public const int GAME_NUMBER = 999_999_999;
+
+    /**
+     * @internal
+     *
+     * @param non-empty-array<string,int> $minutes by what they are, for example "per game"
+     *
+     * @throws InvalidPlanException if one is negative or too large
+     */
+    public static function refuseMinutes(array $minutes) : void {
+        $negative = min($minutes) < 0;
+        if (!$negative && max($minutes) <= self::MINUTES) {
+            return;
+        }
+        $listed = implode(', ', array_map(
+            static fn (string $what, int $number) : string => "{$number} {$what}",
+            array_keys($minutes),
+            $minutes,
+        ));
+
+        throw new InvalidPlanException(
+            $negative
+                ? "Minutes can't be negative: {$listed}."
+                : sprintf('Minutes are at most %d: not %s.', self::MINUTES, $listed)
+        );
+    }
 
     /**
      * @internal

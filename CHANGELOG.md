@@ -22,6 +22,8 @@
 - `finishedRounds()` says for every finished round who moved on: from which group and rank to which group and spot, by which rule, which spots stay empty, and which ties the seeding settled. `currentRoundNumber()` is the number of the current round in its category.
 - `ordersByHand()` lists the orders set by hand, `OrderByHand::$counts` says whether each one counts.
 - Every refusal that an organiser can cause can be shown in your language: the exception has a `$refusal` to match on and the ids that belong to it. New are `ResultRefusal` (`InvalidResultException`), `SettlementRefusal` (`InvalidSettlementException`), `FinishRefusal` (`CannotFinishRoundException`) and `ReopenRefusal` (`CannotReopenRoundException`). `Correction::$cannotMove` is the exception that says why the entrants can't move. `UnknownGameException`, `UnknownGroupException` and `UnknownCategoryException` have the `$id`, `AmbiguousRoundException` the `$categories` to choose from.
+- `timeline(perGame: 15, betweenGames: 2, betweenRounds: 10)` says when every game starts and ends, in minutes from the start, and for every entrant when they first play, when they're done, their longest wait and how many games they play in a row at most. It's the plan from the start, and it ends when `totalMinutes()` says.
+- `GamesPerEntrant::mostThatFit(60, entrants: 7, perGame: 15, entrantsPerGame: 3)` says without a tournament how many games everyone can play in a given time, how many games that makes, how long they take and how many entrants play one fewer.
 
 ### What your application may notice
 

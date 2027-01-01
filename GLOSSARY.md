@@ -46,6 +46,10 @@ _Avoid_: Ranking
 A single match between two or more entrants of a group.
 _Avoid_: Match
 
+**Timeline**:
+When the games are played, in minutes from the start and one game after another. It knows no clock and no courts.
+_Avoid_: Schedule, timetable
+
 **Bye**:
 A round in which an entrant has no opponent. It is not a game.
 _Avoid_: Skip, free win

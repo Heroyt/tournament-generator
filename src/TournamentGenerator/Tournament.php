@@ -1011,4 +1011,25 @@ final readonly class Tournament
     public function totalMinutes(int $perGame, int $betweenGames = 0, int $betweenRounds = 0) : int {
         return new Schedule($this->state)->totalMinutes($perGame, $betweenGames, $betweenRounds);
     }
+
+    /**
+     * When every game is played, in minutes from the start, one game after another with the breaks of totalMinutes()
+     * between them; and for every entrant when they first play, how long they wait and when they're done. It ends when
+     * totalMinutes() says.
+     *
+     * It's the plan from the start, not a forecast: games with a result are in it at their place in the order. Games
+     * that take no time are left out: cancelled ones, and those a withdrawal decided, left unplayed or deleted. Games
+     * with open spots have their time, but only entrants who are known are listed, for the games that name them: those
+     * who move on later also play later. The games of an open group aren't known before its round starts, so they're
+     * not in it yet.
+     *
+     * The break between rounds comes before the first game of each later stage, where rounds played side by side are
+     * one stage. With parallel categories, a game of an earlier stage that's played after that has only the break
+     * between games.
+     *
+     * @return Timeline<TEntrant>
+     */
+    public function timeline(int $perGame, int $betweenGames = 0, int $betweenRounds = 0) : Timeline {
+        return new Schedule($this->state)->timeline($perGame, $betweenGames, $betweenRounds);
+    }
 }

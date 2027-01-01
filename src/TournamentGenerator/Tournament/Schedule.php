@@ -22,6 +22,9 @@ use TournamentGenerator\Order\TakingTurns;
 use TournamentGenerator\Pairing\GamesPerEntrant;
 use TournamentGenerator\Pairing\JoinablePairing;
 use TournamentGenerator\Plan;
+use TournamentGenerator\Timeline;
+use TournamentGenerator\TimelineEntrant;
+use TournamentGenerator\TimelineGame;
 
 /**
  * The games of a tournament and the order they should be played in: which there are, where new ones go, how far one
@@ -682,31 +685,81 @@ final readonly class Schedule
     }
 
     /**
+     * When every game is played and what that means for every entrant, see Tournament::timeline().
+     */
+    public function timeline(int $perGame, int $betweenGames, int $betweenRounds) : Timeline {
+        self::refuseMinutes($perGame, $betweenGames, $betweenRounds);
+
+        $plan = $this->state->plan;
+        $games = $stages = $entrants = $places = [];
+        $end = 0;
+        foreach ($this->state->games as $game) {
+            if (!$game->isInPlay()) {
+                continue;
+            }
+            // The first game of every stage but the first waits for the longer break, as totalMinutes() counts them
+            $stage = $plan->stage($plan->roundOf($game->group));
+            $start = [] === $games ? 0 : $end + (isset($stages[$stage]) ? $betweenGames : $betweenRounds);
+            $stages[$stage] = true;
+            $end = $start + $perGame;
+            $game = $this->state->shown($game);
+            foreach ($game->entrants as $entrant) {
+                if ($entrant instanceof Entrant && !in_array($entrant, $game->withdrawn, true)) {
+                    $entrants[$entrant->id()] ??= $entrant;
+                    $places[$entrant->id()][] = count($games);
+                }
+            }
+            $games[] = new TimelineGame($game, $start, $end);
+        }
+
+        $timed = [];
+        foreach ($entrants as $id => $entrant) {
+            $timed[] = self::timed($entrant, $places[$id], $games);
+        }
+
+        return new Timeline($games, $timed, $end);
+    }
+
+    /**
+     * @param non-empty-list<int> $places the places of the entrant's games among the timed ones
+     * @param list<TimelineGame>  $games
+     */
+    private static function timed(Entrant $entrant, array $places, array $games) : TimelineEntrant {
+        $wait = $gamesBetween = 0;
+        $run = $longestRun = 1;
+        $previous = $places[0];
+        foreach (array_slice($places, 1) as $place) {
+            $wait = max($wait, $games[$place]->start - $games[$previous]->end);
+            $between = $place - $previous - 1;
+            $gamesBetween = max($gamesBetween, $between);
+            $run = 0 === $between ? $run + 1 : 1;
+            $longestRun = max($longestRun, $run);
+            $previous = $place;
+        }
+
+        return new TimelineEntrant(
+            $entrant,
+            $games[$places[0]]->start,
+            $games[$previous]->end,
+            $wait,
+            $gamesBetween,
+            $longestRun,
+        );
+    }
+
+    private static function refuseMinutes(int $perGame, int $betweenGames, int $betweenRounds) : void {
+        Limits::refuseMinutes([
+            'per game' => $perGame,
+            'between games' => $betweenGames,
+            'between rounds' => $betweenRounds,
+        ]);
+    }
+
+    /**
      * How long the games take, see Tournament::totalMinutes().
      */
     public function totalMinutes(int $perGame, int $betweenGames, int $betweenRounds) : int {
-        if (min($perGame, $betweenGames, $betweenRounds) < 0) {
-            throw new InvalidPlanException(
-                sprintf(
-                    "Minutes can't be negative: %d per game, %d between games, %d between rounds.",
-                    $perGame,
-                    $betweenGames,
-                    $betweenRounds,
-                )
-            );
-        }
-
-        if (max($perGame, $betweenGames, $betweenRounds) > Limits::MINUTES) {
-            throw new InvalidPlanException(
-                sprintf(
-                    'Minutes are at most %d: not %d per game, %d between games, %d between rounds.',
-                    Limits::MINUTES,
-                    $perGame,
-                    $betweenGames,
-                    $betweenRounds,
-                )
-            );
-        }
+        self::refuseMinutes($perGame, $betweenGames, $betweenRounds);
 
         // A round without games, as a pairing of the application or cancelling can leave it, needs no break either
         $count = 0;
