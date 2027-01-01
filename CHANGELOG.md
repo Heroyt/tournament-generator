@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.0.0-alpha.1 (unreleased)
+## 1.0.0-alpha.1 (2027-01-01)
 
 The first alpha of a new core. **Code written for 0.x doesn't run on it**, and it doesn't read exports of 0.x. Names can still change before 1.0.0.
 
