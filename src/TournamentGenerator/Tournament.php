@@ -11,6 +11,7 @@ use TournamentGenerator\Exception\CannotFinishRoundException;
 use TournamentGenerator\Exception\CannotReopenRoundException;
 use TournamentGenerator\Exception\InvalidCancellationException;
 use TournamentGenerator\Exception\InvalidGameChangeException;
+use TournamentGenerator\Exception\InvalidLineupChangeException;
 use TournamentGenerator\Exception\InvalidPlanException;
 use TournamentGenerator\Exception\InvalidResultException;
 use TournamentGenerator\Exception\InvalidStateException;
@@ -21,6 +22,7 @@ use TournamentGenerator\Exception\UnknownGroupException;
 use TournamentGenerator\Ranking\RankingRule;
 use TournamentGenerator\Tournament\Additions;
 use TournamentGenerator\Tournament\Cancellations;
+use TournamentGenerator\Tournament\LineupChanges;
 use TournamentGenerator\Tournament\Lineups;
 use TournamentGenerator\Tournament\Moves;
 use TournamentGenerator\Tournament\Results;
@@ -40,6 +42,7 @@ use TournamentGenerator\Tournament\Ties;
  * Games of a current round can be added by hand and removed again, and games that haven't been played can be moved.
  * A tie that no ranking rule could break is settled by deciding games or by an order by hand. A game that won't be
  * played is cancelled, and a round can be stopped with games still open.
+ * An entrant who arrives late joins a group of a current round and gets games there.
  *
  * Categories are played one after the other too, unless the plan runs them in parallel. Then every category has a
  * current round of its own, and each round is finished by itself. A round starts when the round before it in its
@@ -205,16 +208,17 @@ final readonly class Tournament
      * Ids: a game keeps its id. Games of open groups are numbered by their pairing again, so one that was only there
      * between finishing and reopening can come back under its id: it was never played, and with the same results it's
      * the same game. With other results an open group can have another number of games. The numbers of deciding and
-     * added games are never used again for another game, but a number that a game of the pairing leaves free can be
-     * given to a deciding or added game later.
+     * added games and of the games of dropped late entrants are never used again for another game, but a number that a
+     * game of the pairing leaves free can be given to a deciding or added game later.
      *
      * @param null|Category|int|string $category    whose last finished round to reopen. Without it, the round finished
      *                                              last; it has to be named if categories run in parallel and several
      *                                              have finished rounds
      * @param bool                     $dropChanges drops what was done by hand in the rounds that couldn't start before
      *                                              this one was finished: cancelled games, deciding games, added games,
-     *                                              orders by hand, and moves of their games made since this one was
-     *                                              finished. Without it, reopening is refused while there's any
+     *                                              orders by hand, late entrants with their games, and moves of their
+     *                                              games made since this one was finished. Without it, reopening is
+     *                                              refused while there's any
      *
      * @return self<TEntrant> the tournament with the round reopened; this one stays as it is
      *
@@ -306,6 +310,62 @@ final readonly class Tournament
     }
 
     /**
+     * A late entrant joins a group of a current round, as its weakest seed, and gets its games. With everyone against
+     * everyone that's a game against every other, as often as the others meet; with GamesPerEntrant that many games,
+     * see there. A pairing of the application has to implement JoinablePairing, or nobody can join its group.
+     *
+     * Games that exist keep their ids, results, cancellations and order, and nobody loses one. The new ones have new
+     * ids and are spread over what's left of the round, so that nobody plays two or three games in a row where that
+     * can be avoided. Played and cancelled games stay where they are.
+     *
+     * The plan is checked again with the larger group. Where later groups get more entrants then, as by a rest, they're
+     * paired again: games between the same spots keep their ids, the others are replaced. Rules that take by rank move
+     * as many as before.
+     *
+     * An entrant who didn't move on from an earlier round can join. One who plays in another group of the same round
+     * can't, and neither can one who has a place in a later round that the joined group leads to.
+     *
+     * Until the round is finished and while the entrant has no result, removeLateEntrant() undoes it. Reopening a
+     * round before the group's drops it like other changes by hand, see reopenRound().
+     *
+     * @template TJoining of Entrant|int|string
+     *
+     * @param TJoining $entrant the application's object, or the id
+     *
+     * @return self<TEntrant|(TJoining is int|string ? SimpleEntrant : TJoining)> the tournament with the entrant in the
+     *                                                                            group, this one stays as it is
+     *
+     * @throws UnknownGroupException
+     * @throws InvalidLineupChangeException if the group's round isn't being played, the entrant can't be in it, the
+     *                                      pairing of the group or of a later one doesn't allow it, the plan doesn't
+     *                                      work with one more or the tournament would get too many games
+     */
+    #[NoDiscard]
+    public function addEntrant(Group|int|string $group, Entrant|int|string $entrant) : self {
+        return self::of(new LineupChanges($this->state)->join($group, $entrant));
+    }
+
+    /**
+     * Removes a late entrant from a group of a current round, as if it had never joined: its games are gone, and so are
+     * cancellations and moves of them and orders by hand that name it. Their ids aren't used again. Later groups that
+     * had got more entrants are paired again, as addEntrant() does.
+     *
+     * Only somebody who has no result can be removed, and of several late entrants of a group the one who joined last
+     * first.
+     *
+     * @return self<TEntrant> the tournament without the entrant, this one stays as it is
+     *
+     * @throws UnknownGroupException
+     * @throws InvalidLineupChangeException if the group's round isn't being played, the entrant didn't join it late or
+     *                                      somebody joined after them, they have a result, or a game was added for
+     *                                      them by hand
+     */
+    #[NoDiscard]
+    public function removeLateEntrant(Group|int|string $group, Entrant|int|string $entrant) : self {
+        return self::of(new LineupChanges($this->state)->remove($group, $entrant));
+    }
+
+    /**
      * Moves a game that hasn't been played and isn't cancelled before another one, or to the end. Only the order
      * changes, and no rest between games is kept. A game of a later round can be moved too, but a game is never played
      * before one of a round that its round waits for: moved to the end, it goes as far as that allows.
@@ -394,9 +454,14 @@ final readonly class Tournament
     }
 
     /**
-     * Who has fewer games in a group than its pairing gives others there, for example because the number of games
-     * didn't work out evenly or a game was cancelled. Deciding games don't count. An added game makes up for a missing
-     * one, but an added game of others never makes somebody fall behind.
+     * Who has fewer games in a group than is due there: than the most its pairing gives somebody, for example because
+     * the number of games didn't work out evenly or a game was cancelled. With GamesPerEntrant, that's never more than
+     * the number of games everyone was to play, also if late entrants gave some of the others more; playingMore() says
+     * who those are. Deciding games don't count. An added game makes up for a missing one, but an added game of others
+     * never makes somebody fall behind.
+     *
+     * With a pairing of the application whose late entrants give only some of the others another game, those who got
+     * none are listed here.
      *
      * @return list<TEntrant> in the order of their seeding; those with an open spot are listed once they're known
      */
@@ -405,6 +470,19 @@ final readonly class Tournament
         $fewer = new Schedule($this->state)->playingFewer($this->state->group($group));
 
         return array_values($fewer);
+    }
+
+    /**
+     * Who has more games in a group than is due there, see playingFewer(): with GamesPerEntrant those who got one more
+     * because of a late entrant, and with every pairing those who were given games with addGame().
+     *
+     * @return list<TEntrant> in the order of their seeding; those with an open spot are listed once they're known
+     */
+    public function playingMore(Group|int|string $group) : array {
+        /** @var array<int,TEntrant> $more the schedule doesn't know their class, they are those of the plan */
+        $more = new Schedule($this->state)->playingMore($this->state->group($group));
+
+        return array_values($more);
     }
 
     /**

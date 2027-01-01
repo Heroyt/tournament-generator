@@ -93,6 +93,22 @@ final class EntrantTypes
     }
 
     /**
+     * A late entrant keeps the type if it's one of the application's objects, an id comes back as a SimpleEntrant.
+     *
+     * @param list<Team> $teams
+     */
+    public static function lateEntrants(array $teams, Team $late) : void {
+        $tournament = Tournament::start(new Plan(new Round(new Group('A', $teams, new RoundRobin()))));
+        assertType('TournamentGenerator\Tournament<TournamentGenerator\Tests\Team>', $tournament->addEntrant('A', $late));
+        assertType(
+            'TournamentGenerator\Tournament<TournamentGenerator\SimpleEntrant|TournamentGenerator\Tests\Team>',
+            $tournament->addEntrant('A', 'late'),
+        );
+        assertType('list<TournamentGenerator\Tests\Team>', $tournament->playingMore('A'));
+        assertType('TournamentGenerator\Tournament<TournamentGenerator\Tests\Team>', $tournament->removeLateEntrant('A', $late));
+    }
+
+    /**
      * Only the games that may be in a later round can have open spots.
      *
      * @param list<Team> $teams

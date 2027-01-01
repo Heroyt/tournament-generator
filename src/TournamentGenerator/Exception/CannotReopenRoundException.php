@@ -8,6 +8,7 @@ use RuntimeException;
 use TournamentGenerator\Category;
 use TournamentGenerator\Entrant;
 use TournamentGenerator\Game;
+use TournamentGenerator\LateEntrant;
 use TournamentGenerator\OpenSpot;
 use TournamentGenerator\OrderByHand;
 
@@ -28,6 +29,7 @@ final class CannotReopenRoundException extends RuntimeException implements Tourn
      * @param list<Game<Entrant>>          $addedGames     the games that were added to those rounds
      * @param list<Game<Entrant|OpenSpot>> $movedGames     the games whose moves by hand, made since the round was
      *                                                     finished, would be dropped
+     * @param list<LateEntrant>            $lateEntrants   who joined groups of those rounds late
      */
     public function __construct(
         string $message,
@@ -38,6 +40,7 @@ final class CannotReopenRoundException extends RuntimeException implements Tourn
         public readonly array $orders = [],
         public readonly array $addedGames = [],
         public readonly array $movedGames = [],
+        public readonly array $lateEntrants = [],
     ) {
         parent::__construct($message);
     }

@@ -76,6 +76,26 @@ final readonly class OrderByHand implements Change
     }
 
     /**
+     * @internal
+     */
+    public function names(int|string $id) : bool {
+        return in_array($id, $this->ids, true);
+    }
+
+    /**
+     * @internal
+     *
+     * @return self the same order, with the objects the plan has for its entrants
+     */
+    public function of(Plan $plan) : self {
+        $entrants = array_map($plan->entrant(...), $this->ids);
+
+        return $entrants === $this->entrants
+            ? $this
+            : new self($this->group, $entrants, $this->reason, $this->ids, $this->round);
+    }
+
+    /**
      * How the order compares the rows of level entrants. It only separates those it's for, and across groups some of
      * them: those orders are only given while they count.
      *

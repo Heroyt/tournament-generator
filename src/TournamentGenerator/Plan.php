@@ -53,13 +53,19 @@ final class Plan
     public readonly array $groups;
 
     /** @internal */
-    public readonly Progressions $progressions;
+    public private(set) Progressions $progressions;
+
+    /** The progressions of the plan as it was made, without late entrants */
+    private readonly Progressions $asPlanned;
 
     /** @var array<int> the index of the round of every group, by its id */
     private readonly array $roundOf;
 
     /** @var array<Entrant> by id, the one object for each */
-    private readonly array $entrants;
+    private array $entrants;
+
+    /** @var array<list<IdentifiedEntrant>> the late entrants of each group, by its id, in the order they joined */
+    private array $late = [];
 
     /** @var array<int> the place of every category among them, by its id */
     private readonly array $categoryPlaces;
@@ -145,7 +151,28 @@ final class Plan
             }
         }
 
-        $this->progressions = new Progressions($this->rounds, $groups, $roundOf, $this->roundsOfCategory, $this->roundNames);
+        $this->check();
+        $this->asPlanned = $this->progressions;
+    }
+
+    /**
+     * Who has which spot, and whether the rules can work. It's done again when a late entrant joins a group, as the
+     * larger group is checked like the one of a new plan.
+     *
+     * @throws InvalidPlanException
+     */
+    private function check() : void {
+        $this->progressions = new Progressions(
+            $this->rounds,
+            $this->groups,
+            $this->roundOf,
+            $this->roundsOfCategory,
+            $this->roundNames,
+            array_map(
+                static fn (array $late) : array => array_map(static fn (IdentifiedEntrant $entrant) : int|string => $entrant->id(), $late),
+                $this->late,
+            ),
+        );
 
         $ids = [];
         $entrants = [];
@@ -156,11 +183,19 @@ final class Plan
         foreach ($this->rounds as $number => $round) {
             $taken = [];
             foreach ($round->groups as $group) {
+                $listed = [];
                 foreach ($group->entries as $i => $id) {
                     // An entry is the id of a fixed entrant or a rule
-                    if ($id instanceof ProgressionRule) {
-                        continue;
+                    if (!$id instanceof ProgressionRule) {
+                        $object = $group->entrants[$i];
+                        assert($object instanceof Entrant);
+                        $listed[] = [$id, $object];
                     }
+                }
+                foreach ($this->late[$group->id] ?? [] as $late) {
+                    $listed[] = [$late->id(), $late->entrant];
+                }
+                foreach ($listed as [$id, $object]) {
                     $ids[$id] ??= $id;
                     if ($ids[$id] !== $id) {
                         throw InvalidPlanException::mixedUp($group->id, $id, $ids[$id]);
@@ -178,8 +213,6 @@ final class Plan
                     $taken[$id] = $group->id;
                     $certain[$group->id][$id] = $id;
                     // The first object of the application, a plain id never hides one
-                    $object = $group->entrants[$i];
-                    assert($object instanceof Entrant);
                     $first = $idOfObject[spl_object_id($object)] ??= $id;
                     // Its ties and results would belong to both
                     if ($first !== $id) {
@@ -193,7 +226,7 @@ final class Plan
                             )
                         );
                     }
-                    if (!isset($entrants[$id]) || $entrants[$id] instanceof SimpleEntrant) {
+                    if (!isset($entrants[$id]) || ($entrants[$id] instanceof SimpleEntrant && !$object instanceof SimpleEntrant)) {
                         $entrants[$id] = $object;
                     }
                 }
@@ -205,6 +238,57 @@ final class Plan
             $certain = $this->progressions->checkRound($number, $takenByRound[$number], $certain);
         }
         $this->entrants = $entrants;
+    }
+
+    /**
+     * @internal a tournament adds late entrants to its own plan, the one it was started with stays as it is
+     *
+     * @return self<Entrant|int|string> the plan with the entrant as the weakest seed of the group
+     *
+     * @throws InvalidPlanException if the larger group doesn't fit the plan
+     */
+    public function withLateEntrant(int|string $group, IdentifiedEntrant $entrant) : self {
+        $plan = clone $this;
+        $plan->late[$group][] = $entrant;
+        $plan->check();
+
+        return $plan;
+    }
+
+    /**
+     * @internal
+     *
+     * @return self<Entrant|int|string> the plan without the late entrant who joined the group last
+     */
+    public function withoutLateEntrant(int|string $group) : self {
+        $plan = clone $this;
+        array_pop($plan->late[$group]);
+        if ([] === $plan->late[$group]) {
+            unset($plan->late[$group]);
+        }
+        $plan->check();
+
+        return $plan;
+    }
+
+    /**
+     * @internal
+     *
+     * @return list<IdentifiedEntrant> who joined the group late, in the order they did
+     */
+    public function lateEntrants(int|string $group) : array {
+        return $this->late[$group] ?? [];
+    }
+
+    /**
+     * @internal
+     *
+     * @param int $size how many spots the group has by now
+     *
+     * @return list<int> the spots of the group that it didn't have in the plan as it was made, in ascending order
+     */
+    public function spotsSinceStart(Group $group, int $size) : array {
+        return $this->progressions->spotsNotIn($this->asPlanned, $group, $size);
     }
 
     /**

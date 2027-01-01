@@ -4,13 +4,18 @@ declare(strict_types=1);
 
 namespace TournamentGenerator\Tournament;
 
+use TournamentGenerator\Entrant;
+use TournamentGenerator\Exception\InvalidPlanException;
 use TournamentGenerator\Game;
 use TournamentGenerator\Id;
+use TournamentGenerator\IdentifiedEntrant;
+use TournamentGenerator\LateEntrant;
 use TournamentGenerator\OpenSpot;
 use TournamentGenerator\OrderByHand;
 use TournamentGenerator\Plan;
 use TournamentGenerator\Result;
 use TournamentGenerator\SavedState;
+use TournamentGenerator\SimpleEntrant;
 
 /**
  * The saved list of what was done by hand, and what it says about the games.
@@ -20,6 +25,48 @@ use TournamentGenerator\SavedState;
 final readonly class SavedChanges
 {
     /**
+     * Late entrants are read before everything else that depends on who has which spot.
+     *
+     * @param array<Entrant> $objects the application's objects, by id
+     *
+     * @return array{Plan,array<LateEntrant>} the plan with them, and the changes by their place in the list
+     */
+    public static function lateEntrants(SavedState $saved, Plan $plan, array $objects) : array {
+        $late = [];
+        foreach ($saved->maps('changes') as $place => $entry) {
+            if (LateEntrant::KIND !== $entry->string('change')) {
+                continue;
+            }
+            $entry->only('change', 'group', 'entrant');
+            $groupId = $entry->id('group');
+            // Not the text "7" for the group 7, or the id would come back with another type
+            if (($plan->groups[$groupId] ?? null)?->id !== $groupId) {
+                throw $entry->invalid(sprintf('the plan has no group %s.', Id::shown($groupId)), 'group');
+            }
+            $id = $entry->id('entrant');
+            if (is_string($id) && 1 !== preg_match('//u', $id)) {
+                throw $entry->invalid('an id has to be valid UTF-8 text.', 'entrant');
+            }
+
+            try {
+                $plan = $plan->withLateEntrant($groupId, new IdentifiedEntrant($id, $objects[$id] ?? new SimpleEntrant($id)));
+            } catch (InvalidPlanException $e) {
+                throw $entry->invalid($e->getMessage(), 'entrant', $e);
+            }
+            $late[$place] = [$groupId, $id];
+        }
+
+        // The objects are only now the final ones, a late one can stand in place of a plain id
+        return [
+            $plan,
+            array_map(
+                static fn (array $one) : LateEntrant => new LateEntrant($one[0], $plan->entrant($one[1]), $one[1]),
+                $late,
+            ),
+        ];
+    }
+
+    /**
      * @param array<int,string>                $paths    where the entries were in a converted state, by their place in the list
      * @param array<list<int|OpenSpot|string>> $lineups  who has each spot, by the id of the group
      * @param array<int,mixed>                 $finished by the index of each finished round
@@ -27,6 +74,7 @@ final readonly class SavedChanges
      * @param array<Game>                      $removed  deciding games that finishing a round removed, by id: the
      *                                                   changes that added them stay
      * @param array<string,Result>             $results  by the id of the game
+     * @param array<LateEntrant>               $late     see lateEntrants()
      *
      * @return array{list<Change>,array<Game>} the changes, and the games with what they say about them; whether the
      *                                         games named by moves were there is checked later
@@ -40,6 +88,7 @@ final readonly class SavedChanges
         array $games,
         array $removed,
         array $results,
+        array $late,
     ) : array {
         $changes = $orders = $added = $moved = [];
         foreach ($saved->maps('changes') as $place => $entry) {
@@ -55,6 +104,23 @@ final readonly class SavedChanges
                         throw $entry->invalid('the state already has an order of these entrants.', 'entrants');
                     }
                     $changes[] = $orders[] = $order;
+
+                    break;
+
+                case LateEntrant::KIND:
+                    $change = $late[$place];
+                    $round = $plan->roundOf($change->group);
+                    if (!$plan->hasStarted($round, $finished)) {
+                        throw $entry->invalid(
+                            sprintf(
+                                'group %s is in %s, which hasn\'t started.',
+                                Id::shown($change->group),
+                                $plan->roundName($round),
+                            ),
+                            'group',
+                        );
+                    }
+                    $changes[] = $change;
 
                     break;
 

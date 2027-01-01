@@ -22,7 +22,7 @@ use TournamentGenerator\SavedState;
  * Nobody plays three games in a row if that can be avoided with this rest. With three or more per game, that's looked
  * for by a search of limited length, which can give up in unusually large groups or games.
  */
-final readonly class RoundRobin implements Pairing
+final readonly class RoundRobin implements JoinablePairing
 {
     /**
      * @param int $passes          how often every combination plays
@@ -84,6 +84,19 @@ final readonly class RoundRobin implements Pairing
 
         // The stronger seeds first, which the order falls back to
         return RestOrder::ofGames($spots, self::combinations($spots, $this->entrantsPerGame), $this->passes);
+    }
+
+    /**
+     * The games of the larger group that have the one who joins: against every choice of the others, as often as
+     * everyone meets.
+     */
+    public function join(int $spots, int $joining, array $games, Randomizer $randomizer) : array {
+        return array_values(
+            array_filter(
+                $this->games($spots, $randomizer),
+                static fn (array $game) : bool => in_array($joining, $game, true),
+            )
+        );
     }
 
     /**

@@ -48,11 +48,13 @@ final readonly class Progressions
     private array $categoryOf;
 
     /**
-     * @param list<Round>     $rounds
-     * @param array<Group>    $groups     all of them, by id
-     * @param array<int>      $roundOf    the index of the round of each group, by its id
-     * @param list<list<int>> $categories the rounds of each category
-     * @param list<string>    $roundNames what each round is called in messages
+     * @param list<Round>             $rounds
+     * @param array<Group>            $groups     all of them, by id
+     * @param array<int>              $roundOf    the index of the round of each group, by its id
+     * @param list<list<int>>         $categories the rounds of each category
+     * @param list<string>            $roundNames what each round is called in messages
+     * @param array<list<int|string>> $late       the ids of the late entrants of each group, by its id, in the
+     *                                            order they joined
      */
     public function __construct(
         private array $rounds,
@@ -60,6 +62,7 @@ final readonly class Progressions
         private array $roundOf,
         array $categories,
         private array $roundNames,
+        private array $late = [],
     ) {
         $categoryOf = [];
         foreach ($categories as $category => $own) {
@@ -105,7 +108,7 @@ final readonly class Progressions
         foreach ($this->waiting->order as $number) {
             // The rules of its groups have their sources in rounds it waits for, so they're counted by now
             foreach ($rounds[$number]->groups as $group) {
-                [$size, $waitsFor] = self::sizeOf($group, $counts);
+                [$size, $waitsFor] = self::sizeOf($group, $counts, count($late[$group->id] ?? []));
                 if ([] !== $waitsFor) {
                     $sizes[$group->id] = null;
                     $open[$group->id] = new OpenGroup($group, $waitsFor);
@@ -190,10 +193,43 @@ final readonly class Progressions
                     $lineup[] = $entry;
                 }
             }
+            // Late entrants are the weakest seeds
+            array_push($lineup, ...($this->late[$id] ?? []));
             $lineups[$id] = $lineup;
         }
 
         return $lineups;
+    }
+
+    /**
+     * The spots of a group that it has here and didn't have in the other one, made of the same plan with other late
+     * entrants: those of the late entrants, which are the last ones, and those by which a rest has grown.
+     *
+     * @param int $size how many spots the group has here
+     *
+     * @return list<int> in ascending order
+     */
+    public function spotsNotIn(self $other, Group $group, int $size) : array {
+        $spots = [];
+        $offset = 0;
+        foreach ($group->entries as $i => $entry) {
+            if (!$entry instanceof ProgressionRule) {
+                ++$offset;
+
+                continue;
+            }
+            // Open rules have no places of their own, and the late entrants don't change them
+            $count = $this->counts[$group->id][$i] ?? 0;
+            for ($spot = $other->counts[$group->id][$i] ?? 0; $spot < $count; ++$spot) {
+                $spots[] = $offset + $spot;
+            }
+            $offset += $count;
+        }
+        for ($spot = $size - count($this->late[$group->id] ?? []) + count($other->late[$group->id] ?? []); $spot < $size; ++$spot) {
+            $spots[] = $spot;
+        }
+
+        return $spots;
     }
 
     /**
@@ -330,11 +366,12 @@ final readonly class Progressions
 
     /**
      * @param array<array<int,null|int>> $counts of the rules of the group, and of others
+     * @param int                        $late   how many joined it late
      *
      * @return array{int,list<Group>} how many the group has for certain, and the sources of its open rules
      */
-    private static function sizeOf(Group $group, array $counts) : array {
-        $size = 0;
+    private static function sizeOf(Group $group, array $counts, int $late) : array {
+        $size = $late;
         $waitsFor = [];
         foreach ($group->entries as $i => $entry) {
             if (!$entry instanceof ProgressionRule) {

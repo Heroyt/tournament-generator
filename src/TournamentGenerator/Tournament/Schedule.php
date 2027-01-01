@@ -17,7 +17,10 @@ use TournamentGenerator\Limits;
 use TournamentGenerator\OpenSpot;
 use TournamentGenerator\Order\GameOrder;
 use TournamentGenerator\Order\Resting;
+use TournamentGenerator\Order\Spread;
 use TournamentGenerator\Order\TakingTurns;
+use TournamentGenerator\Pairing\GamesPerEntrant;
+use TournamentGenerator\Pairing\JoinablePairing;
 use TournamentGenerator\Plan;
 
 /**
@@ -200,7 +203,7 @@ final readonly class Schedule
                 $side = $created[$group->id] ?? $own[$group->id] ?? [];
                 // In the order of the pairing again, which the order of games starts from
                 usort($side, static fn (Game $a, Game $b) : int => $a->number() <=> $b->number());
-                $sides[$depths[$number]][] = $side;
+                $sides[$depths[$number]][] = $this->spreadLate($group, $side);
             }
         }
         ksort($sides);
@@ -342,7 +345,11 @@ final readonly class Schedule
         $named = array_flip($order);
         foreach ($games as $game) {
             // Only an open one: a played or cancelled one can be behind a later round for other reasons, and stays
-            if (($game->deciding || $game->added) && !isset($named[$game->id]) && $this->state->isOpen($game)) {
+            if (
+                ($game->deciding || $game->added || $this->isOfSpotsSinceStart($game))
+                && !isset($named[$game->id])
+                && $this->state->isOpen($game)
+            ) {
                 $place = (int) self::placeOf($game->id, $games);
                 array_splice($games, $place, 1);
                 $games = $this->putIn($game, $place, $done, $games);
@@ -383,12 +390,29 @@ final readonly class Schedule
     }
 
     /**
-     * @return array<int,Entrant> who has fewer games in the group than its pairing gives others there, by their spot,
-     *                            which is the order of their seeding; without open spots. Deciding and cancelled games
-     *                            don't count. An added game makes up for a missing one, but nobody falls behind
-     *                            because others got one.
+     * @return array<int,Entrant> who has fewer games in the group than due, see playingOtherThanDue()
      */
     public function playingFewer(Group $group) : array {
+        return $this->playingOtherThanDue($group, -1);
+    }
+
+    /**
+     * @return array<int,Entrant> who has more games in the group than due, see playingOtherThanDue()
+     */
+    public function playingMore(Group $group) : array {
+        return $this->playingOtherThanDue($group, 1);
+    }
+
+    /**
+     * What's due is the most games its pairing gives somebody there, and no more than the pairing promises everyone.
+     * So an added game makes up for a missing one, but nobody falls behind because others got one. Deciding and
+     * cancelled games don't count.
+     *
+     * @param int<-1,1> $side -1 for those with fewer games, 1 for those with more
+     *
+     * @return array<int,Entrant> by their spot, which is the order of their seeding; without open spots
+     */
+    private function playingOtherThanDue(Group $group, int $side) : array {
         $lineup = $this->state->lineups->byGroup[$group->id];
         $games = $paired = array_fill(0, count($lineup), 0);
         foreach ($this->state->games($group) as $game) {
@@ -401,15 +425,209 @@ final readonly class Schedule
             }
         }
 
-        $most = max([0, ...$paired]);
-        $fewer = [];
+        $due = max([0, ...$paired]);
+        // A late entrant can give some more than everyone was to play
+        if ($group->pairing instanceof GamesPerEntrant) {
+            $due = min($due, $group->pairing->games);
+        }
+        $other = [];
         foreach ($lineup as $spot => $id) {
-            if ($games[$spot] < $most && !$id instanceof OpenSpot) {
-                $fewer[$spot] = $this->state->plan->entrant($id);
+            if (($games[$spot] <=> $due) === $side && !$id instanceof OpenSpot) {
+                $other[$spot] = $this->state->plan->entrant($id);
             }
         }
 
-        return $fewer;
+        return $other;
+    }
+
+    /**
+     * The games one more brings to a group that's being played, as its pairing says.
+     *
+     * @param list<int|OpenSpot|string> $lineup who has each spot of the group by now
+     * @param list<int>                 $added  the spots that are new
+     * @param list<Game>                $games  those the group has, with the new spots counted
+     * @param int                       $number of the first new game
+     *
+     * @return list<Game>
+     *
+     * @throws InvalidPlanException if the pairing or the points don't allow it
+     */
+    public function joining(Group $group, array $lineup, array $added, array $games, int $number) : array {
+        $pairing = $group->pairing;
+        assert($pairing instanceof JoinablePairing);
+        $count = count($lineup);
+        // Too few for a game still
+        if ($count < max(2, $pairing->fewestEntrants())) {
+            return [];
+        }
+        $counted = array_values(
+            array_map(
+                static fn (Game $game) : array => $game->spots,
+                array_filter($games, static fn (Game $game) : bool => !$game->deciding && null === $game->cancelReason),
+            )
+        );
+        $new = [];
+        foreach ($added as $spot) {
+            $randomizer = new Randomizer(
+                new Xoshiro256StarStar(hash('sha256', "{$this->state->seed} {$group->id} {$count} {$spot}", binary: true))
+            );
+            foreach ($pairing->join($count, $spot, $counted, $randomizer) as $spots) {
+                $game = Game::at($this->state->plan, $group, $lineup, "{$group->id}-{$number}", $spots);
+                // The pairing can be the application's own
+                if (null === $game || !in_array($spot, $game->spots, true)) {
+                    throw new InvalidPlanException(
+                        sprintf(
+                            'its pairing made a game of the spots [%s], but a new game needs two or more different '
+                            . 'spots from 0 to %d, that of the one who joins among them.',
+                            implode(', ', $spots),
+                            $count - 1,
+                        )
+                    );
+                }
+                $counted[] = $game->spots;
+                $new[] = $game;
+                ++$number;
+            }
+        }
+
+        if (count($games) + count($new) > Limits::GAMES_OF_GROUP) {
+            throw new InvalidPlanException(sprintf('A group has at most %d games.', Limits::GAMES_OF_GROUP));
+        }
+
+        return $new;
+    }
+
+    /**
+     * The games of a group of a later round that has another number of entrants now: those its pairing gives so many.
+     * Of the games it had, those between the same spots are kept as they are.
+     *
+     * @param list<int|OpenSpot|string> $lineup who has each spot of the group by now
+     * @param list<Game>                $games  those it had, with their spots as they're numbered now
+     * @param int                       $number of the first new game
+     *
+     * @return array{list<Game>,list<Game>} those it had that aren't needed, and the new ones
+     *
+     * @throws InvalidPlanException if the pairing or the points don't fit so many entrants
+     */
+    public function pairedAgain(Group $group, array $lineup, array $games, int $number) : array {
+        $had = [];
+        foreach ($games as $game) {
+            $had[self::between($game)][] = $game;
+        }
+        $new = [];
+        foreach (self::gamesOf($this->state->plan, $group, $lineup, $this->state->seed) as $game) {
+            $key = self::between($game);
+            if (isset($had[$key]) && [] !== $had[$key]) {
+                array_shift($had[$key]);
+
+                continue;
+            }
+            $new[] = new Game("{$group->id}-{$number}", $group->id, $game->entrants, $game->spots);
+            ++$number;
+        }
+
+        return [array_merge([], ...array_values($had)), $new];
+    }
+
+    /**
+     * Puts new games of one round among what's left of it: evenly spread, and so that nobody plays several in a row
+     * if that can be avoided. The games there are keep their order, and cancelled ones their place.
+     *
+     * @param list<Game> $games those of the tournament without the new ones
+     * @param list<Game> $new
+     * @param int        $round the index of their round
+     *
+     * @return list<Game>
+     */
+    public function spreading(array $games, array $new, int $round) : array {
+        $plan = $this->state->plan;
+        $done = $this->state->finished;
+        $started = $this->state->hasStarted($round);
+        [$first, $last] = $this->window($new[0], $done, $games);
+        // What's left of the round, or of all current rounds, which are played together
+        $rounds = array_flip($started ? $this->state->current : [$round]);
+        $from = max($first, $this->afterLastPlayed($games));
+        $own = array_keys(
+            array_filter($games, static fn (Game $game) : bool => isset($rounds[$plan->roundOf($game->group)]))
+        );
+        $own = array_filter($own, static fn (int $place) : bool => $place >= $from && $place < $last);
+        if ([] === $own) {
+            // Nothing left of it: after what's played, or for a later round after all it waits for
+            $from = $to = $started ? $from : max($from, $last);
+        } else {
+            // A round that hasn't started stays in its stretch, what's before it can be of another one
+            $from = $started ? $from : min($own);
+            $to = max($own) + 1;
+        }
+
+        $left = $cancelled = [];
+        for ($place = $from; $place < $to; ++$place) {
+            if (null === $games[$place]->cancelReason) {
+                $left[] = $games[$place];
+            } else {
+                $cancelled[$place] = $games[$place];
+            }
+        }
+        $played = static fn (Game $game) : bool => null === $game->cancelReason;
+        $merged = Spread::into(
+            $left,
+            $new,
+            array_values(array_filter(array_slice($games, 0, $from), $played)),
+            array_values(array_filter(array_slice($games, $to), $played)),
+        );
+        $ordered = array_slice($games, 0, $from);
+        foreach ($merged as $game) {
+            while (isset($cancelled[$place = count($ordered)])) {
+                $ordered[] = $cancelled[$place];
+                unset($cancelled[$place]);
+            }
+            $ordered[] = $game;
+        }
+        array_push($ordered, ...array_values($cancelled), ...array_slice($games, $to));
+
+        return $ordered;
+    }
+
+    /**
+     * @param list<Game> $games of one group, in the order of their numbers
+     *
+     * @return list<Game> the same, with those of late entrants and of spots that came with them spread over the others
+     */
+    private function spreadLate(Group $group, array $games) : array {
+        $spots = $this->spotsSinceStart($group->id);
+        if ([] === $spots) {
+            return $games;
+        }
+        $late = array_filter($games, static fn (Game $game) : bool => [] !== array_intersect($game->spots, $spots));
+
+        return Spread::into(array_values(array_diff_key($games, $late)), array_values($late));
+    }
+
+    /**
+     * Whether somebody plays in it whose spot came with a late entrant.
+     */
+    private function isOfSpotsSinceStart(Game $game) : bool {
+        return [] !== array_intersect($game->spots, $this->spotsSinceStart($game->group));
+    }
+
+    /**
+     * @return list<int> the spots of the group that came with late entrants
+     */
+    private function spotsSinceStart(int|string $group) : array {
+        return $this->state->plan->spotsSinceStart(
+            $this->state->plan->groups[$group],
+            count($this->state->lineups->byGroup[$group]),
+        );
+    }
+
+    /**
+     * @return string the same for all games between the same spots
+     */
+    private static function between(Game $game) : string {
+        $spots = $game->spots;
+        sort($spots);
+
+        return implode(' ', $spots);
     }
 
     /**

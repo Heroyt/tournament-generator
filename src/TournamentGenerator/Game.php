@@ -50,6 +50,30 @@ final readonly class Game
     /**
      * @internal
      *
+     * @param list<int> $spots
+     *
+     * @return self<TEntrant> the same game between the spots, as they're numbered after its group changed
+     */
+    public function atSpots(array $spots) : self {
+        return new self($this->id, $this->group, $this->entrants, $spots, $this->deciding, $this->cancelReason, $this->added);
+    }
+
+    /**
+     * @internal
+     *
+     * @template TOther of Entrant|OpenSpot
+     *
+     * @param list<TOther> $entrants those who have its spots
+     *
+     * @return self<TOther> the same game with them
+     */
+    public function withEntrants(array $entrants) : self {
+        return new self($this->id, $this->group, $entrants, $this->spots, $this->deciding, $this->cancelReason, $this->added);
+    }
+
+    /**
+     * @internal
+     *
      * @return self<TEntrant> the same game as one that was added by hand
      */
     public function asAdded() : self {

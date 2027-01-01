@@ -22,8 +22,12 @@ use TournamentGenerator\SavedState;
  *
  * Nobody plays three games in a row if that can be avoided with this rest. With three or more per game, that's looked
  * for by a search of limited length, which can give up in unusually large groups or games.
+ *
+ * A late entrant gets as many new games as everyone plays. The others in them are those who have the fewest games, so
+ * those who play one fewer come first, then those the newcomer hasn't met. Nobody loses a game, so the others who are
+ * in them without playing one fewer play one more. A strict group refuses somebody if that would happen.
  */
-final readonly class GamesPerEntrant implements Pairing
+final readonly class GamesPerEntrant implements JoinablePairing
 {
     /** How many swaps are tried for every seat in every game, to separate those who meet often */
     private const int SWAPS_PER_SEAT = 40;
@@ -110,6 +114,81 @@ final readonly class GamesPerEntrant implements Pairing
         return 2 === $this->entrantsPerGame
             ? $this->pairs($spots, $randomizer)
             : RestOrder::ofGames($spots, $this->larger($spots, $randomizer));
+    }
+
+    public function join(int $spots, int $joining, array $games, Randomizer $randomizer) : array {
+        $size = $this->entrantsPerGame;
+        if ($size > 2 && $spots > Limits::ENTRANTS_OF_LARGER_GAMES) {
+            throw new InvalidPlanException(
+                sprintf(
+                    'With games of three or more, a group has at most %d entrants, not %d.',
+                    Limits::ENTRANTS_OF_LARGER_GAMES,
+                    $spots,
+                )
+            );
+        }
+        Limits::refuseTooManyGames(count($games) + $this->games, $size);
+        $played = array_fill(0, $spots, 0);
+        // How often two spots meet
+        $met = [];
+        foreach ($games as $game) {
+            foreach ($game as $a) {
+                ++$played[$a];
+                foreach ($game as $b) {
+                    $met[$a][$b] = ($met[$a][$b] ?? 0) + 1;
+                }
+            }
+        }
+        // Chance decides between those who are equal
+        $others = $randomizer->shuffleArray(array_values(array_diff(range(0, $spots - 1), [$joining])));
+
+        $new = $more = [];
+        for ($number = 0; $number < $this->games; ++$number) {
+            $game = [$joining];
+            while (count($game) < $size) {
+                $best = $key = null;
+                foreach ($others as $spot) {
+                    if (in_array($spot, $game, true)) {
+                        continue;
+                    }
+                    $among = 0;
+                    foreach ($game as $other) {
+                        $among += $met[$spot][$other] ?? 0;
+                    }
+                    // Fewest games, then the one the newcomer met least, then the others in this game
+                    $of = [$played[$spot], $met[$spot][$joining] ?? 0, $among];
+                    if (null === $key || $of < $key) {
+                        [$best, $key] = [$spot, $of];
+                    }
+                }
+                assert(null !== $best, 'A group with a game has enough spots for it.');
+                if ($played[$best] >= $this->games) {
+                    $more[$best] = true;
+                }
+                $game[] = $best;
+            }
+            foreach ($game as $a) {
+                ++$played[$a];
+                foreach ($game as $b) {
+                    $met[$a][$b] = ($met[$a][$b] ?? 0) + 1;
+                }
+            }
+            sort($game);
+            $new[] = $game;
+        }
+        if ($this->strict && [] !== $more) {
+            throw new InvalidPlanException(
+                sprintf(
+                    'Everyone plays %d %s and the group is strict, but %d of the others would play more than that. '
+                    . 'Cancel open games of theirs first, so that the newcomer takes their places.',
+                    $this->games,
+                    1 === $this->games ? 'game' : 'games',
+                    count($more),
+                )
+            );
+        }
+
+        return $new;
     }
 
     /**

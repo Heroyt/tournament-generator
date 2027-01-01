@@ -11,6 +11,7 @@ use TournamentGenerator\Exception\InvalidStateException;
 use TournamentGenerator\FinishedRound;
 use TournamentGenerator\Game;
 use TournamentGenerator\Id;
+use TournamentGenerator\IdentifiedEntrant;
 use TournamentGenerator\Limits;
 use TournamentGenerator\Plan;
 use TournamentGenerator\Progression\ProgressionRule;
@@ -110,6 +111,8 @@ final readonly class SavedTournament
         );
         $seed = $saved->int('seed');
         $plan = Plan::fromState($saved, $objects);
+        // Late entrants change who has which spot, which everything else is checked against
+        [$plan, $late] = SavedChanges::lateEntrants($saved, $plan, $objects);
         if ([] !== $objects) {
             self::refuseMissing($plan, $objects);
         }
@@ -125,7 +128,7 @@ final readonly class SavedTournament
         $games = self::games($saved, $plan, $lineups, $finished);
         $removed = self::removedGames($entries, $finished, $games);
         $results = self::results($saved, $plan, $lineups, $games, $finished);
-        [$changes, $games] = SavedChanges::read($saved, $paths, $plan, $lineups->byGroup, $finished, $games, $removed, $results);
+        [$changes, $games] = SavedChanges::read($saved, $paths, $plan, $lineups->byGroup, $finished, $games, $removed, $results, $late);
         // Only now the games say whether they were added, which the numbers depend on
         [$gameNumbers, $taken] = self::gameNumbers($saved, $plan, [...array_values($games), ...array_values($removed)], $finished);
         self::refuseOpenInFinished($saved, $plan, $games, $results, $finished);
@@ -286,7 +289,8 @@ final readonly class SavedTournament
     private static function refuseMissing(Plan $plan, array $objects) : void {
         $missing = [];
         foreach ($plan->groups as $group) {
-            foreach ($group->entries as $id) {
+            $late = array_map(static fn (IdentifiedEntrant $entrant) : int|string => $entrant->id(), $plan->lateEntrants($group->id));
+            foreach ([...$group->entries, ...$late] as $id) {
                 if (!$id instanceof ProgressionRule && !isset($objects[$id])) {
                     // The keys would turn the text "22" into a number
                     $missing[$id] = $id;
@@ -401,10 +405,10 @@ final readonly class SavedTournament
 
             // Games of the pairing of an open group can have larger numbers, as they skip the taken ones
             $least = match (true) {
-                $skips   => $byHand[$id] ?? 1,
-                $started => $highest[$id] ?? 1,
-                // Without games yet there's only a number if a game added by hand was removed, so a larger one than any
-                default => ($highest[$id] ?? 0) + 1,
+                $skips => $byHand[$id] ?? 1,
+                // Also without a result yet: a later group that was paired again, as late entrants changed its size,
+                // keeps the number of the last game that's gone
+                default => $highest[$id] ?? 1,
             };
             $last = $entry->int('last');
             if ($last < $least || $last > Limits::GAME_NUMBER) {
