@@ -10,6 +10,9 @@ use TournamentGenerator\TableRow;
 
 /**
  * More points per game rank higher, so it's fair to those who have played less. Without a game it's 0 per game.
+ *
+ * Points added or taken by hand are part of the points and no game: they're divided by the games like the others, and
+ * weigh less for somebody who has played more. Without a game they count as they are.
  */
 final readonly class PointsPerGame implements RankingRule
 {

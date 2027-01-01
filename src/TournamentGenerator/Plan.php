@@ -240,6 +240,16 @@ final class Plan
             $id = $substitute->id();
             $object = $substitute->entrant;
             $ids[$id] ??= $id;
+            if ($ids[$id] !== $id) {
+                throw new InvalidPlanException(
+                    sprintf(
+                        'The entrant %s, who came in for another one, is %s in the plan. As keys they would be the same, '
+                        . 'so an id has one type.',
+                        Id::shown($id),
+                        Id::shown($ids[$id]),
+                    )
+                );
+            }
             $first = $idOfObject[spl_object_id($object)] ??= $id;
             if ($first !== $id) {
                 throw new InvalidPlanException(
@@ -294,7 +304,100 @@ final class Plan
     }
 
     /**
-     * @internal a tournament adds those who replace others to its own plan
+     * A plan of other rounds with the settings of this one: the order of games, the ranking rules and whether the
+     * categories run in parallel. For Tournament::changePlan(), to add or remove rounds or categories: keep those that
+     * don't change as they are, for example
+     * $plan->withRounds(...[...$plan->rounds, new Round($consolation)]).
+     *
+     * @template TNew of Entrant|int|string
+     *
+     * @param Category<ProgressionRule|TNew>|Round<ProgressionRule|TNew> ...$parts rounds, or categories with their own
+     *                                                                             rounds, never both
+     *
+     * @return self<TNew>
+     *
+     * @throws InvalidPlanException as for a new plan
+     */
+    #[NoDiscard]
+    public function withRounds(Round|Category ...$parts) : self {
+        $plan = new self(...$parts);
+        $plan->gameOrder = $this->gameOrder;
+        $plan->rankingRules = $this->rankingRules;
+        $plan->parallelCategories = $this->parallelCategories && [] !== $plan->categories;
+
+        return $plan;
+    }
+
+    /**
+     * The plan with one group changed, in its place: the group with the same id is replaced by the given one. Everything
+     * else stays, also the rules that take from it, as rules find their groups by id.
+     *
+     * @template TNew of Entrant|int|string
+     *
+     * @param Group<ProgressionRule|TNew> $group
+     *
+     * @return self<TGiven|TNew>
+     *
+     * @throws InvalidPlanException if the plan has no group with the id, or doesn't work with this one
+     */
+    #[NoDiscard]
+    public function withGroup(Group $group) : self {
+        if (!isset($this->groups[$group->id])) {
+            throw new InvalidPlanException(
+                sprintf(
+                    'Group %s: the plan has no group with this id to replace. Add a group to a round with withRounds().',
+                    Id::shown($group->id),
+                )
+            );
+        }
+        $replaced = $this->groups[$group->id];
+        $swap = static fn (Round $round) : Round => in_array($replaced, $round->groups, true)
+            ? new Round(
+                ...array_map(static fn (Group $other) : Group => $other === $replaced ? $group : $other, $round->groups)
+            )
+            : $round;
+
+        /** @var self<TGiven|TNew> $plan the rounds don't say who's in their groups */
+        $plan = $this->withRounds(
+            ...([] === $this->categories
+                ? array_map($swap, $this->rounds)
+                : array_map(
+                    static fn (Category $category) : Category => new Category($category->id, ...array_map($swap, $category->rounds)),
+                    $this->categories,
+                ))
+        );
+
+        return $plan;
+    }
+
+    /**
+     * @internal
+     *
+     * @return array<Entrant> by id, the object that stands for each entrant
+     */
+    public function objects() : array {
+        return $this->entrants;
+    }
+
+    /**
+     * @internal
+     *
+     * @param array<Entrant> $objects by id; those of entrants the plan doesn't have are ignored
+     *
+     * @return self<Entrant|int|string> the plan with these objects for its entrants
+     */
+    public function withObjects(array $objects) : self {
+        $plan = clone $this;
+        foreach (array_intersect_key($objects, $this->entrants) as $id => $object) {
+            $plan->entrants[$id] = $object;
+        }
+
+        return $plan;
+    }
+
+    /**
+     * @internal a tournament adds those who replace others to its own plan, and those who have left and lose their spot
+     * with a change of the plan
      *
      * @return self<Entrant|int|string> the plan that knows the entrant too, who has no spot of its own
      *

@@ -270,7 +270,8 @@ final readonly class Withdrawals
             }
         }
 
-        return null;
+        // A changed plan can have left somebody who has left without a spot
+        return $this->state->lineups->departures->find($given);
     }
 
     private function member(int|string $given) : int|string {

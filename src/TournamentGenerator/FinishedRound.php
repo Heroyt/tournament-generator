@@ -55,6 +55,28 @@ final readonly class FinishedRound
      * @return null|string what's wrong if an entrant would be in one round twice
      */
     public static function twice(Plan $plan, array $lineups) : ?string {
+        $twice = self::duplicate($lineups, $plan);
+        if (null === $twice) {
+            return null;
+        }
+        [$round, $id, $first, $second] = $twice;
+
+        return sprintf(
+            'the entrant %s would be in %s twice, in group %s and in group %s.',
+            Id::shown($id),
+            $plan->roundName($round),
+            Id::shown($first),
+            Id::shown($second),
+        );
+    }
+
+    /**
+     * @param array<list<int|OpenSpot|string>> $lineups who has each spot, by the id of the group
+     *
+     * @return null|array{int,int|string,int|string,int|string} the round an entrant would be in twice, its id and the
+     *                                                          two groups
+     */
+    public static function duplicate(array $lineups, Plan $plan) : ?array {
         foreach ($plan->rounds as $number => $round) {
             $seats = [];
             foreach ($round->groups as $group) {
@@ -63,13 +85,7 @@ final readonly class FinishedRound
                         continue;
                     }
                     if (isset($seats[$id])) {
-                        return sprintf(
-                            'the entrant %s would be in %s twice, in group %s and in group %s.',
-                            Id::shown($id),
-                            $plan->roundName($number),
-                            Id::shown($seats[$id]),
-                            Id::shown($group->id),
-                        );
+                        return [$number, $id, $seats[$id], $group->id];
                     }
                     $seats[$id] = $group->id;
                 }

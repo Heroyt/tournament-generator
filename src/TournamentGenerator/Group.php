@@ -122,6 +122,17 @@ final readonly class Group
     }
 
     /**
+     * Whether one of these is this group: groups are recognised by their ids, 7 and "7" are the same one.
+     *
+     * @internal
+     *
+     * @param array<Group> $groups
+     */
+    public function isAmong(array $groups) : bool {
+        return array_any($groups, fn (Group $other) : bool => (string) $other->id === (string) $this->id);
+    }
+
+    /**
      * @internal
      *
      * @return array<string,mixed> the pairing and the rules are still objects, Rules turns them into plain data

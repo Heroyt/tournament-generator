@@ -137,17 +137,28 @@ final readonly class Departures
     public function standing(array $ids, int $round) : array {
         $standing = [];
         foreach ($ids as $id) {
-            foreach ($this->replacements as $one) {
-                if (Replacement::TakesOverResults === $one->results && $one->entrant === $id && !in_array($round, $one->finished, true)) {
-                    $id = $one->by;
-                }
-            }
+            $id = $this->takenOver($id, $round);
             if (!$this->hasLeftDuring($id, $round)) {
                 $standing[] = $id;
             }
         }
 
         return $standing;
+    }
+
+    /**
+     * @param int $round the index of the round
+     *
+     * @return int|string who has the results by now that the entrant had in the round
+     */
+    public function takenOver(int|string $id, int $round) : int|string {
+        foreach ($this->replacements as $one) {
+            if (Replacement::TakesOverResults === $one->results && $one->entrant === $id && !in_array($round, $one->finished, true)) {
+                $id = $one->by;
+            }
+        }
+
+        return $id;
     }
 
     /**

@@ -10,6 +10,7 @@ use TournamentGenerator\Exception\InvalidTableException;
 use TournamentGenerator\Group;
 use TournamentGenerator\Id;
 use TournamentGenerator\OrderByHand;
+use TournamentGenerator\PointsAdjustment;
 use TournamentGenerator\Ranking\GotFurther;
 use TournamentGenerator\Ranking\HowFar;
 use TournamentGenerator\Ranking\Ranker;
@@ -43,6 +44,8 @@ final readonly class TableBuilder
      * @return array<Table> by the id of the group, in the order of the given groups
      */
     public function ofGroups(array $groups, bool $byHand = true, bool $deciding = true) : array {
+        // A rule of the plan can hold another object of a group, as of the plan before it was changed
+        $groups = array_map(fn (Group $group) : Group => $this->state->plan->groups[$group->id], $groups);
         $played = [];
         foreach ($groups as $group) {
             $played[$group->id] = [];
@@ -92,6 +95,7 @@ final readonly class TableBuilder
                 $decidingGames,
                 marks: $marks,
                 behind: $behind,
+                adjusted: $this->adjusted([$group->id => $group]),
             );
             $tables[$group->id] = new Table($ranker->rows($group->rankingRules ?? $this->state->plan->rankingRules, $orders));
         }
@@ -245,9 +249,30 @@ final readonly class TableBuilder
             progress: $howFar,
             standings: $standings,
             marks: $this->marks($ids),
+            adjusted: $this->adjusted($groups),
         );
 
         return new Table($ranker->rows($rankingRules));
+    }
+
+    /**
+     * @param array<Group> $groups by id
+     *
+     * @return array<int,int> the points added or taken by hand in these groups, by the object of the entrant
+     */
+    private function adjusted(array $groups) : array {
+        $points = [];
+        foreach ($this->state->changes as $change) {
+            if (!$change instanceof PointsAdjustment || !isset($groups[$change->group])) {
+                continue;
+            }
+            // They go with the results to whoever takes those over
+            $id = $this->state->lineups->departures->takenOver($change->id(), $this->state->plan->roundOf($change->group));
+            $object = spl_object_id($this->state->plan->entrant($id));
+            $points[$object] = ($points[$object] ?? 0) + $change->points;
+        }
+
+        return $points;
     }
 
     /**

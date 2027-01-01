@@ -19,6 +19,7 @@ use TournamentGenerator\Id;
 use TournamentGenerator\LateEntrant;
 use TournamentGenerator\OpenSpot;
 use TournamentGenerator\OrderByHand;
+use TournamentGenerator\PointsAdjustment;
 use TournamentGenerator\Result;
 use TournamentGenerator\SpotChange;
 use TournamentGenerator\Tie;
@@ -212,7 +213,7 @@ final readonly class Corrections
             }
         }
 
-        $lost = $unfinished = $cancelled = $deciding = $added = $orders = $late = [];
+        $lost = $unfinished = $cancelled = $deciding = $added = $orders = $late = $adjustments = [];
         if (null !== $moved) {
             // Also hidden: a withdrawal made after a round was finished applies to it once it isn't anymore
             $stay = [];
@@ -259,6 +260,11 @@ final readonly class Corrections
                     $late[] = $change;
                 }
             }
+            foreach ($corrected->changes as $change) {
+                if ($change instanceof PointsAdjustment && !in_array($change, $moved->changes, true)) {
+                    $adjustments[] = $change;
+                }
+            }
             $orders = array_values(
                 array_filter(
                     $corrected->orders,
@@ -286,8 +292,9 @@ final readonly class Corrections
             $added,
             $orders,
             $late,
+            $adjustments,
             null !== $cannotMove || $regrouped
-            || [] !== [...$lost, ...$unfinished, ...$cancelled, ...$deciding, ...$added, ...$orders, ...$late],
+            || [] !== [...$lost, ...$unfinished, ...$cancelled, ...$deciding, ...$added, ...$orders, ...$late, ...$adjustments],
         );
     }
 

@@ -51,9 +51,11 @@ final readonly class SavedTournament
         $gameNumbers = [];
         foreach ($state->gameNumbers as $group => $last) {
             $gameNumbers[] = [
-                'group' => $state->plan->groups[$group]->id,
+                'group' => $state->removedGroups[$group] ?? $state->plan->groups[$group]->id,
                 'last'  => $last,
                 ...(isset($state->taken[$group]) ? ['taken' => $state->taken[$group]] : []),
+                // The plan doesn't have it anymore
+                ...(isset($state->removedGroups[$group]) ? ['removed' => true] : []),
             ];
         }
 
@@ -116,9 +118,9 @@ final readonly class SavedTournament
         $seed = $saved->int('seed');
         $plan = Plan::fromState($saved, $objects);
         // Late entrants, withdrawals and replacements change who has which spot, which everything else is checked against
-        [$plan, $lineupChanges] = SavedChanges::lineups($saved, $plan, $objects);
+        [$plan, $lineupChanges, $gone] = SavedChanges::lineups($saved, $plan, $objects);
         if ([] !== $objects) {
-            $substitutes = [];
+            $substitutes = $gone;
             foreach ($lineupChanges as $change) {
                 if ($change instanceof Replaced) {
                     $substitutes[] = $change->by;
@@ -141,9 +143,25 @@ final readonly class SavedTournament
         [$results, $absent] = self::results($saved, $plan, $lineups, $games, $finished);
         [$changes, $games] = SavedChanges::read($saved, $paths, $plan, $lineups, $finished, $games, $removed, $results, $lineupChanges);
         // Only now the games say whether they were added, which the numbers depend on
-        [$gameNumbers, $taken] = self::gameNumbers($saved, $plan, [...array_values($games), ...array_values($removed)], $finished);
+        [$gameNumbers, $taken, $removedGroups] = self::gameNumbers(
+            $saved,
+            $plan,
+            [...array_values($games), ...array_values($removed)],
+            $finished,
+        );
         self::refuseWrongRecords($saved, $entries, $finished, $plan, $games, $removed, $gameNumbers, $changes);
-        $state = new State($plan, $seed, array_values($games), $results, $finished, $changes, $gameNumbers, $taken, $absent);
+        $state = new State(
+            $plan,
+            $seed,
+            array_values($games),
+            $results,
+            $finished,
+            $changes,
+            $gameNumbers,
+            $taken,
+            $absent,
+            $removedGroups,
+        );
         self::refuseOpenInFinished($saved, $state);
 
         return $state;
@@ -194,7 +212,7 @@ final readonly class SavedTournament
         array $changes,
     ) : void {
         // A game that's remembered can have been one added by hand that was removed since
-        $wasThere = static function (string $id) use ($plan, $games, $removed, $gameNumbers) : bool {
+        $wasThere = static function (string $id) use ($games, $removed, $gameNumbers) : bool {
             if (isset($games[$id]) || isset($removed[$id])) {
                 return true;
             }
@@ -202,7 +220,8 @@ final readonly class SavedTournament
             $group = substr($id, 0, $dash);
             $number = substr($id, $dash + 1);
 
-            return isset($plan->groups[$group], $gameNumbers[$group])
+            // The plan can have lost the group since, its number is kept then
+            return isset($gameNumbers[$group])
                 && $number === (string) (int) $number
                 && (int) $number > 0
                 && (int) $number <= $gameNumbers[$group];
@@ -391,7 +410,8 @@ final readonly class SavedTournament
      * @param list<Game>               $games    the saved ones and those finishing removed
      * @param array<int,FinishedRound> $finished
      *
-     * @return array{array<int>,array<list<int>>} State::$gameNumbers and State::$taken
+     * @return array{array<int>,array<list<int>>,array<int|string>} State::$gameNumbers, State::$taken and
+     *                                                              State::$removedGroups
      */
     private static function gameNumbers(SavedState $saved, Plan $plan, array $games, array $finished) : array {
         $highest = $byHand = [];
@@ -401,19 +421,39 @@ final readonly class SavedTournament
                 $byHand[$game->group] = max($byHand[$game->group] ?? 1, $game->number());
             }
         }
-        $numbers = $taken = [];
+        $numbers = $taken = $removed = [];
         foreach ($saved->maps('gameNumbers') as $entry) {
             $id = $entry->id('group');
-            $group = $plan->groups[$id] ?? null;
-            // Not the text "7" for the group 7, or the id would come back with another type
-            if ($group?->id !== $id) {
-                throw $entry->invalid(sprintf('the plan has no group %s.', Id::shown($id)), 'group');
-            }
             if (isset($numbers[$id])) {
                 throw $entry->invalid(
                     sprintf('the state already has a number of group %s.', Id::shown($id)),
                     'group',
                 );
+            }
+            if ($entry->has('removed')) {
+                $entry->only('group', 'last', 'removed');
+                if (!$entry->bool('removed') || isset($plan->groups[$id])) {
+                    throw $entry->invalid(sprintf('the plan has the group %s.', Id::shown($id)), 'removed');
+                }
+                if (is_string($id) && 1 !== preg_match('//u', $id)) {
+                    throw $entry->invalid('an id has to be valid UTF-8 text.', 'group');
+                }
+                $last = $entry->int('last');
+                if ($last < 1 || $last > Limits::GAME_NUMBER) {
+                    throw $entry->invalid(
+                        sprintf('the last number of a game is from 1 to %d, not %d.', Limits::GAME_NUMBER, $last),
+                        'last',
+                    );
+                }
+                $numbers[$id] = $last;
+                $removed[$id] = $id;
+
+                continue;
+            }
+            $group = $plan->groups[$id] ?? null;
+            // Not the text "7" for the group 7, or the id would come back with another type
+            if ($group?->id !== $id) {
+                throw $entry->invalid(sprintf('the plan has no group %s.', Id::shown($id)), 'group');
             }
             // A group of a round that hasn't started has a number once a round before it was reopened
             $started = $plan->hasStarted($plan->roundOf($id), $finished);
@@ -459,7 +499,7 @@ final readonly class SavedTournament
             }
         }
 
-        return [$numbers, $taken];
+        return [$numbers, $taken, $removed];
     }
 
     /**

@@ -11,6 +11,7 @@ use TournamentGenerator\Game;
 use TournamentGenerator\LateEntrant;
 use TournamentGenerator\OpenSpot;
 use TournamentGenerator\OrderByHand;
+use TournamentGenerator\PointsAdjustment;
 
 /**
  * A round can't be reopened. The properties say why, those that don't apply are empty.
@@ -18,18 +19,19 @@ use TournamentGenerator\OrderByHand;
 final class CannotReopenRoundException extends RuntimeException implements TournamentException
 {
     /**
-     * @param list<Game<Entrant>>          $playedGames    the games with a result of rounds that couldn't start before
-     *                                                     the round was finished: remove these results first
-     * @param null|Category                $reopenFirst    the category whose last finished round has to be reopened
-     *                                                     first, because it couldn't start before this one was
-     *                                                     finished and is finished itself
-     * @param list<Game<Entrant|OpenSpot>> $cancelledGames the games of those rounds that were cancelled by hand
-     * @param list<Game<Entrant>>          $decidingGames  the deciding games that were added to those rounds
-     * @param list<OrderByHand>            $orders         the orders by hand of those rounds
-     * @param list<Game<Entrant>>          $addedGames     the games that were added to those rounds
-     * @param list<Game<Entrant|OpenSpot>> $movedGames     the games whose moves by hand, made since the round was
-     *                                                     finished, would be dropped
-     * @param list<LateEntrant>            $lateEntrants   who joined groups of those rounds late
+     * @param list<Game<Entrant>>             $playedGames    the games with a result of rounds that couldn't start before
+     *                                                        the round was finished: remove these results first
+     * @param null|Category                   $reopenFirst    the category whose last finished round has to be reopened
+     *                                                        first, because it couldn't start before this one was
+     *                                                        finished and is finished itself
+     * @param list<Game<Entrant|OpenSpot>>    $cancelledGames the games of those rounds that were cancelled by hand
+     * @param list<Game<Entrant>>             $decidingGames  the deciding games that were added to those rounds
+     * @param list<OrderByHand>               $orders         the orders by hand of those rounds
+     * @param list<Game<Entrant>>             $addedGames     the games that were added to those rounds
+     * @param list<Game<Entrant|OpenSpot>>    $movedGames     the games whose moves by hand, made since the round was
+     *                                                        finished, would be dropped
+     * @param list<LateEntrant>               $lateEntrants   who joined groups of those rounds late
+     * @param list<PointsAdjustment<Entrant>> $adjustments    points added or taken in groups of those rounds
      */
     public function __construct(
         string $message,
@@ -41,6 +43,7 @@ final class CannotReopenRoundException extends RuntimeException implements Tourn
         public readonly array $addedGames = [],
         public readonly array $movedGames = [],
         public readonly array $lateEntrants = [],
+        public readonly array $adjustments = [],
     ) {
         parent::__construct($message);
     }

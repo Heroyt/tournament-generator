@@ -56,16 +56,18 @@ final readonly class State
     private array $former;
 
     /**
-     * @param list<Game>               $games       in the order they should be played
-     * @param array<string,Result>     $results     by the id of the game, only of played games
-     * @param array<int,FinishedRound> $finished    by the index of the round, in the order they were finished
-     * @param list<Change>             $changes     what was done by hand and still applies, in the order of time
-     * @param array<int>               $gameNumbers the highest number a game added by hand ever had, by the id of the
-     *                                              group, only of groups that had one
-     * @param array<list<int>>         $taken       by the id of the group: numbers that no game of the pairing gets,
-     *                                              because games added by hand had them before a round was reopened; only of
-     *                                              open groups, see Tournament::reopenRound()
-     * @param array<string,list<int>>  $absent      by the id of a played game: the places in it of those who didn't play it
+     * @param list<Game>               $games         in the order they should be played
+     * @param array<string,Result>     $results       by the id of the game, only of played games
+     * @param array<int,FinishedRound> $finished      by the index of the round, in the order they were finished
+     * @param list<Change>             $changes       what was done by hand and still applies, in the order of time
+     * @param array<int>               $gameNumbers   the highest number a game added by hand ever had, by the id of the
+     *                                                group, only of groups that had one
+     * @param array<list<int>>         $taken         by the id of the group: numbers that no game of the pairing gets,
+     *                                                because games added by hand had them before a round was reopened; only of
+     *                                                open groups, see Tournament::reopenRound()
+     * @param array<string,list<int>>  $absent        by the id of a played game: the places in it of those who didn't play it
+     * @param array<int|string>        $removedGroups the ids of groups that the plan doesn't have anymore and that had
+     *                                                games, whose numbers aren't used again, by id
      */
     public function __construct(
         public Plan $plan,
@@ -77,6 +79,7 @@ final readonly class State
         public array $gameNumbers = [],
         public array $taken = [],
         public array $absent = [],
+        public array $removedGroups = [],
     ) {
         $this->current = $plan->currentRounds($finished);
         $this->lineups = new Lineups($plan, $finished, $changes);
@@ -97,6 +100,7 @@ final readonly class State
      * @param null|array<string,list<int>>  $absent
      * @param null|array<int,FinishedRound> $finished
      * @param null|array<list<int>>         $taken
+     * @param null|array<int|string>        $removedGroups
      */
     public function with(
         ?array $games = null,
@@ -107,6 +111,7 @@ final readonly class State
         ?Plan $plan = null,
         ?array $finished = null,
         ?array $taken = null,
+        ?array $removedGroups = null,
     ) : self {
         return new self(
             $plan ?? $this->plan,
@@ -118,6 +123,7 @@ final readonly class State
             $gameNumbers ?? $this->gameNumbers,
             $taken ?? $this->taken,
             $absent ?? $this->absent,
+            $removedGroups ?? $this->removedGroups,
         );
     }
 

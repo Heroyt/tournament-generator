@@ -78,6 +78,6 @@ final readonly class Rest implements ProgressionRule
      * @internal
      */
     public function takesFrom(Group $group) : bool {
-        return in_array($group, $this->from, true);
+        return $group->isAmong($this->from);
     }
 }

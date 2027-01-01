@@ -35,7 +35,7 @@ $tournament = $tournament->finishRound();
 
 Pairings, progression rules, ranking rules, conditions of groups and the order of games are all objects behind small interfaces. The application can write its own.
 
-A progression rule stands in the entrant list of the group that receives the entrants. It refers to its source as a group object, not as an id. So a group exists before another one can take entrants from it, and a circle is impossible.
+A progression rule stands in the entrant list of the group that receives the entrants. It refers to its source as a group object, not as an id. So a group exists before another one can take entrants from it, and a circle is impossible. The plan finds the source by its id, so a rule can hold another object of the group, as after the plan of a running tournament was changed.
 
 ```php
 interface ProgressionRule

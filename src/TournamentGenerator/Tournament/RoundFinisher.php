@@ -141,6 +141,7 @@ final readonly class RoundFinisher
             $this->state->gameNumbers,
             $this->state->taken,
             $this->state->absent,
+            $this->state->removedGroups,
         );
     }
 

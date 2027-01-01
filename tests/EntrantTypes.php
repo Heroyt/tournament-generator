@@ -109,6 +109,23 @@ final class EntrantTypes
     }
 
     /**
+     * A changed plan keeps the type of the tournament's entrants, new ones of another class are added to it.
+     *
+     * @param list<Team> $teams
+     */
+    public static function changedPlan(array $teams, Team $newcomer) : void {
+        $tournament = Tournament::start(new Plan(new Round(new Group('A', $teams, new RoundRobin()))));
+        $changed = $tournament->changePlan($tournament->plan->withGroup(new Group('A', [...$teams, $newcomer], new RoundRobin())));
+
+        assertType('TournamentGenerator\Tournament<TournamentGenerator\Tests\Team>', $changed);
+        assertType(
+            'TournamentGenerator\Tournament<TournamentGenerator\SimpleEntrant|TournamentGenerator\Tests\Team>',
+            $tournament->changePlan($tournament->plan->withGroup(new Group('A', ['x', 'y'], new RoundRobin()))),
+        );
+        assertType('TournamentGenerator\Plan<TournamentGenerator\Tests\Team>', $changed->plan);
+    }
+
+    /**
      * Only the games that may be in a later round can have open spots.
      *
      * @param list<Team> $teams

@@ -51,6 +51,9 @@ final readonly class Ranker
      *                                                            something about
      * @param array<int,true>                          $behind    those who have left and come after those they're level with, by the
      *                                                            object of the entrant
+     * @param array<int,int>                           $adjusted  points added or taken by hand, by the object of the
+     *                                                            entrant; they count in the table, not in the games among
+     *                                                            some of them
      */
     public function __construct(
         private array $groups,
@@ -65,6 +68,7 @@ final readonly class Ranker
         private array $standings = [],
         private array $marks = [],
         private array $behind = [],
+        private array $adjusted = [],
     ) {
         $spotOf = [];
         foreach ($entrants as $spot => $entrant) {
@@ -87,7 +91,15 @@ final readonly class Ranker
      * @return list<TableRow> best first, level entrants in the order of their seeding
      */
     public function rows(array $rules, array $orders = []) : array {
-        return $this->ranked($this->count($this->games), $rules, $orders);
+        $rows = $this->count($this->games);
+        if ([] !== $this->adjusted) {
+            $rows = array_map(
+                fn (TableRow $row) : TableRow => $row->adjusted($this->adjusted[spl_object_id($row->entrant)] ?? 0),
+                $rows,
+            );
+        }
+
+        return $this->ranked($rows, $rules, $orders);
     }
 
     /**

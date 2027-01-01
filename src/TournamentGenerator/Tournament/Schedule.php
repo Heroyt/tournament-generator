@@ -228,6 +228,40 @@ final readonly class Schedule
     }
 
     /**
+     * The games after the plan ahead was changed: those of the other groups keep their order, and the games of the
+     * groups that haven't started are ordered anew after them, by the plan's order. Then the moves by hand are repeated.
+     *
+     * @param array<int,FinishedRound> $done  the finished rounds
+     * @param list<Game>               $games those of started rounds, in their order
+     * @param array<list<Game>>        $ahead those of the other groups, by the id of their group
+     * @param list<MovedGame>          $moves the moves by hand, as they were made
+     *
+     * @return list<Game>
+     *
+     * @throws InvalidPlanException if a tournament can't have so many games
+     */
+    public function arrangedAhead(array $done, array $games, array $ahead, array $moves) : array {
+        $plan = $this->state->plan;
+        $depths = $plan->depths($done);
+        $sides = [];
+        foreach ($plan->rounds as $number => $round) {
+            foreach ($round->groups as $group) {
+                if (isset($ahead[$group->id])) {
+                    $side = $ahead[$group->id];
+                    usort($side, static fn (Game $a, Game $b) : int => $a->number() <=> $b->number());
+                    $sides[$depths[$number]][] = $side;
+                }
+            }
+        }
+        ksort($sides);
+        $blocks = array_values(array_map(static fn (array $groups) : array => [$groups, []], $sides));
+        array_push($games, ...self::arranged($plan, $blocks, [] === $games ? null : $games[count($games) - 1]));
+        Limits::refuseTooMany($games);
+
+        return $this->repeated($moves, $done, $games);
+    }
+
+    /**
      * The moves by hand made again, one after the other. One is left out if the moved game is played, cancelled or
      * behind a played one by now, or if the game it was put before is gone or over. A game never goes before the last
      * played one, which ordering anew keeps as it was, nor further than window() allows.

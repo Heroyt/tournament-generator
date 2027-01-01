@@ -118,7 +118,8 @@ final readonly class Selection
                 if (isset($sources[$source->id])) {
                     continue;
                 }
-                $sources[$source->id] = $source;
+                // The group of the plan, the rule can hold another object of it
+                $sources[$source->id] = $source = $plan->groups[$source->id];
                 foreach ($lineups->known($source->id) as $id) {
                     $idOf[spl_object_id($plan->entrant($id))] = $id;
                 }
@@ -306,7 +307,7 @@ final readonly class Selection
                 continue;
             }
             foreach ($rule->from as $other) {
-                if ($other === $source) {
+                if ($other->id === $source->id) {
                     continue;
                 }
                 $occupant = $this->extreme($other, $place, !$favoured, $extremes);
@@ -362,8 +363,8 @@ final readonly class Selection
         $at = [];
         foreach ($this->rules as $n => [, , $rule]) {
             if (
-                ($rule instanceof Best && $rule->from === $group && $place >= $rule->first - 1 && $place < $rule->first - 1 + $rule->count)
-                || ($rule instanceof BestAcross && $place === $rule->rank - 1 && in_array($group, $rule->from, true))
+                ($rule instanceof Best && $rule->from->id === $group->id && $place >= $rule->first - 1 && $place < $rule->first - 1 + $rule->count)
+                || ($rule instanceof BestAcross && $place === $rule->rank - 1 && $group->isAmong($rule->from))
             ) {
                 $at[] = $n;
             }
@@ -383,7 +384,7 @@ final readonly class Selection
         foreach ($this->rules as $n => [$group, , $rule]) {
             if (
                 $rule instanceof Rest
-                || !in_array($source, $rule->sources(), true)
+                || !$source->isAmong($rule->sources())
                 || ($rule instanceof BestAcross && $rule->rank - 1 !== $place)
             ) {
                 continue;

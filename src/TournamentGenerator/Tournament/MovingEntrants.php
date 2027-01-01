@@ -13,6 +13,8 @@ use TournamentGenerator\Group;
 use TournamentGenerator\LateEntrant;
 use TournamentGenerator\OpenSpot;
 use TournamentGenerator\OrderByHand;
+use TournamentGenerator\PlanChange;
+use TournamentGenerator\PointsAdjustment;
 
 /**
  * Lets the entrants move as the corrected table of a finished round says, through every round that couldn't start
@@ -203,7 +205,8 @@ final readonly class MovingEntrants
             $changes = array_map(
                 static fn (Change $change) : Change => $change instanceof Withdrawn
                     || $change instanceof Replaced
-                    || $change instanceof MovedGame ? $change->withoutRound($round) : $change,
+                    || $change instanceof MovedGame
+                    || $change instanceof PlanChange ? $change->withoutRound($round) : $change,
                 $changes,
             );
         }
@@ -579,6 +582,14 @@ final readonly class MovingEntrants
                     }
                     if ($change instanceof MovedGame || $change instanceof Corrected) {
                         return !isset($gone[$change->game]);
+                    }
+                    if ($change instanceof PointsAdjustment) {
+                        $round = $plan->roundOf($change->group);
+
+                        // Points stay with somebody who is still in the group, as long as its round has started
+                        return !isset($this->dependents[$round])
+                            || ($plan->hasStarted($round, $finished)
+                                && in_array($change->id(), $lineups->held($change->group), true));
                     }
                     if (!$change instanceof OrderByHand) {
                         return true;

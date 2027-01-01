@@ -381,14 +381,6 @@ final class ProgressionTest extends TestCase
             "Group 'F' takes entrants from group 'A', which the plan doesn't have.",
         ];
 
-        yield 'another group with the id of one in the plan' => [
-            static fn () : Plan => new Plan(
-                new Round(self::group('A', 'red', 'blue')),
-                new Round(self::group('F', new Best(2, from: $a))),
-            ),
-            "Group 'F' takes entrants from group 'A', but the plan has another group with this id.",
-        ];
-
         yield 'a source in the same round' => [
             static fn () : Plan => new Plan(new Round($a, self::group('F', new Best(2, from: $a), 'gray'))),
             "Group 'F' takes entrants from group 'A', which is not in an earlier round.",

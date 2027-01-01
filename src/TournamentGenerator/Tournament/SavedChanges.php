@@ -11,8 +11,11 @@ use TournamentGenerator\Game;
 use TournamentGenerator\Id;
 use TournamentGenerator\IdentifiedEntrant;
 use TournamentGenerator\LateEntrant;
+use TournamentGenerator\Limits;
 use TournamentGenerator\OrderByHand;
 use TournamentGenerator\Plan;
+use TournamentGenerator\PlanChange;
+use TournamentGenerator\PointsAdjustment;
 use TournamentGenerator\Progression\ProgressionRule;
 use TournamentGenerator\Replacement;
 use TournamentGenerator\Result;
@@ -28,12 +31,15 @@ use TournamentGenerator\Withdrawal;
 final readonly class SavedChanges
 {
     /**
-     * Late entrants, withdrawals and replacements are read before everything else that depends on who has which spot.
+     * Late entrants, withdrawals and replacements are read before everything else that depends on who has which spot,
+     * and with them who a change of the plan has left without one.
      *
      * @param array<Entrant> $objects the application's objects, by id
      *
-     * @return array{Plan,array<LateEntrant|Replaced|Withdrawn>} the plan with the late entrants and those who came in,
-     *                                                           and the changes by their place in the list
+     * @return array{Plan,array<LateEntrant|Replaced|Withdrawn>,list<int|string>} the plan with the late entrants, those
+     *                                                                            who came in and those without a spot,
+     *                                                                            the changes by their place in the list
+     *                                                                            and the ids of those without a spot
      */
     public static function lineups(SavedState $saved, Plan $plan, array $objects) : array {
         $changes = $late = [];
@@ -44,6 +50,27 @@ final readonly class SavedChanges
                 if (!$entry instanceof ProgressionRule) {
                     $known[] = $entry;
                 }
+            }
+        }
+        $gone = [];
+        foreach ($saved->maps('changes') as $entry) {
+            if (PlanChange::KIND !== $entry->string('change')) {
+                continue;
+            }
+            foreach ($entry->ids('gone') as $i => $id) {
+                if (in_array($id, $known, true)) {
+                    continue;
+                }
+                if (is_string($id) && 1 !== preg_match('//u', $id)) {
+                    throw $entry->invalid('an id has to be valid UTF-8 text.', "gone.{$i}");
+                }
+
+                try {
+                    $plan = $plan->withSubstitute(new IdentifiedEntrant($id, $objects[$id] ?? new SimpleEntrant($id)));
+                } catch (InvalidPlanException $e) {
+                    throw $entry->invalid($e->getMessage(), "gone.{$i}", $e);
+                }
+                $known[] = $gone[] = $id;
             }
         }
         foreach ($saved->maps('changes') as $place => $entry) {
@@ -118,7 +145,68 @@ final readonly class SavedChanges
             $changes[$place] = new LateEntrant($group, $plan->entrant($id), $id);
         }
 
-        return [$plan, $changes];
+        return [$plan, $changes, $gone];
+    }
+
+    /**
+     * @param array<int,mixed> $finished by the index of each finished round
+     */
+    private static function planChange(SavedState $entry, array $finished) : PlanChange {
+        $entry->only(
+            'change',
+            'added',
+            'changed',
+            'removed',
+            'rankingRules',
+            'gameOrder',
+            'parallelCategories',
+            'finished',
+            'gone',
+        );
+        $rounds = self::finishedList($entry);
+        foreach ($rounds as $i => $round) {
+            if (!isset($finished[$round])) {
+                throw $entry->invalid(sprintf('%d has to be a finished round.', $round), "finished.{$i}");
+            }
+        }
+
+        return new PlanChange(
+            $entry->ids('added'),
+            $entry->ids('changed'),
+            $entry->ids('removed'),
+            $entry->bool('rankingRules'),
+            $entry->bool('gameOrder'),
+            $entry->bool('parallelCategories'),
+            $rounds,
+            $entry->ids('gone'),
+        );
+    }
+
+    /**
+     * @param array<list<int|string>> $held     who has or had a spot of each group, by its id
+     * @param array<int,mixed>        $finished by the index of each finished round
+     */
+    private static function pointsAdjustment(SavedState $entry, Plan $plan, array $held, array $finished) : PointsAdjustment {
+        $entry->only('change', 'group', 'entrant', 'points', 'reason');
+        $group = $entry->startedGroup('group', $plan, $finished);
+        $id = $entry->id('entrant');
+        if (!in_array($id, $held[$group->id], true)) {
+            throw $entry->invalid(sprintf('group %s has no entrant %s.', Id::shown($group->id), Id::shown($id)), 'entrant');
+        }
+        $points = $entry->int('points');
+        if (0 === $points || $points > Limits::POINTS || $points < -Limits::POINTS) {
+            throw $entry->invalid(
+                sprintf('from 1 to %d points are added or taken, not %d.', Limits::POINTS, $points),
+                'points',
+            );
+        }
+        $reason = $entry->string('reason');
+        $problem = Reason::problem($reason, 'adding or taking points');
+        if (null !== $problem) {
+            throw $entry->invalid($problem, 'reason');
+        }
+
+        return new PointsAdjustment($group->id, $plan->entrant($id), $points, $reason, $id);
     }
 
     /**
@@ -242,6 +330,16 @@ final readonly class SavedChanges
                 case Withdrawn::KIND:
                 case Replaced::KIND:
                     $changes[] = $lineupChanges[$place];
+
+                    break;
+
+                case PlanChange::KIND:
+                    $changes[] = self::planChange($entry, $finished);
+
+                    break;
+
+                case PointsAdjustment::KIND:
+                    $changes[] = self::pointsAdjustment($entry, $plan, $held, $finished);
 
                     break;
 

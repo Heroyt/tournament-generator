@@ -15,6 +15,8 @@ use TournamentGenerator\Game;
 use TournamentGenerator\Id;
 use TournamentGenerator\LateEntrant;
 use TournamentGenerator\OrderByHand;
+use TournamentGenerator\PlanChange;
+use TournamentGenerator\PointsAdjustment;
 use TournamentGenerator\Progression\ProgressionRule;
 
 /**
@@ -43,7 +45,9 @@ final readonly class RoundReopener
             $dropped = array_values(
                 array_filter(
                     $byHand,
-                    static fn (Change $change) : bool => $change instanceof LateEntrant || $change instanceof OrderByHand,
+                    static fn (Change $change) : bool => $change instanceof LateEntrant
+                        || $change instanceof OrderByHand
+                        || $change instanceof PointsAdjustment,
                 )
             );
 
@@ -62,9 +66,9 @@ final readonly class RoundReopener
         $isLast = array_key_last($this->state->finished) === $round;
         $finished = $this->withoutRound($round);
         $changes = array_map(
-            static fn (Change $change) : Change => $change instanceof Withdrawn || $change instanceof Replaced
-                ? $change->withoutRound($round)
-                : $change,
+            static fn (Change $change) : Change => $change instanceof Withdrawn
+                || $change instanceof Replaced
+                || $change instanceof PlanChange ? $change->withoutRound($round) : $change,
             $this->state->changes,
         );
         $lineups = new Lineups($plan, $finished, $changes)->byGroup;
@@ -111,15 +115,20 @@ final readonly class RoundReopener
             $this->state->moves,
             static fn (MovedGame $move) : bool => in_array($round, $move->finished, true),
         );
+        // A changed plan stays, and the order from before doesn't know its games
+        $plannedSince = array_any(
+            $this->state->changes,
+            static fn (Change $change) : bool => $change instanceof PlanChange && in_array($round, $change->finished(), true),
+        );
 
         try {
             $games = new Schedule($this->state)->afterReopening(
                 // After another round was finished, the order from before this one doesn't fit anymore
-                $isLast && !$movedSince ? $done->order : null,
+                $isLast && !$movedSince && !$plannedSince ? $done->order : null,
                 $done->removed,
                 $finished,
                 $games,
-                $dropped || $movedSince,
+                $dropped || $movedSince || $plannedSince,
                 $moves,
             );
         } catch (InvalidPlanException $e) {
@@ -153,6 +162,7 @@ final readonly class RoundReopener
             $gameNumbers,
             $taken,
             $absent,
+            $this->state->removedGroups,
         );
     }
 
@@ -187,6 +197,14 @@ final readonly class RoundReopener
             array_filter(
                 $this->state->changes,
                 static function (Change $change) use ($dropped, &$known) : bool {
+                    // Points of a late entrant go with it
+                    if ($change instanceof PointsAdjustment && array_any(
+                        $dropped,
+                        static fn (Change $other) : bool => $other instanceof LateEntrant && $other->isOf($change->group, $change->id()),
+                    )) {
+                        return false;
+                    }
+
                     if ($change instanceof Replaced && in_array($change->entrant, $known, true)) {
                         $known[] = $change->by;
 
@@ -340,7 +358,9 @@ final readonly class RoundReopener
                     $change instanceof OrderByHand => isset(
                         $dependents[null === $change->group ? $change->round : $plan->roundOf($change->group)]
                     ),
-                    $change instanceof LateEntrant => isset($dependents[$plan->roundOf($change->group)]),
+                    $change instanceof LateEntrant, $change instanceof PointsAdjustment => isset($dependents[$plan->roundOf($change->group)]),
+                    // The changed plan stays
+                    $change instanceof PlanChange => false,
                     // One of a deciding game that finishing another round removed waits for that round's reopening
                     $change instanceof MovedGame => in_array($round, $change->finished, true)
                         && isset($there[$change->game])
@@ -357,7 +377,7 @@ final readonly class RoundReopener
      * @param non-empty-list<Change> $byHand
      */
     private function refusedToDrop(int $round, array $byHand) : CannotReopenRoundException {
-        $cancelled = $deciding = $added = $moved = $orders = $late = $named = [];
+        $cancelled = $deciding = $added = $moved = $orders = $late = $adjustments = $named = [];
         foreach ($byHand as $change) {
             if ($change instanceof Cancellation) {
                 $cancelled[] = $this->state->anyGame($change->game);
@@ -379,6 +399,14 @@ final readonly class RoundReopener
                     Id::shown($change->entrant->id()),
                     Id::shown($change->group),
                 );
+            } elseif ($change instanceof PointsAdjustment) {
+                $adjustments[] = $change;
+                $named[] = sprintf(
+                    '%d points of %s in group %s',
+                    $change->points,
+                    Id::shown($change->id()),
+                    Id::shown($change->group),
+                );
             } else {
                 assert($change instanceof OrderByHand);
                 $orders[] = $change;
@@ -394,8 +422,8 @@ final readonly class RoundReopener
             sprintf(
                 "%s can't be reopened without losing what was done by hand after it: %s. Drop it with "
                 . 'reopenRound(dropChanges: true). Before that, cancelled games can be brought back with restoreGame(), '
-                . 'deciding games removed with removeDecidingGame(), added games with removeGame() and late entrants with '
-                . 'removeLateEntrant().',
+                . 'deciding games removed with removeDecidingGame(), added games with removeGame(), late entrants with '
+                . 'removeLateEntrant() and added or taken points with removeAdjustment().',
                 ucfirst($this->state->plan->roundName($round)),
                 implode(', ', array_unique($named)),
             ),
@@ -405,6 +433,7 @@ final readonly class RoundReopener
             addedGames: $added,
             movedGames: array_values($moved),
             lateEntrants: $late,
+            adjustments: $adjustments,
         );
     }
 
@@ -447,7 +476,11 @@ final readonly class RoundReopener
         $gameNumbers = $this->state->gameNumbers;
         $taken = $this->state->taken;
         foreach ($gameNumbers as $group => $last) {
-            if (!isset($dependents[$plan->roundOf($group)]) || !$plan->progressions->isOpen($group)) {
+            if (
+                !isset($plan->groups[$group])
+                || !isset($dependents[$plan->roundOf($group)])
+                || !$plan->progressions->isOpen($group)
+            ) {
                 continue;
             }
             $paired = [0];

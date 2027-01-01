@@ -87,6 +87,15 @@ final readonly class OrderByHand implements Change
     /**
      * @internal
      *
+     * @return self the same order across groups, as its round is numbered in a changed plan
+     */
+    public function atRound(Plan $plan, int $round) : self {
+        return new self($this->group, array_map($plan->entrant(...), $this->ids), $this->reason, $this->ids, $round);
+    }
+
+    /**
+     * @internal
+     *
      * @param list<int|string> $ids
      *
      * @return self the order of these ones, as it applies after some have left

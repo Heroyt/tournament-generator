@@ -111,7 +111,10 @@ final readonly class Progressions
                 [$size, $waitsFor] = self::sizeOf($group, $counts, count($late[$group->id] ?? []));
                 if ([] !== $waitsFor) {
                     $sizes[$group->id] = null;
-                    $open[$group->id] = new OpenGroup($group, $waitsFor);
+                    $open[$group->id] = new OpenGroup(
+                        $group,
+                        array_map(fn (Group $source) : Group => $this->groups[$source->id], $waitsFor),
+                    );
 
                     continue;
                 }
@@ -128,14 +131,14 @@ final readonly class Progressions
                 if (!$rule instanceof Rest) {
                     $count = self::countOf($group, $rule, $sizes);
                     $counts[$group->id][$i] = $count;
-                    $openSpots[$group->id][$i] = null === $count ? [] : self::openSpots($group, $rule, $count);
+                    $openSpots[$group->id][$i] = null === $count ? [] : $this->openSpots($group, $rule, $count);
                 }
             }
             foreach ($rules[$number] as [$group, $i, $rule]) {
                 if ($rule instanceof Rest) {
                     $count = $this->restCount($group, $rule, $rules[$number], $counts, $openSpots, $sizes);
                     $counts[$group->id][$i] = $count;
-                    $openSpots[$group->id][$i] = null === $count ? [] : self::openSpots($group, $rule, $count);
+                    $openSpots[$group->id][$i] = null === $count ? [] : $this->openSpots($group, $rule, $count);
                 }
             }
         }
@@ -332,11 +335,11 @@ final readonly class Progressions
         $first = null;
         foreach ($rule->sources() as $source) {
             $problem = match (true) {
-                !isset($this->groups[$source->id])                        => 'which the plan doesn\'t have.',
-                $this->groups[$source->id] !== $source                    => 'but the plan has another group with this id. A rule needs the group object that is in the plan.',
+                // By its id: the rule can hold another object of the group, as of the plan before it was changed
+                !isset($this->groups[$source->id]) => 'which the plan doesn\'t have.',
                 $this->roundOf[$source->id] >= $this->roundOf[$group->id]
                     && $this->categoryOf[$this->roundOf[$source->id]] === $this->categoryOf[$this->roundOf[$group->id]] => 'which is not in an earlier round.',
-                default                                                                                               => null,
+                default => null,
             };
             if (null !== $problem) {
                 throw new InvalidPlanException(
@@ -522,7 +525,7 @@ final readonly class Progressions
                 }
             }
             foreach ($unranked as $m => [, $otherSources, $otherCount, $otherRank]) {
-                if ($m !== $n && array_all($otherSources, static fn (Group $source) : bool => in_array($source, $sources, true))) {
+                if ($m !== $n && array_all($otherSources, static fn (Group $source) : bool => $source->isAmong($sources))) {
                     $all += $otherCount;
                     $ofRank += $rank === $otherRank ? $otherCount : 0;
                 }
@@ -583,7 +586,7 @@ final readonly class Progressions
     private function isTakenOnlyBy(Group $source, int $round) : bool {
         return array_all(
             $this->rules[$this->roundOf[$source->id]],
-            fn (array $rule) : bool => $this->roundOf[$rule[0]->id] === $round || !in_array($source, $rule[2]->sources(), true),
+            fn (array $rule) : bool => $this->roundOf[$rule[0]->id] === $round || !$source->isAmong($rule[2]->sources()),
         );
     }
 
@@ -620,15 +623,15 @@ final readonly class Progressions
     }
 
     /**
-     * @return list<OpenSpot> one for everybody the rule moves
+     * @return list<OpenSpot> one for everybody the rule moves, from the groups of the plan
      */
-    private static function openSpots(Group $group, ProgressionRule $rule, int $count) : array {
+    private function openSpots(Group $group, ProgressionRule $rule, int $count) : array {
         $sources = $rule->sources();
         $spots = [];
         for ($number = 1; $number <= $count; ++$number) {
             $spot = $rule->openSpot($number);
             foreach ($spot->from as $from) {
-                if (!in_array($from, $sources, true)) {
+                if (!$from->isAmong($sources)) {
                     throw new InvalidPlanException(
                         sprintf(
                             'Group %s: a progression rule has an open spot from group %s, which is none of its sources.',
@@ -638,7 +641,7 @@ final readonly class Progressions
                     );
                 }
             }
-            $spots[] = $spot;
+            $spots[] = new OpenSpot(array_map(fn (Group $from) : Group => $this->groups[$from->id], $spot->from), $spot->rank);
         }
 
         return $spots;

@@ -18,6 +18,7 @@ use TournamentGenerator\Limits;
 use TournamentGenerator\OrderByHand;
 use TournamentGenerator\Pairing\JoinablePairing;
 use TournamentGenerator\Plan;
+use TournamentGenerator\PointsAdjustment;
 use TournamentGenerator\Progression\ProgressionRule;
 
 /**
@@ -195,6 +196,28 @@ final readonly class LineupChanges
             );
         }
 
+        $adjustments = array_values(
+            array_filter(
+                $this->state->changes,
+                static fn (Change $change) : bool => $change instanceof PointsAdjustment
+                    && $change->group === $group->id
+                    && $change->id() === $id,
+            )
+        );
+        if ([] !== $adjustments) {
+            throw new InvalidLineupChangeException(
+                sprintf(
+                    'Group %s: points were added or taken by hand for the entrant %s. Take them back with '
+                    . 'removeAdjustment() first.',
+                    $name,
+                    Id::shown($id),
+                ),
+                LineupRefusal::ChangedByHand,
+                $group->id,
+                [$id],
+            );
+        }
+
         try {
             $plan = $this->state->plan->withoutLateEntrant($group->id);
         } catch (InvalidPlanException $e) {
@@ -255,6 +278,7 @@ final readonly class LineupChanges
             $state->gameNumbers,
             $state->taken,
             $state->absent,
+            $state->removedGroups,
         );
         $schedule = new Schedule($next);
         $games = $state->games;

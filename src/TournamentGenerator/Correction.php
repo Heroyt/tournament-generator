@@ -46,6 +46,7 @@ final readonly class Correction
      * @param list<Game<TEntrant>>                                                $addedGames       games added by hand that would be removed
      * @param list<OrderByHand>                                                   $orders           orders by hand that would be dropped
      * @param list<LateEntrant>                                                   $lateEntrants     late entrants who would be removed
+     * @param list<PointsAdjustment<TEntrant>>                                    $adjustments      points added or taken by hand that would be dropped
      */
     public function __construct(
         private State $from,
@@ -66,6 +67,7 @@ final readonly class Correction
         public array $addedGames,
         public array $orders,
         public array $lateEntrants,
+        public array $adjustments,
         private bool $changesLaterRounds,
     ) {}
 

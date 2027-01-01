@@ -33,6 +33,9 @@ final readonly class TableRow
      * @param bool                                                 $withdrawn   whether the entrant has withdrawn
      * @param null|TEntrant                                        $replaces    for whom the entrant came in
      * @param null|TEntrant                                        $replacedBy  who came in for the entrant
+     * @param int                                                  $adjustment  points added by hand with
+     *                                                                          Tournament::adjustPoints(), taken ones
+     *                                                                          below zero; they're part of $points
      */
     public function __construct(
         public Entrant $entrant,
@@ -50,6 +53,7 @@ final readonly class TableRow
         public bool $withdrawn = false,
         public ?Entrant $replaces = null,
         public ?Entrant $replacedBy = null,
+        public int $adjustment = 0,
     ) {}
 
     /**
@@ -81,6 +85,33 @@ final readonly class TableRow
             $this->withdrawn,
             $this->replaces,
             $this->replacedBy,
+            $this->adjustment,
+        );
+    }
+
+    /**
+     * @internal
+     *
+     * @return self<TEntrant> the same with points added by hand
+     */
+    public function adjusted(int $points) : self {
+        return new self(
+            $this->entrant,
+            $this->rank,
+            $this->games,
+            $this->wins,
+            $this->seconds,
+            $this->thirds,
+            $this->draws,
+            $this->losses,
+            $this->points + $points,
+            $this->score,
+            $this->separatedBy,
+            $this->withoutPlay,
+            $this->withdrawn,
+            $this->replaces,
+            $this->replacedBy,
+            $this->adjustment + $points,
         );
     }
 }

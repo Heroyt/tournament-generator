@@ -13,7 +13,9 @@ use TournamentGenerator\Exception\InvalidCancellationException;
 use TournamentGenerator\Exception\InvalidCorrectionException;
 use TournamentGenerator\Exception\InvalidGameChangeException;
 use TournamentGenerator\Exception\InvalidLineupChangeException;
+use TournamentGenerator\Exception\InvalidPlanChangeException;
 use TournamentGenerator\Exception\InvalidPlanException;
+use TournamentGenerator\Exception\InvalidPointsAdjustmentException;
 use TournamentGenerator\Exception\InvalidResultException;
 use TournamentGenerator\Exception\InvalidStateException;
 use TournamentGenerator\Exception\InvalidTableException;
@@ -22,10 +24,13 @@ use TournamentGenerator\Exception\UnknownGameException;
 use TournamentGenerator\Exception\UnknownGroupException;
 use TournamentGenerator\Ranking\RankingRule;
 use TournamentGenerator\Tournament\Additions;
+use TournamentGenerator\Tournament\Adjustments;
 use TournamentGenerator\Tournament\Cancellations;
+use TournamentGenerator\Tournament\Change;
 use TournamentGenerator\Tournament\Corrections;
 use TournamentGenerator\Tournament\LineupChanges;
 use TournamentGenerator\Tournament\Moves;
+use TournamentGenerator\Tournament\PlanChanges;
 use TournamentGenerator\Tournament\Reselection;
 use TournamentGenerator\Tournament\Results;
 use TournamentGenerator\Tournament\RoundFinisher;
@@ -48,6 +53,7 @@ use TournamentGenerator\Tournament\Withdrawals;
  * played is cancelled, and a round can be stopped with games still open.
  * An entrant who arrives late joins a group of a current round and gets games there. One who goes home withdraws, and
  * another one can take over.
+ * What hasn't started yet can be changed with changePlan(), and points can be added or taken with adjustPoints().
  *
  * Categories are played one after the other too, unless the plan runs them in parallel. Then every category has a
  * current round of its own, and each round is finished by itself. A round starts when the round before it in its
@@ -62,12 +68,15 @@ use TournamentGenerator\Tournament\Withdrawals;
  */
 final readonly class Tournament
 {
+    /** @var Plan<TEntrant> */
     public Plan $plan;
 
     public int $seed;
 
     private function __construct(private State $state) {
-        $this->plan = $state->plan;
+        /** @var Plan<TEntrant> $plan the state doesn't know the class of the entrants */
+        $plan = $state->plan;
+        $this->plan = $plan;
         $this->seed = $state->seed;
     }
 
@@ -212,6 +221,7 @@ final readonly class Tournament
      * anew if the categories run in parallel or open groups lose their games.
      *
      * Withdrawals and replacements stay: whoever left is still gone, and where that emptied spots, they're open again.
+     * A changed plan stays too, see changePlan(): reopening doesn't go back to the plan from before.
      * Results of later rounds that a withdrawal has deleted since are only dropped with dropChanges. Reopening is
      * refused if a replacement made since would put somebody into the round twice.
      *
@@ -226,9 +236,9 @@ final readonly class Tournament
      *                                              have finished rounds
      * @param bool                     $dropChanges drops what was done by hand in the rounds that couldn't start before
      *                                              this one was finished: cancelled games, deciding games, added games,
-     *                                              orders by hand, late entrants with their games, and moves of their
-     *                                              games made since this one was finished. Without it, reopening is
-     *                                              refused while there's any
+     *                                              orders by hand, late entrants with their games, added or taken
+     *                                              points, and moves of their games made since this one was finished.
+     *                                              Without it, reopening is refused while there's any
      *
      * @return self<TEntrant> the tournament with the round reopened; this one stays as it is
      *
@@ -367,8 +377,8 @@ final readonly class Tournament
      *
      * @throws UnknownGroupException
      * @throws InvalidLineupChangeException if the group's round isn't being played, the entrant didn't join it late or
-     *                                      somebody joined after them, they have a result, or a game was added for
-     *                                      them by hand
+     *                                      somebody joined after them, they have a result, a game was added for
+     *                                      them by hand, or points were added or taken
      */
     #[NoDiscard]
     public function removeLateEntrant(Group|int|string $group, Entrant|int|string $entrant) : self {
@@ -520,6 +530,108 @@ final readonly class Tournament
         }
 
         return $ties;
+    }
+
+    /**
+     * Takes another plan for what hasn't started: groups, rules, entrants and settings can be changed, added and
+     * removed, and whole rounds and categories. Make the new plan from the one the tournament has, for example with one
+     * group changed:
+     *
+     *     $tournament = $tournament->changePlan(
+     *         $tournament->plan->withGroup(new Group('final', [new Best(2, from: $a)], new RoundRobin(2))),
+     *     );
+     *
+     * Everything that has started has to be the same in it: every group of a round that's being played or finished, with
+     * its entrants, rules and settings, at the same place. Groups are recognised by their ids, and rules find the groups
+     * they take from by their ids too. The plan is checked like a new one. Late entrants, withdrawals and replacements
+     * stay, and nobody who has left gets a new spot. A rule that's new takes from a finished round at once, by its
+     * tables; one that stays keeps whom it moved.
+     *
+     * Of the games, those of started rounds stay as they are. A game of a later group stays, with its id, as long as the
+     * group's pairing has one between the same spots: a spot is the same one if it's for the same entrant or the same
+     * rank of the same group, and otherwise if it's at the same place. The others are removed, and their ids are never
+     * used again, also if a group with the same id is removed and added again. The games of the later rounds are ordered
+     * anew if games come or go, all unplayed ones if the order of games or the parallel categories change; moves by hand
+     * are repeated, see moveGame(). A move of a removed game is a change by hand that's never dropped silently.
+     *
+     * Of the settings of the whole plan, the order of games can always change. Categories can start or stop running in
+     * parallel as long as every started round stays started. The ranking rules can't change anymore once a round is
+     * finished, as its tables and who moved on came from them.
+     *
+     * Entrants the tournament has keep their objects, also where the new plan names them by another one or by their
+     * ids; new entrants come with the objects of the new plan. To give all of them other objects, load the tournament
+     * with fromState().
+     *
+     * Reopening a round after that keeps the changed plan.
+     *
+     * @template TNew of Entrant|int|string
+     *
+     * @param Plan<TNew> $plan
+     * @param bool       $dropChanges drops the moves by hand of games that the new plan doesn't have
+     *
+     * @return self<TEntrant|(TNew is int|string ? SimpleEntrant : TNew)> the tournament with the plan, this one stays as
+     *                                                                    it is
+     *
+     * @throws InvalidPlanChangeException if the plan changes what has started or doesn't work for this tournament, or if
+     *                                    moves would be dropped
+     */
+    #[NoDiscard]
+    public function changePlan(Plan $plan, bool $dropChanges = false) : self {
+        return self::of(new PlanChanges($this->state)->change($plan, $dropChanges));
+    }
+
+    /**
+     * Adds points to an entrant in a group of a current round, or takes them with a number below zero, for example as a
+     * penalty. The table counts them in TableRow::$points and shows them in $adjustment; tables over several groups,
+     * progression rules and ties go by the points with them. They're no game: points per game divides them by the games
+     * like all points. A direct encounter and deciding games leave them out. Whoever takes over the results of an
+     * entrant with replace() gets them too.
+     *
+     * In a finished round the table has decided who moved on, so reopen it first. Reopening a round before the group's
+     * drops them like other changes by hand, see reopenRound().
+     *
+     * @param Entrant|int|string $entrant one in the table of the group
+     * @param int                $points  not zero
+     * @param string             $reason  why, not empty
+     *
+     * @return self<TEntrant> the tournament with the points, this one stays as it is
+     *
+     * @throws UnknownGroupException
+     * @throws InvalidPointsAdjustmentException
+     */
+    #[NoDiscard]
+    public function adjustPoints(Group|int|string $group, Entrant|int|string $entrant, int $points, string $reason) : self {
+        return self::of(new Adjustments($this->state)->add($group, $entrant, $points, $reason));
+    }
+
+    /**
+     * Takes back points added or taken with adjustPoints(), as if that had never happened.
+     *
+     * @param PointsAdjustment<Entrant> $adjustment one of changes()
+     *
+     * @return self<TEntrant> the tournament without it, this one stays as it is
+     *
+     * @throws InvalidPointsAdjustmentException if the group's round is finished or there's no such adjustment
+     */
+    #[NoDiscard]
+    public function removeAdjustment(PointsAdjustment $adjustment) : self {
+        return self::of(new Adjustments($this->state)->remove($adjustment));
+    }
+
+    /**
+     * @return list<PlanChange|PointsAdjustment<TEntrant>> the changes of the plan and the points added or taken, in the
+     *                                                     order of time
+     */
+    public function changes() : array {
+        /** @var list<PlanChange|PointsAdjustment<TEntrant>> $changes the state doesn't know the class of the entrants */
+        $changes = array_values(
+            array_filter(
+                $this->state->changes,
+                static fn (Change $change) : bool => $change instanceof PlanChange || $change instanceof PointsAdjustment,
+            )
+        );
+
+        return $changes;
     }
 
     /**
