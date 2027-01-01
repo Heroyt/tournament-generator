@@ -111,10 +111,26 @@ final readonly class Withdrawals
             );
         }
 
+        // A game that another withdrawal deleted since can have been played without them, which doesn't show while it is
+        // deleted. Its result can't come back with it, as they're there again
+        $results = $this->state->results;
+        $absent = $this->state->absent;
+        foreach ($this->state->games as $game) {
+            if (!$game->isDeleted() || !isset($absent[$game->id])) {
+                continue;
+            }
+            $players = $this->state->lineups->players($game, true);
+            if (array_any($absent[$game->id], static fn (int $seat) : bool => $players[$seat] === $id)) {
+                unset($results[$game->id], $absent[$game->id]);
+            }
+        }
+
         return $this->state->with(
+            results: $results,
             changes: array_values(
                 array_filter($this->state->changes, static fn (Entry $change) : bool => $change !== $withdrawal)
             ),
+            absent: $absent,
         );
     }
 
@@ -181,18 +197,29 @@ final readonly class Withdrawals
             $round = $plan->roundOf($group->id);
             foreach ($plan->rounds[$round]->groups as $other) {
                 if (in_array($id, $state->members($other->id), true)) {
+                    // Who the old one came in for is still in the table only for the games that stayed with them
+                    $kept = $departures->replacedBy($id) === $old ? $this->playedBy($other, $id) : [];
+
                     throw $this->refused(
                         sprintf(
                             "The entrant %s can't come in for %s: they already play in group %s of %s. An entrant plays "
-                            . 'in one group of a round.',
+                            . 'in one group of a round.%s',
                             Id::shown($id),
                             Id::shown($old),
                             Id::shown($other->id),
                             $plan->roundName($round),
+                            [] === $kept ? '' : sprintf(
+                                ' To take back a replacement made by mistake, remove the results of %s with '
+                                . 'removeResult(), replace %s by %s, and record them again.',
+                                Id::ofGames($kept),
+                                Id::shown($old),
+                                Id::shown($id),
+                            ),
                         ),
                         LineupRefusal::AlreadyInRound,
                         [$id],
                         $other->id,
+                        $kept,
                     );
                 }
             }
@@ -271,6 +298,22 @@ final readonly class Withdrawals
         return $state->with(
             changes: [...$changes, new ReplacementEntry($old, $id, $results, array_keys($state->finished), $kept)],
             plan: $plan,
+        );
+    }
+
+    /**
+     * @return list<Game> the games of the group with a result that the entrant played
+     */
+    private function playedBy(Group $group, int|string $entrant) : array {
+        $object = $this->state->plan->entrant($entrant);
+
+        return array_values(
+            array_filter(
+                $this->state->games($group),
+                fn (Game $game) : bool => isset($this->state->results[$game->id])
+                    && !$game->isDeleted()
+                    && in_array($object, $game->entrants, true),
+            )
         );
     }
 

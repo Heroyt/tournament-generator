@@ -15,6 +15,7 @@ use TournamentGenerator\Exception\InvalidPlanException;
 use TournamentGenerator\Game;
 use TournamentGenerator\Group;
 use TournamentGenerator\Id;
+use TournamentGenerator\LaterRounds;
 use TournamentGenerator\OpenSpot;
 use TournamentGenerator\OrderByHand;
 use TournamentGenerator\Plan;
@@ -63,7 +64,9 @@ final readonly class Corrections
         $moved = $tie = $cannotMove = null;
 
         try {
-            $moved = new MovingEntrants($corrected, $round)->moved();
+            $moved = $this->changesNothing($game, $round, $corrected, $settlements)
+                ? $corrected
+                : new MovingEntrants($corrected, $round)->moved();
         } catch (CannotFinishRoundException $e) {
             $tie = $e->tie;
             $cannotMove = null === $tie ? $e : null;
@@ -74,6 +77,25 @@ final readonly class Corrections
         }
 
         return $this->effect($game, $round, $result, $reason, $settlements, $corrected, $moved, $tie, $cannotMove);
+    }
+
+    /**
+     * Whether the correction says what the result says already. Then the later rounds stay as they are, also where that
+     * isn't what the table says by now, as after a change of the plan. Only a correction of the round that kept the
+     * later rounds can be made up for this way, by moving the entrants after all.
+     *
+     * @param list<mixed> $settlements
+     */
+    private function changesNothing(Game $game, int $round, State $corrected, array $settlements) : bool {
+        return [] === $settlements
+            && ($this->state->results[$game->id] ?? null)?->toState($game)
+                === ($corrected->results[$game->id] ?? null)?->toState($game)
+            && !array_any(
+                $this->state->changes,
+                fn (Entry $change) : bool => $change instanceof CorrectionEntry
+                    && LaterRounds::Keep === $change->laterRounds
+                    && $this->state->plan->roundOf($this->state->anyGameOrRemoved($change->game)->group) === $round,
+            );
     }
 
     /**

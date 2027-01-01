@@ -151,6 +151,29 @@ final readonly class State
     }
 
     /**
+     * @param array<Group> $sources those the rules of a finished round take from
+     * @param Lineups      $lineups who has each spot in them
+     *
+     * @return array<int,true> those in them who have left since the round was finished, see
+     *                         Departures::hasLeftSince(), by the object of the entrant
+     */
+    public function leftSince(int $round, array $sources, Lineups $lineups) : array {
+        $left = [];
+        if ($this->lineups->departures->isEmpty()) {
+            return $left;
+        }
+        foreach ($sources as $source) {
+            foreach ($lineups->known($source->id) as $id) {
+                if ($this->lineups->departures->hasLeftSince($id, $round)) {
+                    $left[spl_object_id($this->plan->entrant($id))] = true;
+                }
+            }
+        }
+
+        return $left;
+    }
+
+    /**
      * @param int $place its place among the changes, see Departures; as given out by this, it names who is there now
      *
      * @return null|OrderByHand the order as it applies by now: naming who has taken over the results of those it was set

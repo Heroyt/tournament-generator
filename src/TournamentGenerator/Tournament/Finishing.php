@@ -143,6 +143,16 @@ final readonly class Finishing
         );
         $standing = new Lineups($plan, $previous, $changes);
         $lineups = $standing->byGroup;
+        // A change of the plan since can have brought rules that passed over whoever had left by then, also if they have
+        // come back since
+        $planned = array_any(
+            $changes,
+            static fn (Entry $change) : bool => $change instanceof PlanChangeEntry && in_array($round, $change->finishedBefore(), true),
+        );
+        // Who has left since kept what they had moved into and got nothing else, so fewer can have moved, see
+        // Selection::keeping()
+        $departed = static fn (int|OpenSpot|string $id) : bool => !$id instanceof OpenSpot
+            && $standing->departures->hasLeftSince($id, $round);
         // Who had withdrawn when the round was finished
         $withdrawn = [];
         foreach ($standing->departures->withdrawals as $withdrawal) {
@@ -169,14 +179,15 @@ final readonly class Finishing
                 );
             }
             $allowed = [];
-            $short = false;
+            $short = $planned;
             foreach ($rule->sources() as $source) {
                 $sources[$source->id] = $source;
                 $allowed = array_merge($allowed, $lineups[$source->id]);
-                // Fewer can move if some of a source had left or a spot of it stayed empty
+                // Fewer can move if some of a source has left or a spot of it stayed empty
                 $short = $short || array_any(
                     $lineups[$source->id],
-                    static fn (mixed $id) : bool => $id instanceof OpenSpot || in_array($id, $withdrawn, true),
+                    static fn (mixed $id) : bool => $id instanceof OpenSpot || in_array($id, $withdrawn, true)
+                        || $departed($id),
                 );
                 if ($rule instanceof BestAcross) {
                     $compared[$source->id] = $source;
@@ -212,7 +223,15 @@ final readonly class Finishing
                     }
                 }
             }
-            if (count($left) !== count($moved[$n]) || !array_all($left, static fn (mixed $id) : bool => in_array($id, $moved[$n], true))) {
+            $all = [] === array_filter(
+                $left,
+                static fn (int|string $id) : bool => !in_array($id, $moved[$n], true) && !$departed($id),
+            );
+            if (
+                (!$all && !$planned)
+                || !array_all($moved[$n], static fn (mixed $id) : bool => in_array($id, $left, true))
+                || count(array_unique($moved[$n])) !== count($moved[$n])
+            ) {
                 throw $entries[$n]->invalid('the rest is everyone whom no other rule took.', 'entrants');
             }
         }

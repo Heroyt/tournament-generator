@@ -19,10 +19,12 @@ use TournamentGenerator\Limits;
 use TournamentGenerator\OpenSpot;
 use TournamentGenerator\Plan;
 use TournamentGenerator\PlanChange;
+use TournamentGenerator\Progression\BestAcross;
 use TournamentGenerator\Progression\ProgressionRule;
 use TournamentGenerator\Progression\Rest;
 use TournamentGenerator\Progression\Selection;
 use TournamentGenerator\Rules;
+use TournamentGenerator\Table;
 
 /**
  * Takes another plan for a running tournament: what has started stays as it is, and the rest is made anew where it
@@ -376,6 +378,14 @@ final readonly class PlanChanges
             }
 
             $standing = new Lineups($plan, $done, $changes);
+            // Who has left since the round was finished keeps the spots they moved into, but gets no new one
+            $left = $this->leftSince($was, $rules, $standing);
+            // Rules that were there move whom they moved, also where a correction kept them against the table
+            $decided = array_filter(
+                $kept,
+                static fn (int $n) : bool => !$rules[$n][2] instanceof Rest,
+                ARRAY_FILTER_USE_KEY,
+            );
 
             try {
                 $again = new Selection(
@@ -388,7 +398,8 @@ final readonly class PlanChanges
                     new Ties($state)->ordersAcross($was),
                     $done,
                     $state->leftDuring($was),
-                )->finish();
+                    $decided,
+                )->keeping(self::objects($plan, $left), $kept)->finish();
             } catch (CannotFinishRoundException $e) {
                 throw new InvalidPlanChangeException(
                     sprintf(
@@ -407,7 +418,6 @@ final readonly class PlanChanges
             $taken = [];
             foreach ($rules as $n => [, , $rule]) {
                 if (!$rule instanceof Rest) {
-                    $moved[$n] = $kept[$n] ?? $moved[$n];
                     array_push($taken, ...$moved[$n]);
                 }
             }
@@ -415,13 +425,15 @@ final readonly class PlanChanges
                 if (!$rule instanceof Rest) {
                     continue;
                 }
-                $moved[$n] = $this->rest($rule, $was, $standing, $moved[$n], $taken);
+                // Who was in the rest already stays in it
+                $gone = array_values(array_diff($left, $kept[$n] ?? []));
+                $moved[$n] = $this->rest($rule, $was, $standing, $moved[$n], [...$taken, ...$gone]);
                 // Only where the later rounds were kept against the table, the others can leave more or fewer than there
                 // are places
                 $count = $plan->progressions->count($group, $entry);
                 if (
                     null !== $count && count($moved[$n]) !== $count
-                    && (count($moved[$n]) > $count || !$this->isShort($rule, $was, $standing))
+                    && (count($moved[$n]) > $count || ([] === $gone && !$this->isShort($rule, $was, $standing)))
                 ) {
                     throw new InvalidPlanChangeException(
                         sprintf(
@@ -436,13 +448,88 @@ final readonly class PlanChanges
                     );
                 }
             }
-            $done[$round] = new Finishing($moved, $again->ties, $record->cancelled, $record->removed, $record->order);
+            $done[$round] = new Finishing(
+                $moved,
+                self::ties($record->ties, $again->ties, $rules),
+                $record->cancelled,
+                $record->removed,
+                $record->order,
+            );
         }
         if (!$plan->parallelCategories) {
             ksort($done);
         }
 
         return $done;
+    }
+
+    /**
+     * @param list<array{Group,int,ProgressionRule}> $rules   those of the round in the new plan
+     * @param Lineups                                $lineups who has each spot by the new plan
+     *
+     * @return list<int|string> those in the sources of the rules who have left since the round was finished, see
+     *                          Departures::hasLeftSince()
+     */
+    private function leftSince(int $was, array $rules, Lineups $lineups) : array {
+        $departures = $this->state->lineups->departures;
+        $left = [];
+        foreach ($rules as [, , $rule]) {
+            foreach ($rule->sources() as $source) {
+                foreach ($lineups->known($source->id) as $id) {
+                    if ($departures->hasLeftSince($id, $was)) {
+                        $left[$id] = $id;
+                    }
+                }
+            }
+        }
+
+        return array_values($left);
+    }
+
+    /**
+     * @param list<int|string> $ids
+     *
+     * @return array<int,true> by the object of the entrant
+     */
+    private static function objects(Plan $plan, array $ids) : array {
+        $objects = [];
+        foreach ($ids as $id) {
+            $objects[spl_object_id($plan->entrant($id))] = true;
+        }
+
+        return $objects;
+    }
+
+    /**
+     * The ties that the seeding decided: those of the rules that selected again, and of the others those decided before.
+     *
+     * @param list<array{null|int|string,list<int|string>}> $before
+     * @param list<array{null|int|string,list<int|string>}> $again
+     * @param list<array{Group,int,ProgressionRule}>        $rules  those of the round in the new plan
+     *
+     * @return list<array{null|int|string,list<int|string>}>
+     */
+    private static function ties(array $before, array $again, array $rules) : array {
+        // By the group of the tie, '' for across groups: whether a rule still moves anybody from there
+        $sources = [];
+        foreach ($rules as [, , $rule]) {
+            foreach ($rule->sources() as $source) {
+                $sources[serialize($source->id)] = true;
+            }
+            if ($rule instanceof BestAcross) {
+                $sources[serialize(null)] = true;
+            }
+        }
+        foreach ($before as [$group, $ids]) {
+            if (
+                isset($sources[serialize($group)])
+                && !array_any($again, static fn (array $tie) : bool => $tie[0] === $group && [] !== array_intersect($tie[1], $ids))
+            ) {
+                $again[] = [$group, $ids];
+            }
+        }
+
+        return $again;
     }
 
     /**
@@ -512,37 +599,58 @@ final readonly class PlanChanges
                 [$id],
             );
         }
-        // As when they join: a second place that a rule could give them would block finishing their group for good
+        // As when they join: a second place that a rule could give them would block finishing their group for good.
+        // Only what the change brings is refused, not what could already happen with the plan as it is
         $next = new State($plan, $this->state->seed, [], finished: $done, changes: $changes);
-        $changed = new LineupChanges($next);
         foreach ($changes as $change) {
             if (!$change instanceof LateEntrantEntry) {
                 continue;
             }
             $late = $change->late;
+            $place = self::secondPlace($next, $late);
+            if (null === $place) {
+                continue;
+            }
+            [$has, $into, $round] = $place;
+            $had = self::secondPlace($this->state, $late);
+            if (null !== $had && $had[0]->id === $has->id && $had[1]->id === $into->id) {
+                continue;
+            }
             // Who joined late can have been replaced since
             $id = $next->lineups->lateHolder($late);
-            $place = $changed->placeLater([$plan->groups[$late->group]], $id);
-            if (null !== $place) {
-                [$has, $into, $round] = $place;
 
-                throw new InvalidPlanChangeException(
-                    sprintf(
-                        'The late entrant %s of group %s would have a place in group %s in %s, and a rule of group %s '
-                        . 'could give them a second one there. Leave them out of group %s.',
-                        Id::shown($id),
-                        Id::shown($late->group),
-                        Id::shown($has->id),
-                        $plan->roundName($round),
-                        Id::shown($into->id),
-                        Id::shown($has->id),
-                    ),
-                    PlanChangeRefusal::EntrantTwice,
-                    [$late->group, $has->id],
-                    [$id],
-                );
-            }
+            throw new InvalidPlanChangeException(
+                sprintf(
+                    'The late entrant %s of group %s would have a place in group %s in %s, and a rule of group %s '
+                    . 'could give them a second one there. Make the plan so that only one of these groups can take them.',
+                    Id::shown($id),
+                    Id::shown($late->group),
+                    Id::shown($has->id),
+                    $plan->roundName($round),
+                    Id::shown($into->id),
+                ),
+                PlanChangeRefusal::EntrantTwice,
+                [$late->group, $has->id],
+                [$id],
+            );
         }
+    }
+
+    /**
+     * A second place that a rule could give somebody who joined late, from where they play now: a rule that has already
+     * given them their place has done so.
+     *
+     * @return null|array{Group,Group,int} see LineupChanges::placeLater()
+     */
+    private static function secondPlace(State $state, LateEntrant $late) : ?array {
+        $id = $state->lineups->lateHolder($late);
+        $playing = array_filter(
+            $state->plan->groups,
+            static fn (Group $group) : bool => !isset($state->finished[$state->plan->roundOf($group->id)])
+                && in_array($id, $state->lineups->known($group->id), true),
+        );
+
+        return new LineupChanges($state)->placeLater(array_values($playing), $id);
     }
 
     /**

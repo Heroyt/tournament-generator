@@ -69,21 +69,7 @@ final readonly class TableBuilder
                 ? array_values(array_filter($this->state->orders, static fn (OrderByHand $order) : bool => $order->group === $group->id))
                 : [];
             $ids = $this->state->members($group->id);
-            $round = $this->state->plan->roundOf($group->id);
-            $marks = $this->marks($ids);
-            $behind = [];
-            foreach ($ids as $id) {
-                if ($this->state->lineups->departures->hasWithdrawnDuring($id, $round)) {
-                    $behind[spl_object_id($this->state->plan->entrant($id))] = true;
-                }
-            }
-            // Who played from a spot that's somebody else's now has left the group, also after coming back elsewhere
-            foreach ($this->state->formerMembers($group->id) as [$id, $holder]) {
-                $object = spl_object_id($this->state->plan->entrant($id));
-                [$withdrawn, $replaces, $replacedBy] = $marks[$object] ?? [false, null, null];
-                $marks[$object] = [$withdrawn, $replaces, $replacedBy ?? $this->state->plan->entrant($holder)];
-                $behind[$object] = true;
-            }
+            [$marks, $behind] = $this->leavers([$group], $ids);
             $ranker = new Ranker(
                 [$group->id => $group],
                 $this->state->seed,
@@ -237,6 +223,7 @@ final readonly class TableBuilder
                 $games[] = $game;
             }
         }
+        [$marks, $behind] = $this->leavers($groups, $ids);
         $ranker = new Ranker(
             $groups,
             $this->state->seed,
@@ -247,11 +234,55 @@ final readonly class TableBuilder
             groupOf: array_column($known, 1),
             progress: $howFar,
             standings: $standings,
-            marks: $this->marks($ids),
+            marks: $marks,
+            behind: $behind,
             adjusted: $this->adjusted($groups),
         );
 
         return new Table($ranker->rows($rankingRules));
+    }
+
+    /**
+     * Who has left, as the tables of these groups show it. Somebody has left if they withdrew while the round of the
+     * last of these groups that they're in wasn't finished, or gave their spot in it to another one, also if they've
+     * come back for somebody else since.
+     *
+     * @param array<Group>     $groups in the order of the plan
+     * @param list<int|string> $ids    of those in them
+     *
+     * @return array{array<int,array{bool,?Entrant,?Entrant}>,array<int,true>} what the rows say, see marks(), and who
+     *                                                                         comes after those they're level with, both
+     *                                                                         by the object of the entrant
+     */
+    private function leavers(array $groups, array $ids) : array {
+        $marks = $this->marks($ids);
+        $departures = $this->state->lineups->departures;
+        if ($departures->isEmpty()) {
+            return [$marks, []];
+        }
+        $behind = $holders = [];
+        foreach ($groups as $group) {
+            $round = $this->state->plan->roundOf($group->id);
+            foreach ($this->state->lineups->known($group->id) as $id) {
+                $object = spl_object_id($this->state->plan->entrant($id));
+                unset($behind[$object], $holders[$object]);
+                if ($departures->hasWithdrawnDuring($id, $round)) {
+                    $behind[$object] = true;
+                }
+            }
+            // Who played from a spot that's somebody else's now has left the group
+            foreach ($this->state->formerMembers($group->id) as [$id, $holder]) {
+                $object = spl_object_id($this->state->plan->entrant($id));
+                $behind[$object] = true;
+                $holders[$object] = $holder;
+            }
+        }
+        foreach ($holders as $object => $holder) {
+            [$withdrawn, $replaces, $replacedBy] = $marks[$object] ?? [false, null, null];
+            $marks[$object] = [$withdrawn, $replaces, $replacedBy ?? $this->state->plan->entrant($holder)];
+        }
+
+        return [$marks, $behind];
     }
 
     /**

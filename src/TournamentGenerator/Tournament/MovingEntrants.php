@@ -316,19 +316,23 @@ final readonly class MovingEntrants
             [$to, $sameSize] = $this->places($games, $lineups, $group);
             $paired = [];
             foreach ($games as $game) {
-                $hand = $game->deciding || $game->added;
-                if ($hand && !$this->stays($game, $lineup)) {
-                    $adjusted[$game->id] = null;
-                    $lost[$game->id] = true;
+                // A game added by hand, or a deciding one, is of its entrants and goes where they are now. A game of the
+                // pairing is of its spots
+                if ($game->deciding || $game->added) {
+                    $spots = $this->followed($game, $lineups);
+                    if (null === $spots) {
+                        $adjusted[$game->id] = null;
+                        $lost[$game->id] = true;
 
-                    continue;
-                }
-                if (!$hand && !$sameSize) {
+                        continue;
+                    }
+                } elseif ($sameSize) {
+                    $spots = array_map(static fn (int $spot) : int => $to[$spot], $game->spots);
+                } else {
                     $paired[] = $game;
 
                     continue;
                 }
-                $spots = array_map(static fn (int $spot) : int => $to[$spot], $game->spots);
                 $next = $game->atSpots($spots)->withEntrants($plan->entrantsAt($lineup, $spots));
                 if ($this->players($state->lineups, $game) !== $this->players($lineups, $next, $game)) {
                     $next = $next->withCancelReason(null);
@@ -435,6 +439,31 @@ final readonly class MovingEntrants
             $game->spots,
             static fn (int $spot) : bool => $before[$spot] instanceof OpenSpot || in_array($before[$spot], $lineup, true),
         );
+    }
+
+    /**
+     * @return null|list<int> the spots that the entrants of the game, or those who have come in for them, have now, null
+     *                        if one of them isn't in the group anymore
+     */
+    private function followed(Game $game, Lineups $lineups) : ?array {
+        $lineup = $lineups->byGroup[$game->group];
+        $spots = [];
+        foreach ($game->spots as $spot) {
+            // Nobody adds a game with an open spot
+            $id = $this->state->lineups->byGroup[$game->group][$spot];
+            assert(!$id instanceof OpenSpot);
+            $now = array_search($id, $lineup, true);
+            if (false === $now) {
+                $by = $lineups->departures->replacedBy($id);
+                $now = null === $by ? false : array_search($by, $lineup, true);
+            }
+            if (false === $now) {
+                return null;
+            }
+            $spots[] = $now;
+        }
+
+        return $spots;
     }
 
     /**

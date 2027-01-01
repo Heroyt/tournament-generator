@@ -21,23 +21,36 @@ final readonly class Reselection
     /**
      * @param array<int,Finishing> $previous the rounds finished before the given one, by their index
      *
-     * @return Selection who moves after the round, by the rules and the tables as they are now; those who left since the
-     *                   round was finished count in it
+     * @return Selection who moves after the round, by the rules and the tables as they are now. Who has left since the
+     *                   round was finished keeps a spot that a rule has moved them into and still does, and gets no
+     *                   other one, see Selection::keeping()
      */
     public function selection(int $round, array $previous) : Selection {
-        $tables = new TableBuilder($this->state);
-
-        return new Selection(
-            $this->state->plan,
+        $state = $this->state;
+        $tables = new TableBuilder($state);
+        $selection = new Selection(
+            $state->plan,
             $round,
-            $this->state->lineups,
-            $this->state->changes,
+            $state->lineups,
+            $state->changes,
             static fn (array $groups, bool $byHand) : array => $tables->ofGroups($groups, $byHand),
             static fn (array $rows, array $orders) : array => $tables->across($round, $rows, $orders),
-            new Ties($this->state)->ordersAcross($round),
+            new Ties($state)->ordersAcross($round),
             $previous,
-            $this->state->leftDuring($round),
+            $state->leftDuring($round),
         );
+        $finished = $state->finished[$round] ?? null;
+        if (null === $finished) {
+            return $selection;
+        }
+        $sources = [];
+        foreach ($state->plan->progressions->rulesAfter($round) as [, , $rule]) {
+            foreach ($rule->sources() as $source) {
+                $sources[$source->id] = $source;
+            }
+        }
+
+        return $selection->keeping($state->leftSince($round, $sources, $state->lineups), $finished->moved);
     }
 
     /**

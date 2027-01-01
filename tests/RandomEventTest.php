@@ -8,7 +8,10 @@ use PHPUnit\Framework\TestCase;
 use Random\Engine\Xoshiro256StarStar;
 use Random\Randomizer;
 use Throwable;
+use TournamentGenerator\Absence;
 use TournamentGenerator\Category;
+use TournamentGenerator\CorrectedResult;
+use TournamentGenerator\Correction;
 use TournamentGenerator\Entrant;
 use TournamentGenerator\Exception\CannotFinishRoundException;
 use TournamentGenerator\Exception\InvalidPlanChangeException;
@@ -33,6 +36,7 @@ use TournamentGenerator\Progression\Rest;
 use TournamentGenerator\ProgressionSpot;
 use TournamentGenerator\Ranking\DrawingByLot;
 use TournamentGenerator\Ranking\TotalPoints;
+use TournamentGenerator\ReplacedEntrant;
 use TournamentGenerator\Replacement;
 use TournamentGenerator\Result;
 use TournamentGenerator\Round;
@@ -40,6 +44,7 @@ use TournamentGenerator\SingleResult;
 use TournamentGenerator\TableRow;
 use TournamentGenerator\Tournament;
 use TournamentGenerator\Withdrawal;
+use TournamentGenerator\WithdrawnEntrant;
 
 /**
  * Days on which anything happens in any order: every operation of a running tournament, over several groups and
@@ -140,8 +145,93 @@ final class RandomEventTest extends TestCase
         self::assertSame($saved, json_encode($loaded->toState(), JSON_THROW_ON_ERROR), 'The loaded state is another.');
         self::assertSame(self::look($tournament), self::look($loaded), 'The loaded tournament looks different.');
         self::assertNobodyTwice($loaded);
+        // Whatever has happened, the plan it has is one it can have
+        self::assertSame(
+            $saved,
+            json_encode($loaded->changePlan($loaded->plan)->toState(), JSON_THROW_ON_ERROR),
+            'The unchanged plan changes something.',
+        );
+
+        self::assertItsResultsSayNothingNew($loaded);
 
         return $loaded;
+    }
+
+    /**
+     * Correcting a game of a finished round to the result it has changes nothing. Where the round kept the later rounds,
+     * it offers to move the entrants after all, so those are left out.
+     */
+    private static function assertItsResultsSayNothingNew(Tournament $tournament) : void {
+        $finished = [];
+        foreach ($tournament->finishedRounds() as $round) {
+            $finished += array_flip(array_column($round->round->groups, 'id'));
+        }
+        $kept = [];
+        foreach ($tournament->changes() as $change) {
+            if ($change instanceof CorrectedResult && LaterRounds::Keep === $change->laterRounds) {
+                $kept[$tournament->plan->roundOf($change->game->group)] = true;
+            }
+        }
+        $games = array_values(
+            array_filter(
+                $tournament->playedGames(),
+                static fn (Game $game) : bool => isset($finished[$game->group])
+                    && !isset($kept[$tournament->plan->roundOf($game->group)])
+                    && Absence::DecidedWithoutPlay !== $game->absence,
+            )
+        );
+        if ([] === $games) {
+            return;
+        }
+        // Another one each time, without drawing from what makes the event
+        $game = $games[count($tournament->changes()) % count($games)];
+        $result = $tournament->result($game);
+        assert(null !== $result);
+        // The result places those too who have withdrawn and didn't play the game, who aren't recorded
+        $played = array_filter(
+            $result->results,
+            static fn (SingleResult $one) : bool => !in_array($one->entrant, $game->withdrawn, true),
+        );
+        $same = $tournament->correction($game, new Result(...$played));
+        self::assertEquals(
+            [[], [], false],
+            [$same->spotChanges, $same->lostResults, $same->needsChoice()],
+            "The result that game {$game->id} has changes something.",
+        );
+    }
+
+    /**
+     * A correction never gives a spot to somebody who has left. Only who has moved into a group before may stay in it,
+     * or take the place of who they came in for there once that round isn't finished anymore.
+     */
+    private static function assertNoSpotForWhoHasLeft(Tournament $tournament, Correction $correction) : void {
+        $left = $cameFor = [];
+        foreach ($tournament->changes() as $change) {
+            if ($change instanceof WithdrawnEntrant) {
+                $left[$change->entrant->id()] = true;
+            } elseif ($change instanceof ReplacedEntrant) {
+                $left[$change->entrant->id()] = true;
+                unset($left[$change->by->id()]);
+                $cameFor[$change->by->id()] = [$change->entrant->id(), ...$cameFor[$change->entrant->id()] ?? []];
+            }
+        }
+        // Where the entrants can't move, nothing is given: the list only says what the tables would
+        foreach (null === $correction->cannotMove ? $correction->spotChanges : [] as $change) {
+            if (null === $change->in || !isset($left[$change->in->id()])) {
+                continue;
+            }
+            self::assertNotSame(
+                [],
+                array_intersect(
+                    [$change->in->id(), ...$cameFor[$change->in->id()] ?? []],
+                    array_map(
+                        static fn (TableRow $row) : int|string => $row->entrant->id(),
+                        $tournament->table($change->group)->rows,
+                    ),
+                ),
+                "A spot of group {$change->group} is given to somebody who has left.",
+            );
+        }
     }
 
     /**
@@ -353,7 +443,7 @@ final class RandomEventTest extends TestCase
         $l = new Group('L', [new Rest($a, $b)], new RoundRobin());
         $p = new Group('P', [new Best(2, from: $a)], new RoundRobin());
         $q = new Group('Q', [new Best(2, from: $b), Best::rank(3, from: $a)], new RoundRobin());
-        $plan = match ($this->random->getInt(0, 7)) {
+        $plan = match ($this->random->getInt(0, 8)) {
             0 => new Plan(
                 new Round($a, $b),
                 new Round($f, $l),
@@ -376,6 +466,15 @@ final class RandomEventTest extends TestCase
                 new Category('p', new Round($a), new Round($p)),
                 new Category('q', new Round($b)),
                 new Category('r', new Round(new Group('R', [new Best(1, from: $a), new Best(1, from: $b), 'x1'], new RoundRobin()))),
+            ),
+            // The rest of a group that's played now, two rounds ahead of it
+            7 => new Plan(
+                new Round($a),
+                new Round(new Group('X', ['x1', 'x2'], new RoundRobin())),
+                new Round(
+                    new Group('C', [new Rest($a)], $this->pairing()),
+                    new Group('D', [Matching::all($a, Column::Points->atLeast(3)), 'x1'], new RoundRobin()),
+                ),
             ),
             default => new Plan(
                 new Category('p', new Round($a)),
@@ -566,6 +665,8 @@ final class RandomEventTest extends TestCase
         for ($i = 0; $i < 6 && null !== $correction->tie; ++$i) {
             $correction = $correction->settle($correction->tie->group, $correction->tie->entrants, 'Lot.');
         }
+
+        self::assertNoSpotForWhoHasLeft($tournament, $correction);
 
         return $tournament->correct($correction, $later);
     }

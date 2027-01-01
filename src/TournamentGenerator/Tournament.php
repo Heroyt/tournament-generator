@@ -448,7 +448,8 @@ final readonly class Tournament
 
     /**
      * Undoes a withdrawal: the entrant's games are open again, deleted ones are back with their results. It can be done
-     * as long as no round with the entrant was finished since and no game was played without it.
+     * as long as no round with the entrant was finished since and no game was played without it. A game that another
+     * withdrawal has deleted since, and that was played without this one, loses its result: it's open when it's back.
      *
      * @return self<TEntrant> the tournament with the entrant back, this one stays as it is
      *
@@ -469,6 +470,10 @@ final readonly class Tournament
      * already played stay with the old one, which stays in the table with them, and the new one gets the open ones.
      * Open games that a withdrawal decided or left unplayed are open again for the new one. Games that it deleted stay
      * deleted, and those played without the old one stay its own.
+     *
+     * Replacing the new one by the old one takes a replacement back. One with StartsAtZero that was made by mistake is
+     * taken back once the games that stayed with the old one have no result: remove their results with removeResult(),
+     * replace back, and record them again.
      *
      * @template TNew of Entrant|int|string
      *
@@ -955,6 +960,11 @@ final readonly class Tournament
      * or gets a new one to play, isn't finished anymore, as after reopenRound(), and the rounds that couldn't start
      * before it are open again with all their results gone. Withdrawals and replacements stay.
      *
+     * A correction never gives a spot to somebody who has left: the next in the table takes it. Who has moved on by a
+     * rule before they left stays, as long as the table still says so. Somebody who has come in for another one and took
+     * over their results takes their place. Giving a game the result it has changes nothing, unless a correction of its
+     * round kept the later rounds: then it offers to move the entrants after all.
+     *
      * @param Game|string $game   the game of a finished round, or its id
      * @param null|Result $result what it should have been, null if the game wasn't played
      * @param null|string $reason why the game wasn't played, only without a result
@@ -972,7 +982,8 @@ final readonly class Tournament
 
     /**
      * Applies a correction made by correction() of this tournament. Afterwards, with the entrants moved, later rounds are
-     * as if the corrected result had been recorded from the start, as far as the same games were played. With the later
+     * as if the corrected result had been recorded from the start, as far as the same games were played. Except for who
+     * has left since their round was finished: see correction(). With the later
      * rounds kept, only the table of the finished round is corrected, and differencesFromTables() says where entrants
      * differ from it. Rankings by how far entrants got still go by what was played.
      *

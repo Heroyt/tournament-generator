@@ -439,12 +439,12 @@ final class CorrectionTest extends TestCase
 
         $correction = $tournament->correction(self::gameOf($tournament, 'A', 'red', 'blue'), self::winner('blue', 'red'));
 
-        self::assertSame(['F.0 blue for red', 'T.0 red for blue'], self::spots($correction));
+        // Blue won the group after all, but has left since and moves nowhere new: the final stays. It isn't second
+        // anymore either, so the next one takes the place it had
+        self::assertSame(['T.0 green for blue'], self::spots($correction));
         $moved = self::reload($tournament->correct($correction, LaterRounds::MoveEntrants));
-        // Blue has withdrawn since, so the other one wins the final without playing it
-        self::assertSame(['blue', 'sub'], self::entrants($moved, 'F-1'));
-        self::assertSame(1, $moved->result('F-1')?->position('sub'));
-        self::assertSame(['red', 'pink'], self::entrants($moved, 'T-1'));
+        self::assertSame(['red', 'sub'], self::entrants($moved, 'F-1'));
+        self::assertSame(['green', 'pink'], self::entrants($moved, 'T-1'));
     }
 
     public function testWhereTheEntrantsCantMoveTheLaterRoundsCanOnlyBeKept() : void {

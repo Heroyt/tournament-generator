@@ -39,7 +39,7 @@ Check these if your application was written for alpha 1.
 
 - `cancelGame($game, reason: …)` cancels a game of a current round: it takes no result and counts for nobody, and `restoreGame()` brings it back until the round is finished. `cancelledGames()` lists them.
 - `finishRound(cancelOpenGames: …)` stops a round early: its open games are cancelled and the round is finished in one step. A tie that decides who moves on is never skipped.
-- `addGame('A', ['red', 'blue'])` adds a game that counts in the table, also with another number of entrants if the group's points allow it. `removeGame()` takes it back while it has no result.
+- `addGame('A', ['red', 'blue'])` adds a game that counts in the table, also with another number of entrants if the group's points allow it. `removeGame()` takes it back while it has no result. Games added by hand, deciding ones too, stay with their entrants when a correction changes places, and are otherwise dropped and listed with what the correction does.
 - `moveGame($game, before: $other)` moves a game that hasn't been played, and the move is kept when games are ordered anew. `movedGamesNotCounting()` lists those that can't be kept.
 - `adjustPoints('A', $team, -3, reason: …)` adds or takes points in a group, `removeAdjustment()` takes that back. Tables count them and show them in `TableRow::$adjustment`.
 - `playingFewer()` and `playingMore()` say who has fewer or more games than everyone was to play.
@@ -48,7 +48,7 @@ Check these if your application was written for alpha 1.
 
 - `addLateEntrant('A', $team)` lets an entrant join a group of a current round: it gets its games, and those that exist keep their ids, results and order. `removeLateEntrant()` undoes it while it has no result. A pairing of your own has to implement `Pairing\JoinablePairing` for this.
 - `withdraw($team)` takes an entrant out of the whole tournament. Open games are lost, unplayed or all of its games deleted, as you choose with `Withdrawal`. It can't move on, the next in the table does. `restoreEntrant()` undoes it as long as no game was played without it. In tables it comes after those it's level with. Progression rules, also your own, get the tables without those who left, so a group of a later round can have fewer entrants or no games.
-- `replace($old, $new)` lets another one take over every spot, with the results or starting at zero (`Replacement`).
+- `replace($old, $new)` lets another one take over every spot, with the results or starting at zero (`Replacement`). Replacing the new one by the old one takes it back. One that starts at zero and was made by mistake is taken back after removing, with `removeResult()`, the results of the games that stayed with the old one, and recording them again.
 - Tables say who has withdrawn and who came in for whom, games who doesn't play them (`Game::$absence`, `Game::$withdrawn`).
 
 **A result or a round was wrong**

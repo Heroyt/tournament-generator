@@ -145,6 +145,38 @@ final readonly class Lineups
     }
 
     /**
+     * A replacement that applies to a round again, as once it isn't finished anymore, can give who played a game the
+     * results of another one who did.
+     *
+     * @param list<Game>          $games
+     * @param array<string,mixed> $results by the id of the game
+     *
+     * @return null|array{Game,int|string} the first of the games that somebody would have played twice, and who
+     */
+    public function playedTwice(array $games, array $results) : ?array {
+        if ([] === $this->departures->replacements) {
+            return null;
+        }
+        foreach ($games as $game) {
+            if (!isset($results[$game->id])) {
+                continue;
+            }
+            $seen = [];
+            foreach ($this->players($game, true) as $id) {
+                if ($id instanceof OpenSpot) {
+                    continue;
+                }
+                if (isset($seen[$id])) {
+                    return [$game, $id];
+                }
+                $seen[$id] = true;
+            }
+        }
+
+        return null;
+    }
+
+    /**
      * @param bool $played whether the game has a result, which can keep it with an entrant who was replaced
      *
      * @return list<int|OpenSpot|string> who plays in the game

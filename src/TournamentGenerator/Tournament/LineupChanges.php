@@ -519,8 +519,8 @@ final readonly class LineupChanges
      */
     public function placeLater(array $from, int|string $entrant) : ?array {
         $plan = $this->state->plan;
-        // The groups that somebody from these ones can get to
-        $reached = [];
+        // The groups that somebody from these ones can get to, and those among them that a rule takes somebody into
+        $reached = $led = [];
         foreach ($from as $group) {
             $reached[$group->id] = true;
         }
@@ -531,7 +531,7 @@ final readonly class LineupChanges
                         $entry instanceof ProgressionRule
                         && array_any($entry->sources(), static fn (Group $source) : bool => isset($reached[$source->id]))
                     ) {
-                        $reached[$other->id] = true;
+                        $reached[$other->id] = $led[$other->id] = true;
                     }
                 }
             }
@@ -544,7 +544,7 @@ final readonly class LineupChanges
                 $round->groups,
                 fn (Group $other) : bool => in_array($entrant, $this->state->lineups->known($other->id), true),
             );
-            $into = array_find($round->groups, static fn (Group $other) : bool => isset($reached[$other->id]));
+            $into = array_find($round->groups, static fn (Group $other) : bool => isset($led[$other->id]));
             if (null !== $has && null !== $into) {
                 return [$has, $into, $number];
             }

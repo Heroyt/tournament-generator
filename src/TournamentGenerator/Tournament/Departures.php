@@ -86,6 +86,25 @@ final readonly class Departures
     }
 
     /**
+     * Whether the entrant has left since the round was finished, so that it can't move them anymore: they have
+     * withdrawn, or somebody has come in for them who doesn't take over what they did. Somebody who takes over their
+     * results takes their place, as long as they haven't left either.
+     *
+     * @param int $round the index of the finished round
+     */
+    public function hasLeftSince(int|string $id, int $round) : bool {
+        // Of no round in particular: the replacements made since the round was finished
+        foreach ($this->succession($id, -1, -1, $round) as $one) {
+            if (Replacement::StartsAtZero === $one->results) {
+                return true;
+            }
+            $id = $one->by;
+        }
+
+        return null !== $this->withdrawalOf($id);
+    }
+
+    /**
      * @return null|int|string the id among those who have left that reads like the given one, as 7 and "7" are the same
      */
     public function find(int|string $given) : int|string|null {

@@ -64,7 +64,28 @@ final readonly class RoundReopener
         $isLast = array_key_last($this->state->finished) === $round;
         $finished = $this->withoutRound($round);
         $changes = State::withoutRounds($this->state->changes, $round);
-        $lineups = new Lineups($plan, $finished, $changes)->byGroup;
+        $standing = new Lineups($plan, $finished, $changes);
+        $lineups = $standing->byGroup;
+        $played = array_values(
+            array_filter($this->state->games, static fn (Game $game) : bool => $plan->roundOf($game->group) === $round)
+        );
+        $both = $standing->playedTwice($played, $this->state->results);
+        if (null !== $both) {
+            [$game, $id] = $both;
+
+            throw new CannotReopenRoundException(
+                sprintf(
+                    "%s can't be reopened: a replacement made since gives %s, who played game %s, the results of "
+                    . 'another one who did. Take that replacement back with replace() first.',
+                    ucfirst($plan->roundName($round)),
+                    Id::shown($id),
+                    Id::shown($game->id),
+                ),
+                ReopenRefusal::EntrantTwice,
+                groups: [$game->group],
+                entrants: [$id],
+            );
+        }
         // Who came in for others after playing in the round themselves would take their spots there too
         $twice = Finishing::duplicate($lineups, $plan);
         if (null !== $twice) {
@@ -178,32 +199,46 @@ final readonly class RoundReopener
                 $plan = $plan->withoutLateEntrant($change->late->group);
             }
         }
-        // A late entrant who is gone can't have withdrawn or been replaced either
-        $known = [];
+        // Who stays: whom the plan names, late entrants included, and whoever came in for one of them
+        $staying = [];
         foreach ($this->state->plan->groups as $group) {
             foreach ($plan->lateEntrants($group->id) as $late) {
-                $known[] = $late->id();
+                $staying[] = $late->id();
             }
             foreach ($group->entries as $entry) {
                 if (!$entry instanceof ProgressionRule) {
-                    $known[] = $entry;
+                    $staying[] = $entry;
                 }
+            }
+        }
+        foreach ($this->state->changes as $change) {
+            if ($change instanceof ReplacementEntry && in_array($change->entrant, $staying, true)) {
+                $staying[] = $change->by;
+            }
+        }
+        // A late entrant who is gone can't have withdrawn or been replaced either. Who else isn't staying, as a changed
+        // plan doesn't name them anymore, keeps what is recorded about them
+        $gone = [];
+        foreach ($dropped as $change) {
+            if ($change instanceof LateEntrantEntry && !in_array($change->late->id(), $staying, true)) {
+                $gone[] = $change->late->id();
             }
         }
         $kept = array_values(
             array_filter(
                 $this->state->changes,
-                static function (Entry $change) use ($dropped, &$known) : bool {
-                    if ($change instanceof ReplacementEntry && in_array($change->entrant, $known, true)) {
-                        $known[] = $change->by;
+                static function (Entry $change) use ($dropped, $staying, &$gone) : bool {
+                    if ($change instanceof ReplacementEntry && in_array($change->entrant, $gone, true)) {
+                        if (!in_array($change->by, $staying, true)) {
+                            $gone[] = $change->by;
+                        }
 
-                        return true;
+                        return false;
                     }
 
                     return match (true) {
-                        $change instanceof ReplacementEntry => false,
-                        $change instanceof WithdrawalEntry  => in_array($change->entrant, $known, true),
-                        default                             => !in_array($change, $dropped, true),
+                        $change instanceof WithdrawalEntry => !in_array($change->entrant, $gone, true),
+                        default                            => !in_array($change, $dropped, true),
                     };
                 },
             )

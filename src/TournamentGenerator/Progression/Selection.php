@@ -58,6 +58,9 @@ final readonly class Selection
     /** @var list<array{Group,int,ProgressionRule}> */
     private array $rules;
 
+    /** @var array<int,array{Group,int,ProgressionRule}> those that select, by the same numbers */
+    private array $selecting;
+
     /** @var array<int,Finishing> */
     private array $previous;
 
@@ -99,6 +102,8 @@ final readonly class Selection
      * @param array<int,Finishing>                                     $previous the rounds finished before, by their index
      * @param null|array<int,true>                                     $gone     who left during the round, by the object of
      *                                                                           the entrant; without it everyone who has left
+     * @param array<int,list<int|string>>                              $decided  whom rules move without selecting, by their
+     *                                                                           place among the rules of the round
      */
     public function __construct(
         private Plan $plan,
@@ -110,9 +115,11 @@ final readonly class Selection
         array $orders,
         array $previous,
         private ?array $gone = null,
+        private array $decided = [],
     ) {
         $this->previous = $previous;
         $this->rules = $plan->progressions->rulesAfter($round);
+        $this->selecting = array_diff_key($this->rules, $decided);
         $sources = $idOf = [];
         foreach ($this->rules as [, , $rule]) {
             foreach ($rule->sources() as $source) {
@@ -141,6 +148,128 @@ final readonly class Selection
             }
         }
         $this->inOrders = $inOrders;
+    }
+
+    /**
+     * Who moves after a finished round, some of whose entrants have left since. Those have finished the round, so they
+     * stay where they are in its tables, and a spot is never given to one of them: a rule that would give them one takes
+     * the next in the table instead. Only who already holds a spot by a rule keeps it, as long as the table still says
+     * so, because they moved on before they left.
+     *
+     * @param array<int,true>             $left  who has left since, by the object of the entrant
+     * @param array<int,list<int|string>> $holds whom each rule has moved, by its place among the rules of the round
+     *
+     * @return self this one, whose tables and decided rules say who moves if they hadn't left, or one that takes that
+     *              into account
+     */
+    public function keeping(array $left, array $holds) : self {
+        $picks = [] === $left ? null : $this->selected();
+        if (!is_array($picks)) {
+            return $this;
+        }
+        // Every selection tried takes from the same tables, which are made once
+        $made = [];
+        $byHand = function (array $groups, bool $hand) use (&$made) : array {
+            return $made[(int) $hand] ??= ($this->byHand)($this->sources, $hand);
+        };
+        $held = array_map($this->objects(...), $holds);
+        $full = array_map($this->objects(...), $picks);
+        $gone = $this->gone ?? [];
+
+        // The rules that can't take whom the tables say with everybody in them, and who is out of the tables for them
+        $out = $gone;
+        $shifted = [];
+        do {
+            $selection = $this->with($byHand, $out, $this->decided);
+            $current = $selection->selected();
+            if (!is_array($current)) {
+                return $selection;
+            }
+            $current = array_map($this->objects(...), $current);
+            $before = [count($out), count($shifted)];
+            $taken = [];
+            foreach (array_keys($shifted) as $n) {
+                $taken += array_diff_key($current[$n], $full[$n]);
+            }
+            foreach (array_keys(array_diff_key($full, $this->decided)) as $n) {
+                // Who the rule would be given although they've left
+                $departed = array_diff_key(array_intersect_key($full[$n], $left), $held[$n] ?? []);
+                if (isset($shifted[$n]) || [] !== $departed || [] !== array_intersect_key($full[$n], $taken)) {
+                    $shifted[$n] = true;
+                    $out += $departed + array_diff_key(array_intersect_key($current[$n], $left), $held[$n] ?? []);
+                }
+            }
+        } while ($before !== [count($out), count($shifted)]);
+
+        // Who holds nothing is left out where that changes nobody's spot, so that no tie with them has to be settled
+        $holding = [] === $held ? [] : array_replace([], ...array_values($held));
+        foreach (array_keys(array_diff_key($left, $holding, $out)) as $one) {
+            $without = $this->with($byHand, $out + [$one => true], $this->decided)->selected();
+            if (is_array($without) && array_map($this->objects(...), $without) === $current) {
+                $out[$one] = true;
+            }
+        }
+
+        $decided = $this->decided;
+        foreach ($this->rules as $n => [, , $rule]) {
+            if (isset($decided[$n]) || $full[$n] === $current[$n]) {
+                continue;
+            }
+            // The other rules stay with what the tables say with everybody in them, also where leaving some out moves
+            // places
+            $rest = $rule instanceof Rest;
+            if (!$rest && !isset($shifted[$n])) {
+                $decided[$n] = $picks[$n];
+
+                continue;
+            }
+            // Who the table still gives the rule keeps it, also if they're out of the tables because of another one
+            $stays = array_intersect_key($full[$n], $left, $held[$n] ?? []);
+            if ([] === array_diff_key($stays, $current[$n])) {
+                continue;
+            }
+            $keep = $stays + $current[$n];
+            if (!$rest) {
+                $keep = array_slice($keep, 0, max(count($stays), count($current[$n])), true);
+            }
+            $decided[$n] = array_map(fn (int $object) : int|string => $this->idOf[$object], array_keys($keep));
+        }
+
+        return $this->with($byHand, $out, $decided);
+    }
+
+    /**
+     * @param Closure(array<Group>,bool):array<Table> $byHand
+     * @param array<int,true>                         $gone
+     * @param array<int,list<int|string>>             $decided
+     */
+    private function with(Closure $byHand, array $gone, array $decided) : self {
+        return new self(
+            $this->plan,
+            $this->round,
+            $this->lineups,
+            $this->changes,
+            $byHand,
+            $this->across,
+            $this->orders,
+            $this->previous,
+            $gone,
+            $decided,
+        );
+    }
+
+    /**
+     * @param list<int|string> $ids
+     *
+     * @return array<int,true> by the object of the entrant, in their order
+     */
+    private function objects(array $ids) : array {
+        $objects = [];
+        foreach ($ids as $id) {
+            $objects[spl_object_id($this->plan->entrant($id))] = true;
+        }
+
+        return $objects;
     }
 
     /**
@@ -362,7 +491,7 @@ final readonly class Selection
      */
     private function rulesAt(Group $group, int $place) : array {
         $at = [];
-        foreach ($this->rules as $n => [, , $rule]) {
+        foreach ($this->selecting as $n => [, , $rule]) {
             if (
                 ($rule instanceof Best && $rule->from->id === $group->id && $place >= $rule->first - 1 && $place < $rule->first - 1 + $rule->count)
                 || ($rule instanceof BestAcross && $place === $rule->rank - 1 && $group->isAmong($rule->from))
@@ -382,7 +511,7 @@ final readonly class Selection
     private function into(Entrant $entrant, Group $source, Ordering $ordering) : array {
         $place = (int) array_search($entrant, array_column($ordering->tables[$source->id]->rows, 'entrant'), true);
         $into = [];
-        foreach ($this->rules as $n => [$group, , $rule]) {
+        foreach ($this->selecting as $n => [$group, , $rule]) {
             if (
                 $rule instanceof Rest
                 || !$source->isAmong($rule->sources())
@@ -597,14 +726,14 @@ final readonly class Selection
 
         // Only the order across groups is left. It's kept for every rule that the difference doesn't need another one of
         $own = $ordering->own;
-        foreach ($this->rules as $n => [, , $rule]) {
+        foreach ($this->selecting as $n => [, , $rule]) {
             $kept = [$n => $this->ordered] + $own;
             if ($rule instanceof BestAcross && $differs(new Ordering($tables, $ordering->across, $kept))) {
                 $own = $kept;
             }
         }
         $ordering = new Ordering($tables, $ordering->across, $own);
-        foreach ($this->rules as $n => [, , $rule]) {
+        foreach ($this->selecting as $n => [, , $rule]) {
             if (!$rule instanceof BestAcross) {
                 continue;
             }
@@ -856,7 +985,7 @@ final readonly class Selection
             $unchanged = null !== $before
                 && (null === $changed || !array_any($rule->sources(), static fn (Group $source) : bool => $source->id === $changed))
                 && !($acrossChanged && $rule instanceof BestAcross);
-            $ids = $unchanged ? $before[$n] : $this->select($n, $ordering);
+            $ids = $this->decided[$n] ?? ($unchanged ? $before[$n] : $this->select($n, $ordering));
             if ($ids instanceof Problem) {
                 return $ids;
             }
@@ -884,7 +1013,7 @@ final readonly class Selection
             }
         }
         foreach ($rests as $n) {
-            $ids = $this->select($n, $ordering, $taken);
+            $ids = $this->decided[$n] ?? $this->select($n, $ordering, $taken);
             if ($ids instanceof Problem) {
                 return $ids;
             }
