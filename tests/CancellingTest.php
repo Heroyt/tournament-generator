@@ -250,8 +250,8 @@ final class CancellingTest extends TestCase
         } catch (CannotFinishRoundException $e) {
             self::assertSame(
                 "Round 1 can't be finished: 'red' and 'blue' are level in group 'A', and that decides who moves on or "
-                . 'into which group. No game was cancelled: settle the tie first, with orderByHand() or '
-                . 'addDecidingGame(), and stop the round again.',
+                . 'into which group. Set their order with orderByHand(), or add a deciding game with addDecidingGame(). '
+                . 'No game was cancelled: settle the tie first, and stop the round again.',
                 $e->getMessage(),
             );
             self::assertSame('A', $e->tie?->group);
@@ -370,7 +370,7 @@ final class CancellingTest extends TestCase
 
         self::assertNotContains('A-7', self::ids($stopped->games()));
         // It was added by hand all the same, and reopening the round brings it back
-        self::assertContains('decidingGame', array_column(self::changes($stopped), 'change'));
+        self::assertContains('decidingGame', array_column(self::changes($stopped), 'type'));
         self::assertContains('A-7', self::ids($stopped->reopenRound()->games()));
         self::assertSame(['red', 'gray'], self::playing($stopped->games('F')[0]));
     }
@@ -418,7 +418,7 @@ final class CancellingTest extends TestCase
         self::assertSame(
             $kinds,
             array_map(
-                static fn (array $change) : array => [$change['change'], $change['game'] ?? null],
+                static fn (array $change) : array => [$change['type'], $change['game'] ?? null],
                 self::changes($finished),
             ),
         );
@@ -473,12 +473,12 @@ final class CancellingTest extends TestCase
         $open = $tournament->openGames('A')[0]->id;
         $played = $tournament->playedGames('A')[0]->id;
         $state = $tournament->addDecidingGame('A', ['red', 'blue'])->cancelGame($open, reason: 'Late.')->toState();
-        $cancellation = ['change' => 'cancellation', 'game' => $open, 'reason' => 'Late.'];
-        $deciding = ['change' => 'decidingGame', 'game' => 'A-7'];
+        $cancellation = ['type' => 'cancellation', 'game' => $open, 'reason' => 'Late.'];
+        $deciding = ['type' => 'decidingGame', 'game' => 'A-7'];
         self::assertSame([$deciding, $cancellation], $state['changes']);
 
         $refused = [
-            'changes.0.change: there is no change of the kind \'x\'.'  => [['change' => 'x'], $cancellation],
+            'changes.0.type: there is no change of the kind \'x\'.'  => [['type' => 'x'], $cancellation],
             'changes.1.game: the state has no game \'A-9\'.'           => [$deciding, [...$cancellation, 'game' => 'A-9']],
             "changes.2.game: game '{$open}' is cancelled already."     => [$deciding, $cancellation, $cancellation],
             "changes.1.game: game '{$played}' has a result, so it can't be cancelled." => [$deciding, [...$cancellation, 'game' => $played]],
@@ -490,9 +490,7 @@ final class CancellingTest extends TestCase
             'changes.1.reason: a cancellation needs a reason.'           => [$deciding, [...$cancellation, 'reason' => ' ']],
             'changes.1.reason: the reason of a cancellation has to be valid UTF-8 text.' => [$deciding, [...$cancellation, 'reason' => "\xfc"]],
             'changes.1.extra: unknown key.'                              => [$deciding, [...$cancellation, 'extra' => 1]],
-            "changes.0.game: game '{$open}' isn't a deciding one."     => [[...$deciding, 'game' => $open]],
             'changes.1.game: game \'A-7\' is added already.'           => [$deciding, $deciding],
-            'changes: game \'A-7\' is a deciding one, but no change adds it.' => [$cancellation],
         ];
         foreach ($refused as $message => $changes) {
             try {

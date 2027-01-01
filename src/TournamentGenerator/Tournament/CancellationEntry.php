@@ -11,6 +11,8 @@ namespace TournamentGenerator\Tournament;
  */
 final readonly class CancellationEntry implements Entry
 {
+    use TimelessEntry;
+
     public const string KIND = 'cancellation';
 
     public function __construct(
@@ -19,7 +21,7 @@ final readonly class CancellationEntry implements Entry
     ) {}
 
     public function toState() : array {
-        return ['change' => self::KIND, 'game' => $this->game, 'reason' => $this->reason];
+        return ['type' => self::KIND, 'game' => $this->game, 'reason' => $this->reason];
     }
 
     public function isOfGame(string $game) : bool {

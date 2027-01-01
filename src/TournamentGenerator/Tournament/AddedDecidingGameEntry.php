@@ -11,12 +11,14 @@ namespace TournamentGenerator\Tournament;
  */
 final readonly class AddedDecidingGameEntry implements Entry
 {
+    use TimelessEntry;
+
     public const string KIND = 'decidingGame';
 
     public function __construct(public string $game) {}
 
     public function toState() : array {
-        return ['change' => self::KIND, 'game' => $this->game];
+        return ['type' => self::KIND, 'game' => $this->game];
     }
 
     public function isOfGame(string $game) : bool {

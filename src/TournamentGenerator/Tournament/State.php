@@ -127,8 +127,9 @@ final readonly class State
     }
 
     /**
-     * @return array<int,true> those who left the tournament while the round wasn't finished and so don't move on after it,
-     *                         by the object of the entrant
+     * @return array<int,true> those in the tables of the round who don't move on after it, by the object of the entrant:
+     *                         who withdrew while it wasn't finished, and who was replaced in it. Somebody replaced can
+     *                         come back for another one later, they still don't move on from where they were replaced
      */
     public function leftDuring(int $round) : array {
         $gone = [];
@@ -136,10 +137,13 @@ final readonly class State
             return $gone;
         }
         foreach ($this->plan->rounds[$round]->groups as $group) {
-            foreach ($this->members($group->id) as $id) {
-                if ($this->lineups->departures->hasLeftDuring($id, $round)) {
+            foreach ($this->lineups->known($group->id) as $id) {
+                if ($this->lineups->departures->hasWithdrawnDuring($id, $round)) {
                     $gone[spl_object_id($this->plan->entrant($id))] = true;
                 }
+            }
+            foreach ($this->formerMembers($group->id) as [$id]) {
+                $gone[spl_object_id($this->plan->entrant($id))] = true;
             }
         }
 
@@ -147,15 +151,30 @@ final readonly class State
     }
 
     /**
-     * @return null|OrderByHand the order as it applies by now, null if fewer than two are left of it
+     * @param int $place its place among the changes, see Departures; as given out by this, it names who is there now
+     *
+     * @return null|OrderByHand the order as it applies by now: naming who has taken over the results of those it was set
+     *                          for, without whom that doesn't leave in the group, null if fewer than two are left of it
      */
-    public function standingOrder(OrderByHand $order) : ?OrderByHand {
+    public function standingOrder(OrderByHand $order, int $place = PHP_INT_MAX) : ?OrderByHand {
         $departures = $this->lineups->departures;
         if ($departures->isEmpty()) {
             return $order;
         }
         $round = $order->round ?? $this->plan->roundOf((string) $order->group);
-        $ids = $departures->standing($order->ids(), $round);
+        $there = [];
+        foreach ($this->plan->rounds[$round]->groups as $group) {
+            if (null === $order->group || $group->id === $order->group) {
+                array_push($there, ...$this->lineups->known($group->id));
+            }
+        }
+        $ids = [];
+        foreach ($order->ids() as $id) {
+            $id = $departures->takenOver($id, $round, $place);
+            if (in_array($id, $there, true) && !$departures->hasWithdrawnDuring($id, $round)) {
+                $ids[] = $id;
+            }
+        }
 
         return match (true) {
             count($ids) < 2          => null,
@@ -165,12 +184,45 @@ final readonly class State
     }
 
     /**
+     * @param int $place of the order among the changes
+     *
+     * @return bool whether the order named the entrant when it was set, or names them by now
+     */
+    public function names(OrderByHand $order, int $place, int|string $entrant) : bool {
+        $round = $order->round ?? $this->plan->roundOf((string) $order->group);
+
+        return $order->names($entrant) || array_any(
+            $order->ids(),
+            fn (int|string $id) : bool => $this->lineups->departures->takenOver($id, $round, $place) === $entrant,
+        );
+    }
+
+    /**
+     * @param list<Entry> $changes
+     * @param int         ...$rounds indices of rounds
+     *
+     * @return list<Entry> the changes as they are if these rounds had never been finished
+     */
+    public static function withoutRounds(array $changes, int ...$rounds) : array {
+        return array_map(
+            static function (Entry $change) use ($rounds) : Entry {
+                $before = $change->finishedBefore();
+
+                return null === $before
+                    ? $change
+                    : $change->withFinishedBefore(array_values(array_diff($before, $rounds)));
+            },
+            $changes,
+        );
+    }
+
+    /**
      * @return list<OrderByHand>
      */
     private function standingOrders() : array {
         $orders = [];
-        foreach ($this->changes as $change) {
-            $order = $change instanceof OrderByHand ? $this->standingOrder($change) : null;
+        foreach ($this->changes as $place => $change) {
+            $order = $change instanceof OrderByHand ? $this->standingOrder($change, $place) : null;
             if (null === $order) {
                 continue;
             }
@@ -513,6 +565,27 @@ final readonly class State
      */
     public function hasStarted(int $round) : bool {
         return isset($this->finished[$round]) || in_array($round, $this->current, true);
+    }
+
+    /**
+     * @return null|array{bool,string} null while the round of the group is being played; otherwise whether it's
+     *                                 finished, and the start of a message that refuses something because of that
+     */
+    public function notPlayed(Group $group) : ?array {
+        $round = $this->plan->roundOf($group->id);
+        if (in_array($round, $this->current, true)) {
+            return null;
+        }
+        $finished = isset($this->finished[$round]);
+
+        return [
+            $finished,
+            sprintf(
+                'Group %s is in %s',
+                Id::shown($group->id),
+                $finished ? "{$this->plan->roundName($round)}, which is finished" : $this->notStarted($round),
+            ),
+        ];
     }
 
     /**

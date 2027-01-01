@@ -163,10 +163,10 @@ final class ReadBackTest extends TestCase
             ->finishRound()
         ;
         $state = $tournament->correct($tournament->correction('A-1', self::outcome(['red' => 1, 'blue' => 2])))->toState();
-        $forged = str_replace('"before":[{"entrant":"red"', '"before":[{"entrant":"nobody"', json_encode($state, JSON_THROW_ON_ERROR));
+        $forged = str_replace('"before":{"entrants":["red"', '"before":{"entrants":["nobody"', json_encode($state, JSON_THROW_ON_ERROR));
 
         $this->expectException(InvalidStateException::class);
-        $this->expectExceptionMessage("changes.0.before.0.entrant: the tournament has no entrant 'nobody'.");
+        $this->expectExceptionMessage("changes.0.before.entrants.0: the tournament has no entrant 'nobody'.");
         Tournament::fromState(json_decode($forged, true, flags: JSON_THROW_ON_ERROR));
     }
 

@@ -22,7 +22,10 @@ enum LineupRefusal
     /** The entrant already plays in the group $otherGroup of the same round */
     case AlreadyInRound;
 
-    /** The entrant has a place in group $otherGroup of a later round, and could move there a second time */
+    /**
+     * The entrant has a place in group $otherGroup of a later round, and could move there a second time; or plays in
+     * group $otherGroup and would move into a later round from it and from the one they're to get into.
+     */
     case InLaterRound;
 
     /** The pairing of the group doesn't say how somebody joins it, see Pairing\JoinablePairing */

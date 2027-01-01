@@ -6,8 +6,10 @@ namespace TournamentGenerator\Tournament;
 
 use TournamentGenerator\Game;
 use TournamentGenerator\IdentifiedEntrant;
+use TournamentGenerator\LateEntrant;
 use TournamentGenerator\OpenSpot;
 use TournamentGenerator\Plan;
+use TournamentGenerator\PlanChange;
 
 /**
  * Who has which spot of every group. A spot holds the id an entrant had when they came into the tournament, or is open.
@@ -25,9 +27,13 @@ final readonly class Lineups
     /** @var array<list<int|OpenSpot|string>> the same without any replacement */
     private array $original;
 
+    /** @var array<array<int,array{int,?int}>> by group and spot: since when its id is named, see Departures */
+    private array $since;
+
     /**
      * @param array<int,Finishing> $finished by the index of each finished round
-     * @param list<Entry>          $changes  with the withdrawals and replacements among them
+     * @param array<int,Entry>     $changes  by their place in the list, with the withdrawals, replacements, late entrants
+     *                                       and changes of the plan among them
      */
     public function __construct(
         private Plan $plan,
@@ -36,7 +42,77 @@ final readonly class Lineups
     ) {
         $this->departures = new Departures($changes);
         $this->original = $plan->progressions->lineups($finished);
-        $this->byGroup = $this->departures->substituted($plan, $this->original);
+        if ([] === $this->departures->replacements) {
+            $this->since = [];
+            $this->byGroup = $this->original;
+
+            return;
+        }
+        $this->since = $this->named($finished, $changes);
+        $byGroup = [];
+        foreach ($this->original as $group => $lineup) {
+            $round = $plan->roundOf($group);
+            foreach ($lineup as $spot => $id) {
+                $byGroup[$group][] = $id instanceof OpenSpot
+                    ? $id
+                    : $this->departures->holder($id, $round, ...$this->since[$group][$spot]);
+            }
+            $byGroup[$group] ??= [];
+        }
+        $this->byGroup = $byGroup;
+    }
+
+    /**
+     * @param array<int,Finishing> $finished
+     * @param array<int,Entry>     $changes
+     *
+     * @return array<array<int,array{int,?int}>> see $since
+     */
+    private function named(array $finished, array $changes) : array {
+        $late = $again = [];
+        foreach ($changes as $place => $change) {
+            if ($change instanceof LateEntrant) {
+                $late[serialize([$change->group, $change->id()])] = $place;
+            } elseif ($change instanceof PlanChange) {
+                foreach ($change->namedAgain() as $one) {
+                    $again[serialize($one)] = $place;
+                }
+            }
+        }
+        $sources = $this->plan->progressions->sources($finished);
+        $since = [];
+        foreach ($this->original as $group => $lineup) {
+            // Late entrants have the last spots
+            $first = count($lineup) - count($this->plan->lateEntrants($group));
+            $key = $this->plan->groups[$group]->id;
+            foreach ($lineup as $spot => $id) {
+                if ($id instanceof OpenSpot) {
+                    continue;
+                }
+                $source = $sources[$group][$spot] ?? null;
+                $since[$group][$spot] = match (true) {
+                    null !== $source => [-1, $source],
+                    // One who is joining right now isn't among the changes yet, nothing before applies
+                    $spot >= $first  => [$late[serialize([$key, $id])] ?? PHP_INT_MAX, null],
+                    default          => [$again[serialize([$key, $id])] ?? -1, null],
+                };
+            }
+        }
+
+        return $since;
+    }
+
+    /**
+     * @return int|string who has by now the spot that the late entrant got
+     */
+    public function lateHolder(LateEntrant $late) : int|string {
+        $spot = array_search($late->id(), $this->original[$late->group], true);
+        assert(false !== $spot);
+        $holder = $this->byGroup[$late->group][$spot];
+        // Only those who got one have it, so it's no open spot
+        assert(!$holder instanceof OpenSpot);
+
+        return $holder;
     }
 
     /**
@@ -54,14 +130,14 @@ final readonly class Lineups
     public function held(int|string $group) : array {
         $round = $this->plan->roundOf($group);
         $held = [];
-        foreach ($this->original[$group] as $id) {
+        foreach ($this->original[$group] as $spot => $id) {
             if ($id instanceof OpenSpot) {
                 continue;
             }
             $held[] = $id;
-            foreach ($this->departures->replacements as $one) {
-                if ($one->entrant === $id && !in_array($round, $one->finished, true)) {
-                    $held[] = $id = $one->by;
+            if ([] !== $this->departures->replacements) {
+                foreach ($this->departures->succession($id, $round, ...$this->since[$group][$spot]) as $one) {
+                    $held[] = $one->by;
                 }
             }
         }
@@ -84,7 +160,12 @@ final readonly class Lineups
             function (int $spot) use ($game, $played, $round) : int|OpenSpot|string {
                 $id = $this->original[$game->group][$spot];
 
-                return $id instanceof OpenSpot ? $id : $this->departures->holder($id, $round, $played ? $game->id : null);
+                if ($id instanceof OpenSpot) {
+                    return $id;
+                }
+                [$place, $source] = $this->since[$game->group][$spot];
+
+                return $this->departures->holder($id, $round, $place, $source, $played ? $game->id : null);
             },
             $game->spots,
         );

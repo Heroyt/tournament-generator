@@ -218,6 +218,7 @@ final readonly class Schedule
             $blocks[] = [$groups, $byHand[$depth] ?? []];
         }
         $ordered = array_slice($games, 0, $from);
+        $idle = array_values($cancelled);
         foreach (self::arranged($plan, $blocks, 0 === $from ? null : $games[$from - 1]) as $game) {
             // Cancelled games keep their place, the others are ordered around them
             while (isset($cancelled[$place = count($ordered)])) {
@@ -229,7 +230,37 @@ final readonly class Schedule
         array_push($ordered, ...array_values($cancelled));
         Limits::refuseTooMany($ordered);
 
-        return $this->repeated($moves, $done, $ordered);
+        return $this->repeated($moves, $done, $this->withinRounds($done, $idle, $from, $ordered));
+    }
+
+    /**
+     * Games that aren't played keep their place while the others are ordered around them, which can leave one behind a
+     * game of a later round or in front of one of an earlier round. Those go to the nearest place of their own round.
+     *
+     * @param array<int,Finishing> $done  the finished rounds
+     * @param list<Game>           $idle  those that aren't played
+     * @param int                  $from  the place that nothing goes in front of
+     * @param list<Game>           $games
+     *
+     * @return list<Game>
+     */
+    private function withinRounds(array $done, array $idle, int $from, array $games) : array {
+        $depths = $this->state->plan->depths($done);
+        // Earlier rounds first, so that the later ones find them in place
+        usort(
+            $idle,
+            fn (Game $a, Game $b) : int => ($depths[$this->state->plan->roundOf($a->group)] ?? -1)
+                <=> ($depths[$this->state->plan->roundOf($b->group)] ?? -1),
+        );
+        // Also those of finished rounds, which reopening can bring back
+        foreach ($idle as $game) {
+            $place = (int) self::placeOf($game->id, $games);
+            array_splice($games, $place, 1);
+            [$first, $last] = $this->window($game, $done, $games);
+            array_splice($games, max($from, $first, min($place, $last)), 0, [$game]);
+        }
+
+        return $games;
     }
 
     /**
@@ -813,11 +844,14 @@ final readonly class Schedule
             throw new CannotFinishRoundException(
                 sprintf(
                     "%s can't be finished, %d entrants don't fit. %s Correct the results of this round if they're "
-                    . "wrong. If they're right, start a tournament with a plan whose pairing and points fit every number "
-                    . 'that can come out, and record the results again.%s',
+                    . "wrong. If they're right, change the pairing, the points or the rules of that group with "
+                    . 'changePlan(), so that every number that can come out fits, and finish the round again.%s%s',
                     ucfirst($this->state->plan->roundName($finished)),
                     count($lineup),
                     $e->getMessage(),
+                    $this->state->hasStarted($this->state->plan->roundOf($group->id))
+                        ? ' A round that has started is first reopened with reopenRound().'
+                        : '',
                     [] === $this->state->lineups->departures->withdrawals
                         ? ''
                         : ' If an entrant who has withdrawn is what makes the number not fit, undo the withdrawal with '

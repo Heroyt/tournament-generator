@@ -70,13 +70,29 @@ final readonly class PlanChanges
                 static fn (Entry $change) : bool => !$change instanceof CorrectionEntry || $change->isKnownTo($plan),
             )
         );
+        $frozen = [];
+        foreach ($map as $round) {
+            foreach ($plan->rounds[$round]->groups as $group) {
+                $frozen[$group->id] = true;
+            }
+        }
+        // Before anybody is placed: what the new plan names anew is part of who has which spot
+        if ($before !== $after) {
+            $changes[] = $this->record(
+                $plan,
+                array_keys($finished),
+                $rankingRules,
+                $gameOrder,
+                $parallel,
+                $gone,
+                $this->namedAgain($plan, $frozen),
+            );
+        }
         $done = $this->finishedRounds($plan, $map, $finished, $changes);
 
         $lineups = new Lineups($plan, $done, $changes)->byGroup;
-        $frozen = [];
         foreach ($map as $was => $round) {
             foreach ($plan->rounds[$round]->groups as $group) {
-                $frozen[$group->id] = true;
                 if (self::spots($lineups[$group->id]) !== self::spots($state->lineups->byGroup[$group->id])) {
                     throw $this->refusedAsStarted(
                         $old->roundName($was),
@@ -90,17 +106,7 @@ final readonly class PlanChanges
         $this->refuseDuplicates($plan, $done, $changes, $lineups);
         $this->refuseNewSpotsForLeft($plan, $frozen);
 
-        $next = $this->paired($plan, $done, $changes, $lineups, $frozen, $dropChanges, $gameOrder || $parallel);
-        if ($before !== $after) {
-            $next = $next->with(
-                changes: [
-                    ...$next->changes,
-                    $this->record($plan, array_keys($done), $rankingRules, $gameOrder, $parallel, $gone),
-                ],
-            );
-        }
-
-        return $next;
+        return $this->paired($plan, $done, $changes, $lineups, $frozen, $dropChanges, $gameOrder || $parallel);
     }
 
     /**
@@ -224,14 +230,36 @@ final readonly class PlanChanges
                     );
                 }
             }
+            // Loading reads the changes in their order, and has to know by then whom each one takes a spot from
+            $known = [];
+            foreach ($plan->groups as $group) {
+                foreach ($group->entries as $entry) {
+                    if (!$entry instanceof ProgressionRule) {
+                        $known[(string) $entry] = true;
+                    }
+                }
+            }
+            foreach ($state->changes as $change) {
+                // A late entrant is only known from where they joined, also if they had a spot before
+                if ($change instanceof LateEntrant) {
+                    $known[(string) $change->id()] = true;
+                }
+                if (!$change instanceof WithdrawalEntry && !$change instanceof ReplacementEntry) {
+                    continue;
+                }
+                if (!isset($known[(string) $change->entrant])) {
+                    $gone[] = $change->entrant;
+                    $known[(string) $change->entrant] = true;
+                }
+                if ($change instanceof ReplacementEntry) {
+                    $known[(string) $change->by] = true;
+                }
+            }
             foreach ($departures->replacements as $one) {
                 $plan = $plan->withSubstitute(new IdentifiedEntrant($one->by, $old->entrant($one->by)));
             }
-            foreach ([...$departures->withdrawals, ...$departures->replacements] as $one) {
-                if (!isset($plan->objects()[$one->entrant])) {
-                    $plan = $plan->withSubstitute(new IdentifiedEntrant($one->entrant, $old->entrant($one->entrant)));
-                    $gone[] = $one->entrant;
-                }
+            foreach ($gone as $id) {
+                $plan = $plan->withSubstitute(new IdentifiedEntrant($id, $old->entrant($id)));
             }
         } catch (InvalidPlanException $e) {
             throw new InvalidPlanChangeException(
@@ -245,42 +273,64 @@ final readonly class PlanChanges
     }
 
     /**
+     * Who had been replaced, is back, and is named by a group that didn't name them before: there the name means them,
+     * while a group that keeps naming them means their spot, which somebody else has by now.
+     *
+     * @param array<true> $frozen the ids of the groups of started rounds, which stay as they are
+     *
+     * @return list<array{int|string,int|string}> the ids of the group and the entrant
+     */
+    private function namedAgain(Plan $plan, array $frozen) : array {
+        $replacements = $this->state->lineups->departures->replacements;
+        $named = [];
+        foreach ($plan->groups as $key => $group) {
+            if (isset($frozen[$key]) || [] === $replacements) {
+                continue;
+            }
+            $had = [];
+            foreach ($this->state->plan->groups[$key]->entries ?? [] as $entry) {
+                if (!$entry instanceof ProgressionRule) {
+                    $had[(string) $entry] = true;
+                }
+            }
+            foreach ($group->entries as $entry) {
+                if (
+                    !$entry instanceof ProgressionRule
+                    && !isset($had[(string) $entry])
+                    && array_any($replacements, static fn (ReplacementEntry $one) : bool => $one->entrant === $entry)
+                ) {
+                    $named[] = [$group->id, $entry];
+                }
+            }
+        }
+
+        return $named;
+    }
+
+    /**
      * @param array<int,int> $map the new index of every started round
      *
      * @return list<Entry> the changes, with the rounds as they're numbered in the new plan
      */
     private function renumbered(Plan $plan, array $map) : array {
         return array_map(
-            static fn (Entry $change) : Entry => match (true) {
-                $change instanceof WithdrawalEntry => new WithdrawalEntry($change->entrant, $change->games, self::mappedRounds($change->finished, $map)),
-                $change instanceof ReplacementEntry  => new ReplacementEntry(
-                    $change->entrant,
-                    $change->by,
-                    $change->results,
-                    self::mappedRounds($change->finished, $map),
-                    $change->kept,
-                ),
-                $change instanceof MovedGameEntry   => new MovedGameEntry($change->game, $change->before, self::mappedRounds($change->finished, $map)),
-                $change instanceof PlanChange  => $change->withFinished(self::mappedRounds($change->finished(), $map)),
-                $change instanceof OrderByHand => null === $change->round
-                    ? $change->of($plan)
-                    : $change->atRound($plan, $map[$change->round]),
-                $change instanceof PointsAdjustment => $change->of($plan),
-                $change instanceof LateEntrant      => new LateEntrant($change->group, $plan->entrant($change->id()), $change->id()),
-                default                             => $change,
+            static function (Entry $change) use ($plan, $map) : Entry {
+                $before = $change->finishedBefore();
+                if (null !== $before) {
+                    return $change->withFinishedBefore(array_map(static fn (int $round) : int => $map[$round], $before));
+                }
+
+                return match (true) {
+                    $change instanceof OrderByHand => null === $change->round
+                        ? $change->of($plan)
+                        : $change->atRound($plan, $map[$change->round]),
+                    $change instanceof PointsAdjustment => $change->of($plan),
+                    $change instanceof LateEntrant      => new LateEntrant($change->group, $plan->entrant($change->id()), $change->id()),
+                    default                             => $change,
+                };
             },
             $this->state->changes,
         );
-    }
-
-    /**
-     * @param list<int>      $rounds
-     * @param array<int,int> $map    the new index of every started round
-     *
-     * @return list<int>
-     */
-    private static function mappedRounds(array $rounds, array $map) : array {
-        return array_map(static fn (int $round) : int => $map[$round], $rounds);
     }
 
     /**
@@ -404,7 +454,7 @@ final readonly class PlanChanges
             fn (Group $source) : bool => array_any(
                 $lineups->byGroup[$source->id],
                 fn (int|OpenSpot|string $id) : bool => $id instanceof OpenSpot
-                    || $this->state->lineups->departures->hasLeftDuring($id, $was),
+                    || $this->state->lineups->departures->hasWithdrawnDuring($id, $was),
             ),
         );
     }
@@ -422,7 +472,7 @@ final readonly class PlanChanges
         $left = [];
         foreach ($rule->from as $source) {
             foreach ($lineups->known($source->id) as $id) {
-                if (!in_array($id, $taken, true) && !$this->state->lineups->departures->hasLeftDuring($id, $was)) {
+                if (!in_array($id, $taken, true) && !$this->state->lineups->departures->hasWithdrawnDuring($id, $was)) {
                     $left[] = $id;
                 }
             }
@@ -463,12 +513,15 @@ final readonly class PlanChanges
             );
         }
         // As when they join: a second place that a rule could give them would block finishing their group for good
-        $changed = new LineupChanges(new State($plan, $this->state->seed, [], finished: $done, changes: $changes));
+        $next = new State($plan, $this->state->seed, [], finished: $done, changes: $changes);
+        $changed = new LineupChanges($next);
         foreach ($changes as $change) {
             if (!$change instanceof LateEntrant) {
                 continue;
             }
-            $place = $changed->placeLater([$plan->groups[$change->group]], $change->id());
+            // Who joined late can have been replaced since
+            $id = $next->lineups->lateHolder($change);
+            $place = $changed->placeLater([$plan->groups[$change->group]], $id);
             if (null !== $place) {
                 [$has, $into, $round] = $place;
 
@@ -476,7 +529,7 @@ final readonly class PlanChanges
                     sprintf(
                         'The late entrant %s of group %s would have a place in group %s in %s, and a rule of group %s '
                         . 'could give them a second one there. Leave them out of group %s.',
-                        Id::shown($change->id()),
+                        Id::shown($id),
                         Id::shown($change->group),
                         Id::shown($has->id),
                         $plan->roundName($round),
@@ -485,7 +538,7 @@ final readonly class PlanChanges
                     ),
                     PlanChangeRefusal::EntrantTwice,
                     [$change->group, $has->id],
-                    [$change->id()],
+                    [$id],
                 );
             }
         }
@@ -701,18 +754,15 @@ final readonly class PlanChanges
         [$gameNumbers, $taken] = $this->numbersOfStarted($plan, $frozen, $head, $gameNumbers, $taken);
 
         $games = [...$head, ...array_merge([], ...array_values($ahead))];
-        $changes = $this->withoutMovesOfRemoved($changes, $games, $done, $dropChanges);
-        $next = new State(
-            $plan,
-            $state->seed,
-            $games,
-            $state->results,
-            $done,
-            $changes,
-            $gameNumbers,
-            $taken,
-            $state->absent,
-            $removedGroups,
+        $changes = $this->withoutChangesOfRemoved($changes, $games, $done, $dropChanges);
+        $next = $state->with(
+            plan: $plan,
+            games: $games,
+            finished: $done,
+            changes: $changes,
+            gameNumbers: $gameNumbers,
+            taken: $taken,
+            removedGroups: $removedGroups,
         );
 
         try {
@@ -843,7 +893,8 @@ final readonly class PlanChanges
     }
 
     /**
-     * Only games of rounds that haven't started can be gone, and only moves are made by hand there.
+     * Only games of rounds that haven't started can be gone, and only moves are made by hand there. A round that was
+     * reopened can also have kept the corrections of its results, which go with their games.
      *
      * @param list<Entry>          $changes
      * @param list<Game>           $games
@@ -851,7 +902,7 @@ final readonly class PlanChanges
      *
      * @return list<Entry>
      */
-    private function withoutMovesOfRemoved(array $changes, array $games, array $done, bool $dropChanges) : array {
+    private function withoutChangesOfRemoved(array $changes, array $games, array $done, bool $dropChanges) : array {
         $there = array_column($games, 'id', 'id');
         foreach ($done as $record) {
             foreach ($record->removed as [$game]) {
@@ -863,7 +914,7 @@ final readonly class PlanChanges
             if ($change instanceof MovedGameEntry && !isset($there[$change->game])) {
                 $game = $this->state->anyGame($change->game);
                 $moved[$game->id] = $this->state->shown($game);
-            } else {
+            } elseif (!$change instanceof CorrectionEntry || isset($there[$change->game])) {
                 $kept[] = $change;
             }
         }
@@ -885,8 +936,9 @@ final readonly class PlanChanges
     }
 
     /**
-     * @param list<int>        $finished
-     * @param list<int|string> $gone
+     * @param list<int>                          $finished
+     * @param list<int|string>                   $gone
+     * @param list<array{int|string,int|string}> $namedAgain
      */
     private function record(
         Plan $plan,
@@ -895,6 +947,7 @@ final readonly class PlanChanges
         bool $gameOrder,
         bool $parallel,
         array $gone,
+        array $namedAgain,
     ) : PlanChange {
         $old = $this->state->plan;
         $added = $changed = $removed = [];
@@ -915,7 +968,7 @@ final readonly class PlanChanges
             }
         }
 
-        return new PlanChange($added, $changed, $removed, $rankingRules, $gameOrder, $parallel, $finished, $gone);
+        return new PlanChange($added, $changed, $removed, $rankingRules, $gameOrder, $parallel, $finished, $gone, $namedAgain);
     }
 
     /**

@@ -101,8 +101,15 @@ final readonly class Results
     public function removed(Game $game) : State {
         $results = $this->state->results;
         unset($results[$game->id]);
+        // A game that stayed with who was replaced only did so for its result
+        $changes = array_map(
+            static fn (Entry $change) : Entry => $change instanceof ReplacementEntry
+                ? $change->withoutKept([$game->id => true])
+                : $change,
+            $this->state->changes,
+        );
 
-        return $this->state->with(results: $results, absent: $this->absent($game, []));
+        return $this->state->with(results: $results, changes: $changes, absent: $this->absent($game, []));
     }
 
     /**

@@ -18,6 +18,8 @@ use TournamentGenerator\SingleResult;
  */
 final readonly class CorrectionEntry implements Entry
 {
+    use TimelessEntry;
+
     public const string KIND = 'correction';
 
     /**
@@ -50,7 +52,7 @@ final readonly class CorrectionEntry implements Entry
 
     public function toState() : array {
         return [
-            'change'      => self::KIND,
+            'type'        => self::KIND,
             'game'        => $this->game,
             'before'      => self::saved($this->before),
             'after'       => self::saved($this->after),
@@ -64,14 +66,18 @@ final readonly class CorrectionEntry implements Entry
     }
 
     /**
-     * @return null|list<array{entrant:int|string,score:null|int,position:null|int}>
+     * The same shape as a result in the saved results, which names its entrants too: who played the game is what was
+     * decided then, and may be somebody else by now.
+     *
+     * @return null|array{entrants:list<int|string>,positions:list<null|int>,scores:null|list<null|int>}
      */
     private static function saved(?Result $result) : ?array {
         return null === $result
             ? null
-            : array_map(
-                static fn (SingleResult $one) : array => ['entrant' => $one->id, 'score' => $one->score, 'position' => $one->position],
-                $result->results,
-            );
+            : [
+                'entrants'  => array_map(static fn (SingleResult $one) : int|string => $one->id, $result->results),
+                'positions' => array_column($result->results, 'position'),
+                'scores'    => null === $result->results[0]->score ? null : array_column($result->results, 'score'),
+            ];
     }
 }

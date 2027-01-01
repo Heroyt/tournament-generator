@@ -25,22 +25,19 @@ final readonly class MovedGameEntry implements Entry
         public array $finished,
     ) {}
 
-    /**
-     * @return self the same move, as if the round had never been finished
-     */
-    public function withoutRound(int $round) : self {
-        return new self(
-            $this->game,
-            $this->before,
-            array_values(array_filter($this->finished, static fn (int $other) : bool => $other !== $round)),
-        );
-    }
-
     public function toState() : array {
-        return ['change' => self::KIND, 'game' => $this->game, 'before' => $this->before, 'finished' => $this->finished];
+        return ['type' => self::KIND, 'game' => $this->game, 'beforeGame' => $this->before, 'finishedBefore' => $this->finished];
     }
 
     public function isOfGame(string $game) : bool {
         return $this->game === $game;
+    }
+
+    public function finishedBefore() : array {
+        return $this->finished;
+    }
+
+    public function withFinishedBefore(array $rounds) : self {
+        return new self($this->game, $this->before, $rounds);
     }
 }

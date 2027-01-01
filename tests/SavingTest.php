@@ -276,10 +276,11 @@ final class SavingTest extends TestCase
         $state = Tournament::start(new Plan(new Round($a), new Round($b)))->toState();
 
         $ordered = $state;
-        $ordered['changes'] = [['change' => 'orderByHand', 'group' => 'B', 'entrants' => ['gold', 'gray'], 'reason' => 'Early.']];
+        $ordered['changes'] = [['type' => 'orderByHand', 'group' => 'B', 'entrants' => ['gold', 'gray'], 'reason' => 'Early.']];
         self::assertRefused($ordered, "changes.0.group: group 'B' is in round 2, which hasn't started.");
 
-        $decided = self::change($state, 'games.1.deciding', true);
+        $decided = $state;
+        $decided['changes'] = [['type' => 'decidingGame', 'game' => 'B-1']];
         self::assertRefused($decided, "games.1.group: group 'B' is in round 2, which hasn't started.");
     }
 
@@ -520,12 +521,6 @@ final class SavingTest extends TestCase
             'ordersByHand.0.round: there is no started round with the index 3.',
         ];
 
-        yield 'an order across groups of a round that compares nothing' => [
-            'ordersByHand.0.round',
-            1,
-            'ordersByHand.0.round: no rule compares across the groups of round 2.',
-        ];
-
         yield 'an order across groups within one group' => [
             'ordersByHand.0.entrants.1',
             'b3',
@@ -577,7 +572,7 @@ final class SavingTest extends TestCase
 
     public function testRefusesMoreFinishedRoundsThanThePlanHas() : void {
         $state = Tournament::start(new Plan(new Round(new Group('A', ['red', 'blue'], new RoundRobin()))))->toState();
-        $round = ['moved' => [], 'ties' => [], 'cancelled' => [], 'removed' => [], 'order' => []];
+        $round = ['moved' => [], 'ties' => [], 'stoppedGames' => [], 'removedDecidingGames' => [], 'previousOrder' => []];
         $state['finishedRounds'] = [$round, $round];
 
         self::assertRefused($state, 'finishedRounds.1: the plan has only 1 rounds.');

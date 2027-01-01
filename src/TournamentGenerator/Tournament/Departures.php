@@ -6,7 +6,6 @@ namespace TournamentGenerator\Tournament;
 
 use TournamentGenerator\Absence;
 use TournamentGenerator\OpenSpot;
-use TournamentGenerator\Plan;
 use TournamentGenerator\Replacement;
 use TournamentGenerator\Withdrawal;
 
@@ -21,19 +20,17 @@ final readonly class Departures
     /** @var list<WithdrawalEntry> in the order of time */
     public array $withdrawals;
 
-    /** @var list<ReplacementEntry> in the order of time */
+    /** @var array<int,ReplacementEntry> by their place among the changes, in the order of time */
     public array $replacements;
 
     /**
-     * @param list<Entry> $changes
+     * @param array<int,Entry> $changes by their place in the list, in the order of time
      */
     public function __construct(array $changes) {
         $this->withdrawals = array_values(
             array_filter($changes, static fn (Entry $change) : bool => $change instanceof WithdrawalEntry)
         );
-        $this->replacements = array_values(
-            array_filter($changes, static fn (Entry $change) : bool => $change instanceof ReplacementEntry)
-        );
+        $this->replacements = array_filter($changes, static fn (Entry $change) : bool => $change instanceof ReplacementEntry);
     }
 
     public function isEmpty() : bool {
@@ -79,18 +76,13 @@ final readonly class Departures
     }
 
     /**
-     * Whether the entrant left while the round wasn't finished, so that it counts in it.
+     * Whether the entrant withdrew while the round wasn't finished, so that it counts in it. Who was replaced during a
+     * round has no spot in it anymore, see State::leftDuring().
      */
-    public function hasLeftDuring(int|string $id, int $round) : bool {
+    public function hasWithdrawnDuring(int|string $id, int $round) : bool {
         $withdrawal = $this->withdrawalOf($id);
-        if (null !== $withdrawal && !in_array($round, $withdrawal->finished, true)) {
-            return true;
-        }
 
-        return null !== $this->replacedBy($id) && array_any(
-            $this->replacements,
-            static fn (ReplacementEntry $one) : bool => $one->entrant === $id && !in_array($round, $one->finished, true),
-        );
+        return null !== $withdrawal && !in_array($round, $withdrawal->finished, true);
     }
 
     /**
@@ -106,59 +98,72 @@ final readonly class Departures
         return null;
     }
 
-    /**
-     * Who has a spot by now that the entrant had.
+    /*
+     * Who is this now? A replacement applies to what named the old one before it, never to what was recorded after it:
+     * somebody who has been replaced can come back for another one. So whoever asks says since when the id is named:
      *
-     * @param int|string  $id    who had it without any replacement
-     * @param int         $round the index of the round of its group
+     * - $place: its place among the changes, for an entry of the list, a late entrant or a name that a change of the
+     *   plan gave; -1 for the plan the tournament started with,
+     * - $source: for who moved on by a rule, the index of the round whose finishing named them. Only replacements made
+     *   after it was finished apply, the others had been made when it was decided.
+     */
+
+    /**
+     * @param int         $round the index of the round of the spot
      * @param null|string $game  the id of a game with a result, to get who played it
+     *
+     * @return int|string who has by now the spot that the entrant had, or played the game from it
      */
-    public function holder(int|string $id, int $round, ?string $game = null) : int|string {
-        foreach ($this->replacements as $one) {
-            if (
-                $one->entrant === $id
-                && !in_array($round, $one->finished, true)
-                && (null === $game || !in_array($game, $one->kept, true))
-            ) {
-                $id = $one->by;
+    public function holder(int|string $id, int $round, int $place, ?int $source, ?string $game = null) : int|string {
+        $player = $spot = $id;
+        foreach ($this->succession($id, $round, $place, $source) as $one) {
+            // A game that stayed with who played it doesn't move on with the spot
+            if ($player === $spot && (null === $game || !in_array($game, $one->kept, true))) {
+                $player = $one->by;
             }
+            $spot = $one->by;
         }
 
-        return $id;
-    }
-
-    /**
-     * Orders by hand follow those who take over results, and those who left during the round drop out of them.
-     *
-     * @param list<int|string> $ids of an order
-     *
-     * @return list<int|string>
-     */
-    public function standing(array $ids, int $round) : array {
-        $standing = [];
-        foreach ($ids as $id) {
-            $id = $this->takenOver($id, $round);
-            if (!$this->hasLeftDuring($id, $round)) {
-                $standing[] = $id;
-            }
-        }
-
-        return $standing;
+        return $player;
     }
 
     /**
      * @param int $round the index of the round
+     * @param int $place of the entry that names the entrant
      *
      * @return int|string who has the results by now that the entrant had in the round
      */
-    public function takenOver(int|string $id, int $round) : int|string {
-        foreach ($this->replacements as $one) {
-            if (Replacement::TakesOverResults === $one->results && $one->entrant === $id && !in_array($round, $one->finished, true)) {
+    public function takenOver(int|string $id, int $round, int $place) : int|string {
+        $results = $spot = $id;
+        foreach ($this->succession($id, $round, $place, null) as $one) {
+            if ($results === $spot && Replacement::TakesOverResults === $one->results) {
+                $results = $one->by;
+            }
+            $spot = $one->by;
+        }
+
+        return $results;
+    }
+
+    /**
+     * @return list<ReplacementEntry> those that gave the spot of the entrant in the round on, each from who the one
+     *                                before brought in
+     */
+    public function succession(int|string $id, int $round, int $place, ?int $source) : array {
+        $succession = [];
+        foreach ($this->replacements as $at => $one) {
+            if (
+                $at > $place
+                && $one->entrant === $id
+                && !in_array($round, $one->finished, true)
+                && (null === $source || in_array($source, $one->finished, true))
+            ) {
+                $succession[] = $one;
                 $id = $one->by;
             }
         }
 
-        return $id;
+        return $succession;
     }
 
     /**
@@ -208,25 +213,5 @@ final readonly class Departures
         }
 
         return [[] === $gone ? null : Absence::OthersPlay, $gone];
-    }
-
-    /**
-     * @param array<list<int|OpenSpot|string>> $lineups who has each spot without any replacement, by the id of the group
-     *
-     * @return array<list<int|OpenSpot|string>> who has each spot by now
-     */
-    public function substituted(Plan $plan, array $lineups) : array {
-        if ([] === $this->replacements) {
-            return $lineups;
-        }
-        foreach ($lineups as $group => $lineup) {
-            $round = $plan->roundOf($group);
-            $lineups[$group] = array_map(
-                fn (int|OpenSpot|string $id) : int|OpenSpot|string => $id instanceof OpenSpot ? $id : $this->holder($id, $round),
-                $lineup,
-            );
-        }
-
-        return $lineups;
     }
 }

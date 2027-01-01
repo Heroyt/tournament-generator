@@ -275,7 +275,7 @@ final readonly class Game
      * @return array<string,mixed>
      */
     public function toState() : array {
-        return ['id' => $this->id, 'group' => $this->group, 'spots' => $this->spots, 'deciding' => $this->deciding];
+        return ['id' => $this->id, 'group' => $this->group, 'spots' => $this->spots];
     }
 
     /**
@@ -283,9 +283,19 @@ final readonly class Game
      *
      * @param array<list<int|OpenSpot|string>> $lineups  who has each spot, by the id of the group
      * @param array<int,mixed>                 $finished by the index of each finished round
+     * @param array<string,mixed>              $deciding the ids of the deciding games, as keys: which those are is saved
+     *                                                   by the changes that added them
+     * @param string                           ...$more  other keys that the map has
      */
-    public static function fromState(SavedState $state, Plan $plan, array $lineups, array $finished) : self {
-        $state->only('id', 'group', 'spots', 'deciding');
+    public static function fromState(
+        SavedState $state,
+        Plan $plan,
+        array $lineups,
+        array $finished,
+        array $deciding,
+        string ...$more,
+    ) : self {
+        $state->only('id', 'group', 'spots', ...$more);
         $id = $state->string('id');
         $groupId = $state->id('group');
         $group = $plan->groups[$groupId] ?? null;
@@ -314,10 +324,9 @@ final readonly class Game
         }
 
         $spots = $state->ints('spots');
-        $deciding = $state->bool('deciding');
 
         try {
-            $game = self::at($plan, $group, $lineups[$groupId], $id, $spots, $deciding);
+            $game = self::at($plan, $group, $lineups[$groupId], $id, $spots, isset($deciding[$id]));
         } catch (InvalidPlanException $e) {
             throw $state->invalid($e->getMessage(), 'spots', $e);
         }

@@ -221,7 +221,9 @@ final class SettlingTest extends TestCase
         $refusal = self::refusal($tied->orderByHand('A', $order, 'Coin.'));
 
         self::assertSame(
-            "Round 1 can't be finished: the entrant 'c' would move into group 'B' twice.",
+            "Round 1 can't be finished: the entrant 'c' would move into group 'B' twice. Change the rules of the rounds "
+            . 'ahead with changePlan(), so that only one of them takes the entrant; a round that has started is first '
+            . 'reopened with reopenRound().',
             $refusal->getMessage(),
         );
         self::assertNull($refusal->tie);
@@ -447,7 +449,7 @@ final class SettlingTest extends TestCase
         self::assertSame([['red', 1], ['blue', 2], ['gold', 3]], self::standing($settled->table('A')));
         self::assertSame([], $settled->ordersByHandNotCounting());
         self::assertSame(
-            [['change' => 'orderByHand', 'group' => 'A', 'entrants' => ['red', 'blue'], 'reason' => 'A mistake, sorry.']],
+            [['type' => 'orderByHand', 'group' => 'A', 'entrants' => ['red', 'blue'], 'reason' => 'A mistake, sorry.']],
             $settled->toState()['changes'],
         );
     }

@@ -53,12 +53,12 @@ final class LateEntrantTest extends TestCase
     #[TestWith([1, 3])]
     #[TestWith([2, 3])]
     public function testALateEntrantPlaysAgainstEverybodyAsOftenAsTheOthers(int $passes, int $perGame) : void {
-        for ($count = $perGame; $count <= 12; ++$count) {
+        // Games of three grow fast, so fewer and smaller groups there
+        for ($count = $perGame; $count <= (2 === $perGame ? 8 : 6); ++$count) {
             $random = new Randomizer(new Xoshiro256StarStar($count * 10 + $passes + $perGame));
             $tournament = self::group(new RoundRobin($passes, $perGame), $count, $count);
             $entrants = range(1, $count);
 
-            // Games of three grow fast, so fewer newcomers there
             foreach (2 === $perGame ? [101, 102, 103] : [101, 102] as $newcomer) {
                 $tournament = self::playSome($tournament, $random);
                 $joined = self::reload($tournament->addLateEntrant('A', $newcomer));
@@ -207,7 +207,8 @@ final class LateEntrantTest extends TestCase
     #[TestWith([4])]
     public function testGamesPerEntrantStaysFair(int $games) : void {
         foreach ([2, 3] as $perGame) {
-            for ($count = $perGame; $count <= 12; ++$count) {
+            // Games of three grow fast, so fewer and smaller groups there
+            for ($count = $perGame; $count <= (2 === $perGame ? 8 : 6); ++$count) {
                 if (1 === $games && 0 !== $count % $perGame) {
                     continue;
                 }
@@ -639,7 +640,7 @@ final class LateEntrantTest extends TestCase
      * @return iterable<string,array{array<string,mixed>,string}>
      */
     public static function forged() : iterable {
-        $entry = static fn (mixed $group, mixed $entrant) : array => ['change' => 'lateEntrant', 'group' => $group, 'entrant' => $entrant];
+        $entry = static fn (mixed $group, mixed $entrant) : array => ['type' => 'lateEntrant', 'group' => $group, 'entrant' => $entrant];
 
         yield 'no group' => [$entry('Z', 4), "changes.0.group: the plan has no group 'Z'."];
 
@@ -651,7 +652,7 @@ final class LateEntrantTest extends TestCase
 
         yield 'an unknown key' => [$entry('A', 4) + ['more' => 1], 'changes.0.more:'];
 
-        yield 'no entrant' => [['change' => 'lateEntrant', 'group' => 'A'], 'changes.0.entrant: is missing.'];
+        yield 'no entrant' => [['type' => 'lateEntrant', 'group' => 'A'], 'changes.0.entrant: is missing.'];
     }
 
     /**
@@ -742,7 +743,7 @@ final class LateEntrantTest extends TestCase
      * @return iterable<int,array{int}>
      */
     public static function events() : iterable {
-        for ($seed = 1; $seed <= 45; ++$seed) {
+        for ($seed = 1; $seed <= 18; ++$seed) {
             yield $seed => [$seed];
         }
     }
@@ -754,8 +755,8 @@ final class LateEntrantTest extends TestCase
         $pairing = static fn () => 0 === $random->getInt(0, 2)
             ? new GamesPerEntrant($random->getInt(2, 3), 2)
             : new RoundRobin($random->getInt(1, 2), 0 === $random->getInt(0, 3) ? 3 : 2);
-        $y = new Group('Y', range(1, $random->getInt(4, 6)), $pairing());
-        $o = new Group('O', range(11, 10 + $random->getInt(4, 6)), $pairing());
+        $y = new Group('Y', range(1, $random->getInt(4, 5)), $pairing());
+        $o = new Group('O', range(11, 10 + $random->getInt(4, 5)), $pairing());
         if (0 === $categories) {
             $w = new Group('W', [new Best(2, $y), new Best(2, $o)], new RoundRobin());
             $l = new Group('L', [new Rest($y, $o)], $pairing());

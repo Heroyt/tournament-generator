@@ -18,7 +18,7 @@ namespace TournamentGenerator\Tournament;
 interface Entry
 {
     /**
-     * @return array<string,mixed> as it's saved, with the kind of change at the key "change"
+     * @return array<string,mixed> as it's saved, with the kind of change at the key "type"
      */
     public function toState() : array;
 
@@ -26,4 +26,17 @@ interface Entry
      * Whether it's a change of this game, and goes away with it.
      */
     public function isOfGame(string $game) : bool;
+
+    /**
+     * @return null|list<int> the indices of the rounds that were finished when it was made, null if it doesn't matter
+     *                        for the change
+     */
+    public function finishedBefore() : ?array;
+
+    /**
+     * @param list<int> $rounds indices of rounds
+     *
+     * @return Entry the same change, made when these rounds were finished
+     */
+    public function withFinishedBefore(array $rounds) : Entry;
 }

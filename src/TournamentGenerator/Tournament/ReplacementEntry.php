@@ -30,31 +30,39 @@ final readonly class ReplacementEntry implements Entry
         public array $kept,
     ) {}
 
-    /**
-     * @return self the same, as if the round had never been finished
-     */
-    public function withoutRound(int $round) : self {
-        return new self(
-            $this->entrant,
-            $this->by,
-            $this->results,
-            array_values(array_filter($this->finished, static fn (int $other) : bool => $other !== $round)),
-            $this->kept,
-        );
-    }
-
     public function toState() : array {
         return [
-            'change'   => self::KIND,
-            'entrant'  => $this->entrant,
-            'by'       => $this->by,
-            'results'  => $this->results->value,
-            'finished' => $this->finished,
-            'kept'     => $this->kept,
+            'type'           => self::KIND,
+            'entrant'        => $this->entrant,
+            'by'             => $this->by,
+            'resultsAre'     => $this->results->value,
+            'finishedBefore' => $this->finished,
+            'keptGames'      => $this->kept,
         ];
     }
 
     public function isOfGame(string $game) : bool {
         return false;
+    }
+
+    /**
+     * @param array<string,mixed> $games ids of games, as keys
+     *
+     * @return self the same, without these games staying with the old one: they have no result anymore
+     */
+    public function withoutKept(array $games) : self {
+        $kept = array_values(array_filter($this->kept, static fn (string $id) : bool => !isset($games[$id])));
+
+        return $kept === $this->kept
+            ? $this
+            : new self($this->entrant, $this->by, $this->results, $this->finished, $kept);
+    }
+
+    public function finishedBefore() : array {
+        return $this->finished;
+    }
+
+    public function withFinishedBefore(array $rounds) : self {
+        return new self($this->entrant, $this->by, $this->results, $rounds, $this->kept);
     }
 }

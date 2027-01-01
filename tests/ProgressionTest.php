@@ -220,7 +220,8 @@ final class ProgressionTest extends TestCase
 
         self::assertRefused(
             static fn () : Tournament => $tournament->finishRound(),
-            "Round 1 can't be finished: 'red' and 'blue' are level in group 'A', and that decides who moves on or into which group.",
+            "Round 1 can't be finished: 'red' and 'blue' are level in group 'A', and that decides who moves on or into which group. "
+            . 'Set their order with orderByHand(), or add a deciding game with addDecidingGame().',
         );
     }
 
@@ -357,7 +358,7 @@ final class ProgressionTest extends TestCase
 
         self::assertRefused(
             static fn () : Tournament => $tournament->finishRound(),
-            "Round 2 can't be finished: the entrant 'red' would be in round 3 twice, in group 'C' and in group 'C'.",
+            "Round 2 can't be finished: the entrant 'red' would be in group 'C' of round 3 twice.",
         );
     }
 

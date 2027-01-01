@@ -129,11 +129,12 @@ final readonly class Ties
         $changes = array_values(
             array_filter(
                 $this->state->changes,
-                function (Entry $other) use ($order) : bool {
-                    $standing = $other instanceof OrderByHand ? $this->state->standingOrder($other) : null;
+                function (Entry $other, int $place) use ($order) : bool {
+                    $standing = $other instanceof OrderByHand ? $this->state->standingOrder($other, $place) : null;
 
                     return null === $standing || !$order->isOfSameEntrants($standing);
                 },
+                ARRAY_FILTER_USE_BOTH,
             )
         );
 
@@ -172,7 +173,7 @@ final readonly class Ties
             if (!$change instanceof OrderByHand) {
                 continue;
             }
-            $standing = $this->state->standingOrder($change);
+            $standing = $this->state->standingOrder($change, $place);
             // Where those who left made two alike, the later one counts
             $orders[$place] = ($standing ?? $change)->counting(
                 null !== $standing && !array_any($later, $standing->isOfSameEntrants(...)) && $this->isCounting($standing)
@@ -420,7 +421,7 @@ final readonly class Ties
     private function membersOf(Group $group, array $entrants) : array {
         $known = $this->state->lineups->known($group->id);
         foreach ($entrants as $entrant) {
-            if (null === self::idAmong($known, $entrant)) {
+            if (null === Id::among($known, $entrant instanceof Entrant ? $entrant->id() : $entrant)) {
                 $this->refuseOfAnotherGroup($group, $entrant);
             }
         }
@@ -438,7 +439,7 @@ final readonly class Ties
     private function refuseOfAnotherGroup(Group $group, Entrant|int|string $entrant) : void {
         $round = $this->state->plan->roundOf($group->id);
         foreach ($this->state->plan->rounds[$round]->groups as $other) {
-            $id = self::idAmong($this->state->lineups->known($other->id), $entrant);
+            $id = Id::among($this->state->lineups->known($other->id), $entrant instanceof Entrant ? $entrant->id() : $entrant);
             if (null !== $id) {
                 throw new InvalidSettlementException(
                     sprintf(
@@ -548,7 +549,7 @@ final readonly class Ties
         $known = $this->knownInRound($round);
         $chosen = [];
         foreach ($entrants as $entrant) {
-            $id = self::idAmong($known, $entrant);
+            $id = Id::among($known, $entrant instanceof Entrant ? $entrant->id() : $entrant);
             if (null === $id) {
                 return false;
             }
@@ -561,25 +562,13 @@ final readonly class Ties
     /**
      * @param list<int|string> $known
      *
-     * @return null|int|string the id among the known ones of the given entrant, null if it isn't there
-     */
-    private static function idAmong(array $known, Entrant|int|string $entrant) : int|string|null {
-        // As in the whole library, 7 and "7" are the same id
-        $given = (string) ($entrant instanceof Entrant ? $entrant->id() : $entrant);
-
-        return array_find($known, static fn (int|string $id) : bool => (string) $id === $given);
-    }
-
-    /**
-     * @param list<int|string> $known
-     *
      * @return list<int|string> those among them who left the tournament while the round wasn't finished
      */
     private function left(array $known, int $round) : array {
         $departures = $this->state->lineups->departures;
 
         return array_values(
-            array_filter($known, static fn (int|string $id) : bool => $departures->hasLeftDuring($id, $round))
+            array_filter($known, static fn (int|string $id) : bool => $departures->hasWithdrawnDuring($id, $round))
         );
     }
 
@@ -595,7 +584,7 @@ final readonly class Ties
         $ids = [];
         foreach ($entrants as $entrant) {
             $given = $entrant instanceof Entrant ? $entrant->id() : $entrant;
-            $id = self::idAmong($known, $entrant) ?? throw new InvalidSettlementException(
+            $id = Id::among($known, $entrant instanceof Entrant ? $entrant->id() : $entrant) ?? throw new InvalidSettlementException(
                 sprintf('%s has no entrant %s.', $where, Id::shown($given)),
                 SettlementRefusal::ForeignEntrant,
                 $group,
@@ -651,22 +640,14 @@ final readonly class Ties
     }
 
     private function refuseSettling(Group $group, ?Game $game = null) : void {
-        $round = $this->state->plan->roundOf($group->id);
-        if (in_array($round, $this->state->current, true)) {
+        $closed = $this->state->notPlayed($group);
+        if (null === $closed) {
             return;
         }
-        $name = Id::shown($group->id);
-
-        $finished = isset($this->state->finished[$round]);
+        [$finished, $where] = $closed;
 
         throw new InvalidSettlementException(
-            $finished
-                ? sprintf(
-                    "Group %s is in %s, which is finished: its ties can't be settled anymore.",
-                    $name,
-                    $this->state->plan->roundName($round),
-                )
-                : "Group {$name} is in {$this->state->notStarted($round)}",
+            $finished ? "{$where}: its ties can't be settled anymore." : $where,
             $finished ? SettlementRefusal::RoundFinished : SettlementRefusal::RoundNotStarted,
             $group->id,
             game: null === $game ? null : $this->state->shown($game),

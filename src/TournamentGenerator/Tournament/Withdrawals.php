@@ -219,6 +219,27 @@ final readonly class Withdrawals
             );
         }
 
+        $twice = new LineupChanges($state)->certainTwice($plan, $groups, $id);
+        if (null !== $twice) {
+            [$has, $into, $later] = $twice;
+
+            throw $this->refused(
+                sprintf(
+                    "The entrant %s can't come in for %s: they play in group %s, and everybody of it and of group %s "
+                    . 'moves into %s, so they would be in it twice. Take another entrant, or change the rules of that '
+                    . 'round with changePlan() first.',
+                    Id::shown($id),
+                    Id::shown($old),
+                    Id::shown($has->id),
+                    Id::shown($into->id),
+                    $plan->roundName($later),
+                ),
+                LineupRefusal::InLaterRound,
+                [$id],
+                $has->id,
+            );
+        }
+
         try {
             $plan = $plan->withSubstitute(new IdentifiedEntrant($id, $identified->entrant));
         } catch (InvalidPlanException $e) {
@@ -259,12 +280,8 @@ final readonly class Withdrawals
      * @return null|int|string the id of the entrant who is or was in the tournament and reads like this one
      */
     private function find(int|string $given) : int|string|null {
-        $given = (string) $given;
         foreach (array_keys($this->state->plan->groups) as $group) {
-            $id = array_find(
-                $this->state->lineups->held($group),
-                static fn (int|string $id) : bool => (string) $id === $given,
-            );
+            $id = Id::among($this->state->lineups->held($group), $given);
             if (null !== $id) {
                 return $id;
             }

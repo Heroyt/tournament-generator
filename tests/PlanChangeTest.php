@@ -820,13 +820,13 @@ final class PlanChangeTest extends TestCase
 
         yield 'points of an unknown group' => [$set('changes', 1, 'group', 'B'), 'changes.1.group', 'no group'];
 
-        yield 'no points' => [$set('changes', 1, 'points', 0), 'changes.1.points', 'not 0'];
+        yield 'no points' => [$set('changes', 1, 'addedPoints', 0), 'changes.1.addedPoints', 'not 0'];
 
         yield 'no reason' => [$set('changes', 1, 'reason', ''), 'changes.1.reason', 'reason'];
 
-        yield 'a finished round that is none' => [$set('changes', 0, 'finished', [0]), 'changes.0.finished.0', 'finished round'];
+        yield 'a finished round that is none' => [$set('changes', 0, 'finishedBefore', [0]), 'changes.0.finishedBefore.0', 'finished round'];
 
-        yield 'a removed group that the plan has' => [$set('gameNumbers', 0, 'group', 'A'), 'gameNumbers.0.removed', 'has the group'];
+        yield 'a removed group that the plan has' => [$set('gameNumbers', 0, 'group', 'A'), 'gameNumbers.0.groupRemoved', 'has the group'];
 
         yield 'a removed group without games' => [$set('gameNumbers', 0, 'last', 0), 'gameNumbers.0.last', 'not 0'];
     }

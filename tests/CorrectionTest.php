@@ -726,7 +726,7 @@ final class CorrectionTest extends TestCase
 
         // And what was set by hand in the rounds that are being played
         foreach (self::listed($like, 'changes') as $change) {
-            if ('orderByHand' !== $change['change'] || !is_string($change['group'])) {
+            if ('orderByHand' !== $change['type'] || !is_string($change['group'])) {
                 continue;
             }
             $current = array_any(

@@ -64,7 +64,7 @@ final readonly class Result
      * @param list<IdentifiedEntrant> $entrants who played the game
      */
     public static function fromState(SavedState $state, Game $game, array $entrants, bool $lowestScoreWins) : self {
-        $state->only('game', 'positions', 'scores', 'absent');
+        $state->only('game', 'positions', 'scores', 'absentSeats');
         $positions = self::ofEveryone($state, 'positions', $game, count($entrants));
         $scores = $state->isNull('scores') ? null : self::ofEveryone($state, 'scores', $game, count($entrants));
 

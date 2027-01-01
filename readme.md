@@ -181,7 +181,7 @@ $tied = $tied->orderByHand($t, ['cid', 'ann', 'bob'], reason: 'drawn at the desk
 ```
 
 ```text
-Round 1 can't be finished: 'ann' and 'bob' and 'cid' are level in group 'T', and that decides who moves on or into which group.
+Round 1 can't be finished: 'ann' and 'bob' and 'cid' are level in group 'T', and that decides who moves on or into which group. Set their order with orderByHand(), or add a deciding game with addDecidingGame().
 ```
 
 Instead of an order by hand, add a deciding game with `addDecidingGame()`, or end the ranking rules with `DrawingByLot`.

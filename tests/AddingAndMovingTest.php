@@ -471,8 +471,8 @@ final class AddingAndMovingTest extends TestCase
      * @return iterable<string,array{string,mixed,string}>
      */
     public static function damagedChanges() : iterable {
-        $add = ['change' => 'addedGame', 'game' => 'A-7'];
-        $move = ['change' => 'movedGame', 'game' => 'A-7', 'before' => 'A-1', 'finished' => []];
+        $add = ['type' => 'addedGame', 'game' => 'A-7'];
+        $move = ['type' => 'movedGame', 'game' => 'A-7', 'beforeGame' => 'A-1', 'finishedBefore' => []];
 
         yield 'added twice' => ['changes', [$add, $add], "changes.1.game: game 'A-7' is added already."];
 
@@ -484,11 +484,11 @@ final class AddingAndMovingTest extends TestCase
 
         yield 'no number of the group' => ['gameNumbers', [], "game 'A-7' is an added one, but the number of its group is missing."];
 
-        yield 'moved before itself' => ['changes.1.before', 'A-7', "changes.1.before: a game isn't moved before itself."];
+        yield 'moved before itself' => ['changes.1.beforeGame', 'A-7', "changes.1.beforeGame: a game isn't moved before itself."];
 
-        yield 'moved before nothing' => ['changes.1.before', 'A-9', "changes.1.before: the state has no game 'A-9'."];
+        yield 'moved before nothing' => ['changes.1.beforeGame', 'A-9', "changes.1.beforeGame: the state has no game 'A-9'."];
 
-        yield 'a round that is not finished' => ['changes.1.finished', [0], 'changes.1.finished.0: 0 has to be a different finished round.'];
+        yield 'a round that is not finished' => ['changes.1.finishedBefore', [0], 'changes.1.finishedBefore.0: 0 has to be a different finished round.'];
 
         yield 'an unknown value' => ['changes.1.extra', 1, 'changes.1'];
     }

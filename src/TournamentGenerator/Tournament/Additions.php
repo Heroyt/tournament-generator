@@ -122,26 +122,15 @@ final readonly class Additions
     }
 
     private function refuseOtherThanCurrent(Group $group) : void {
-        $round = $this->state->plan->roundOf($group->id);
-        if (in_array($round, $this->state->current, true)) {
+        $closed = $this->state->notPlayed($group);
+        if (null === $closed) {
             return;
         }
-        $name = Id::shown($group->id);
-        if (isset($this->state->finished[$round])) {
-            throw new InvalidGameChangeException(
-                sprintf(
-                    'Group %s is in %s, which is finished: no games can be added to it anymore.',
-                    $name,
-                    $this->state->plan->roundName($round),
-                ),
-                GameChangeRefusal::RoundFinished,
-                group: $group->id,
-            );
-        }
+        [$finished, $where] = $closed;
 
         throw new InvalidGameChangeException(
-            "Group {$name} is in {$this->state->notStarted($round)}",
-            GameChangeRefusal::RoundNotStarted,
+            $finished ? "{$where}: no games can be added to it anymore." : $where,
+            $finished ? GameChangeRefusal::RoundFinished : GameChangeRefusal::RoundNotStarted,
             group: $group->id,
         );
     }
@@ -157,9 +146,7 @@ final readonly class Additions
         $ids = [];
         foreach ($entrants as $entrant) {
             $given = $entrant instanceof Entrant ? $entrant->id() : $entrant;
-            // As in the whole library, 7 and "7" are the same id
-            $id = array_find($known, static fn (int|string $id) : bool => (string) $id === (string) $given)
-                ?? throw $this->foreign($group, $given);
+            $id = Id::among($known, $given) ?? throw $this->foreign($group, $given);
             if ($this->state->lineups->departures->hasLeft($id)) {
                 throw new InvalidGameChangeException(
                     sprintf('%s: the entrant %s has left the tournament and gets no games.', $subject, Id::shown($id)),
@@ -197,10 +184,7 @@ final readonly class Additions
         $round = $this->state->plan->roundOf($group->id);
         $other = array_find(
             $this->state->plan->rounds[$round]->groups,
-            fn (Group $other) : bool => array_any(
-                $this->state->lineups->known($other->id),
-                static fn (int|string $id) : bool => (string) $id === (string) $entrant,
-            ),
+            fn (Group $other) : bool => null !== Id::among($this->state->lineups->known($other->id), $entrant),
         );
 
         return new InvalidGameChangeException(

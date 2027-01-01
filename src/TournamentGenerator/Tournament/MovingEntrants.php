@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace TournamentGenerator\Tournament;
 
 use TournamentGenerator\Exception\CannotFinishRoundException;
+use TournamentGenerator\Exception\FinishRefusal;
 use TournamentGenerator\Exception\InvalidLineupChangeException;
 use TournamentGenerator\Exception\InvalidPlanException;
 use TournamentGenerator\Game;
@@ -12,7 +13,6 @@ use TournamentGenerator\Group;
 use TournamentGenerator\LateEntrant;
 use TournamentGenerator\OpenSpot;
 use TournamentGenerator\OrderByHand;
-use TournamentGenerator\PlanChange;
 use TournamentGenerator\PointsAdjustment;
 
 /**
@@ -54,7 +54,7 @@ final readonly class MovingEntrants
             foreach ($this->lateEntrants() as $change) {
                 if (
                     $this->state->plan->roundOf($change->group) === $this->state->plan->roundOf($target->id)
-                    && in_array($change->id(), $selected[$n] ?? [], true)
+                    && in_array($this->state->lineups->lateHolder($change), $selected[$n] ?? [], true)
                 ) {
                     $late[] = $change;
                 }
@@ -73,7 +73,39 @@ final readonly class MovingEntrants
             )
         );
 
-        return [] === $late ? $this->ordered($moved) : $this->without($late);
+        if ([] !== $late) {
+            return $this->without($late);
+        }
+        $this->refuseTwice($moved);
+
+        return $this->ordered($moved);
+    }
+
+    /**
+     * A replacement made since the round was finished applies to it once it isn't anymore, and then who came in can
+     * have two spots there.
+     *
+     * @throws CannotFinishRoundException
+     */
+    private function refuseTwice(State $moved) : void {
+        $plan = $this->state->plan;
+        $twice = Finishing::duplicate($moved->lineups->byGroup, $plan);
+        if (null === $twice) {
+            return;
+        }
+        [$round, $id, $first, $second] = $twice;
+
+        throw new CannotFinishRoundException(
+            sprintf(
+                "The later rounds can't take the corrected result: %s A replacement made since would apply to them "
+                . 'again, and who came in has a spot there already. Keep the later rounds as they are, with '
+                . 'LaterRounds::Keep.',
+                (string) Finishing::twice($plan, $moved->lineups->byGroup),
+            ),
+            FinishRefusal::EntrantTwice,
+            groups: $first === $second ? [$first] : [$first, $second],
+            entrants: [$id],
+        );
     }
 
     /**
@@ -102,8 +134,11 @@ final readonly class MovingEntrants
                 $ids[] = $change->id();
             }
         }
-        foreach ($this->state->changes as $change) {
-            if ($change instanceof OrderByHand && [] !== array_filter($ids, $change->names(...))) {
+        foreach ($this->state->changes as $place => $change) {
+            if ($change instanceof OrderByHand && [] !== array_filter(
+                $ids,
+                fn (int|string $id) : bool => $this->state->names($change, $place, $id),
+            )) {
                 $dropped[] = $change;
             }
         }
@@ -173,7 +208,11 @@ final readonly class MovingEntrants
             // Where the round after this one was kept as played, and the table says the same as before, it stays kept
             if (isset($corrected[$round])) {
                 $table = $reselection->byTable($round);
-                if (null !== $table && !self::same($table, $old->moved) && self::same($table, $again->moved)) {
+                if (
+                    null !== $table && !self::same($table, $old->moved) && self::same($table, $again->moved)
+                    // Who was kept can be gone from the sources of the rules by now
+                    && $this->stillThere($round, $next)
+                ) {
                     $again = new Finishing($old->moved, $old->ties);
                 }
             }
@@ -181,6 +220,21 @@ final readonly class MovingEntrants
         }
 
         return $finished;
+    }
+
+    /**
+     * @return bool whether the groups that the rules after the round take from have the same entrants as before
+     */
+    private function stillThere(int $round, State $next) : bool {
+        foreach ($this->state->plan->progressions->rulesAfter($round) as [, , $rule]) {
+            foreach ($rule->sources() as $source) {
+                if (!Reselection::sameEntrants($next->lineups->byGroup[$source->id], $this->state->lineups->byGroup[$source->id])) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
     }
 
     /**
@@ -199,18 +253,7 @@ final readonly class MovingEntrants
      * @return list<Entry> the changes as they are with only these rounds finished
      */
     private function changes(array $finished) : array {
-        $changes = $this->state->changes;
-        foreach (array_keys(array_diff_key($this->state->finished, $finished)) as $round) {
-            $changes = array_map(
-                static fn (Entry $change) : Entry => $change instanceof WithdrawalEntry
-                    || $change instanceof ReplacementEntry
-                    || $change instanceof MovedGameEntry
-                    || $change instanceof PlanChange ? $change->withoutRound($round) : $change,
-                $changes,
-            );
-        }
-
-        return $changes;
+        return State::withoutRounds($this->state->changes, ...array_keys(array_diff_key($this->state->finished, $finished)));
     }
 
     /**
@@ -557,15 +600,7 @@ final readonly class MovingEntrants
         $plan = $this->state->plan;
         // A game that's played again is no longer one that stayed with whoever was replaced
         $changes = array_map(
-            static fn (Entry $change) : Entry => $change instanceof ReplacementEntry
-                ? new ReplacementEntry(
-                    $change->entrant,
-                    $change->by,
-                    $change->results,
-                    $change->finished,
-                    array_values(array_filter($change->kept, static fn (string $id) : bool => !isset($lost[$id]))),
-                )
-                : $change,
+            static fn (Entry $change) : Entry => $change instanceof ReplacementEntry ? $change->withoutKept($lost) : $change,
             $changes,
         );
 

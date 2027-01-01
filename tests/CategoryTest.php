@@ -579,7 +579,7 @@ final class CategoryTest extends TestCase
 
         self::assertRefused(
             "Round 1 of category 'x' can't be finished: 1 and 2 and 3 are level in group 'g', and that decides who moves on "
-            . 'or into which group.',
+            . 'or into which group. Set their order with orderByHand(), or add a deciding game with addDecidingGame().',
             static fn () => $tournament->finishRound('x'),
         );
         self::assertRefused(

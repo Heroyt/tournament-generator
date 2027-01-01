@@ -201,6 +201,41 @@ final readonly class Progressions
     }
 
     /**
+     * @param array<int,Finishing> $finished by the index of each finished round
+     *
+     * @return array<array<int,int>> by group and spot of lineups(): the round whose finishing filled the spot, missing
+     *                               for the entrants that the plan names
+     */
+    public function sources(array $finished) : array {
+        $from = [];
+        foreach ($finished as $round => $done) {
+            foreach ($this->rules[$round] as $n => [$group, $entry]) {
+                $from[$group->id][$entry] = [$round, count($done->moved[$n])];
+            }
+        }
+        $sources = [];
+        foreach ($from as $id => $entries) {
+            $spot = 0;
+            foreach ($this->groups[$id]->entries as $i => $entry) {
+                if (!$entry instanceof ProgressionRule) {
+                    ++$spot;
+
+                    continue;
+                }
+                [$round, $moved] = $entries[$i] ?? [null, 0];
+                // As many spots as lineups() gives it
+                for ($left = max($moved, count($this->openSpots[$id][$i])); $left > 0; --$left, ++$spot) {
+                    if (null !== $round) {
+                        $sources[$id][$spot] = $round;
+                    }
+                }
+            }
+        }
+
+        return $sources;
+    }
+
+    /**
      * The spots that the rules of a finished round fill, as lineups() lays them out.
      *
      * @param array<int,Finishing> $finished by the index of each finished round

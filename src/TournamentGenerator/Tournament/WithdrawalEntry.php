@@ -26,22 +26,24 @@ final readonly class WithdrawalEntry implements Entry
         public array $finished,
     ) {}
 
-    /**
-     * @return self the same, as if the round had never been finished
-     */
-    public function withoutRound(int $round) : self {
-        return new self(
-            $this->entrant,
-            $this->games,
-            array_values(array_filter($this->finished, static fn (int $other) : bool => $other !== $round)),
-        );
-    }
-
     public function toState() : array {
-        return ['change' => self::KIND, 'entrant' => $this->entrant, 'games' => $this->games->value, 'finished' => $this->finished];
+        return [
+            'type'           => self::KIND,
+            'entrant'        => $this->entrant,
+            'gamesAre'       => $this->games->value,
+            'finishedBefore' => $this->finished,
+        ];
     }
 
     public function isOfGame(string $game) : bool {
         return false;
+    }
+
+    public function finishedBefore() : array {
+        return $this->finished;
+    }
+
+    public function withFinishedBefore(array $rounds) : self {
+        return new self($this->entrant, $this->games, $rounds);
     }
 }

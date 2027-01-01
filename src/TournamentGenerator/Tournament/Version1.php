@@ -48,16 +48,17 @@ final readonly class Version1
      * @return array<mixed>
      */
     private static function finishedRound(array $round, string $path) : array {
-        $round = self::add($round, 'cancelled', [], $path);
-        $round = self::add($round, 'removed', [], $path);
+        $round = self::add($round, 'stoppedGames', [], $path);
+        $round = self::add($round, 'removedDecidingGames', [], $path);
 
-        return self::add($round, 'order', null, $path);
+        return self::add($round, 'previousOrder', null, $path);
     }
 
     /**
-     * Version 2 has one list of all that was done by hand, in the order of time. Version 1 had the deciding games among
-     * the games and the orders by hand in a list of their own, without an order between the two: the deciding games come
-     * first, in the order of the games, then the orders by hand in their order.
+     * Version 2 has one list of all that was done by hand, in the order of time. Version 1 said at each game whether it's
+     * a deciding one, which version 2 only says by the change that added it, and had the orders by hand in a list of
+     * their own, without an order between the two: the deciding games come first, in the order of the games, then the
+     * orders by hand in their order.
      *
      * @param array<mixed> $state
      *
@@ -70,17 +71,23 @@ final readonly class Version1
         $orders = $saved->value('ordersByHand');
         assert(is_array($orders));
         $changes = $paths = [];
-        $games = $state['games'] ?? null;
-        foreach (is_array($games) ? $games : [] as $game) {
-            // A game that isn't shaped as expected is refused before the changes are read
-            if (is_array($game) && true === ($game['deciding'] ?? null)) {
-                $changes[] = ['change' => AddedDecidingGameEntry::KIND, 'game' => $game['id'] ?? null];
+        foreach ($saved->maps('games') as $game) {
+            if ($game->bool('deciding')) {
+                $changes[] = ['type' => AddedDecidingGameEntry::KIND, 'game' => $game->string('id')];
             }
         }
+        $games = $state['games'];
+        assert(is_array($games));
+        foreach ($games as $i => $game) {
+            assert(is_array($game));
+            unset($game['deciding']);
+            $games[$i] = $game;
+        }
+        $state['games'] = $games;
         foreach ($orders as $i => $order) {
             assert(is_array($order));
             $paths[count($changes)] = "ordersByHand.{$i}";
-            $changes[] = self::add($order, 'change', OrderByHand::KIND, "ordersByHand.{$i}.");
+            $changes[] = self::add($order, 'type', OrderByHand::KIND, "ordersByHand.{$i}.");
         }
         unset($state['ordersByHand']);
 

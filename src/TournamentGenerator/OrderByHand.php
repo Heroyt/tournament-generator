@@ -5,9 +5,9 @@ declare(strict_types=1);
 namespace TournamentGenerator;
 
 use Closure;
-use TournamentGenerator\Progression\BestAcross;
 use TournamentGenerator\Tournament\Entry;
 use TournamentGenerator\Tournament\Reason;
+use TournamentGenerator\Tournament\TimelessEntry;
 
 /**
  * An order of level entrants that the organiser set, and why: of a group, or of entrants of different groups whom a
@@ -27,6 +27,8 @@ use TournamentGenerator\Tournament\Reason;
  */
 final readonly class OrderByHand implements Change, Entry
 {
+    use TimelessEntry;
+
     /** The kind of change in a saved state */
     public const string KIND = 'orderByHand';
 
@@ -176,7 +178,7 @@ final readonly class OrderByHand implements Change, Entry
         $round = null === $this->group ? ['round' => $this->round] : [];
 
         return [
-            'change'   => self::KIND,
+            'type'     => self::KIND,
             'group'    => $this->group,
             ...$round,
             'entrants' => $this->ids,
@@ -201,7 +203,7 @@ final readonly class OrderByHand implements Change, Entry
      */
     public static function fromState(SavedState $state, Plan $plan, array $lineups, array $finished) : self {
         $across = $state->isNull('group');
-        $state->only('change', 'group', 'entrants', 'reason', ...($across ? ['round'] : []));
+        $state->only('type', 'group', 'entrants', 'reason', ...($across ? ['round'] : []));
         $group = $across ? null : $state->startedGroup('group', $plan, $finished);
         $round = $across ? self::comparingRound($state, $plan, $finished) : null;
         $ids = $state->ids('entrants');
@@ -237,7 +239,8 @@ final readonly class OrderByHand implements Change, Entry
     }
 
     /**
-     * The round of an order across groups: one that has started and has a rule that compares across.
+     * The round of an order across groups: one that has started. A changed plan may have no rule that compares across
+     * its groups anymore, then the order doesn't count.
      *
      * @param array<int,mixed> $finished
      */
@@ -245,9 +248,6 @@ final readonly class OrderByHand implements Change, Entry
         $round = $state->int('round');
         if ($round < 0 || $round >= count($plan->rounds) || !$plan->hasStarted($round, $finished)) {
             throw $state->invalid(sprintf('there is no started round with the index %d.', $round), 'round');
-        }
-        if (!array_any($plan->progressions->rulesAfter($round), static fn (array $rule) : bool => $rule[2] instanceof BestAcross)) {
-            throw $state->invalid(sprintf('no rule compares across the groups of %s.', $plan->roundName($round)), 'round');
         }
 
         return $round;

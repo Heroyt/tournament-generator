@@ -791,19 +791,19 @@ final class WithdrawalTest extends TestCase
         self::assertIsArray($state['results']);
         $result = $state['results'][0];
         self::assertIsArray($result);
-        self::assertSame([0], $result['absent']);
+        self::assertSame([0], $result['absentSeats']);
 
         $forged = [
             'changes.0.entrant'    => ['changes' => [['entrant' => 9] + $withdrawal, $replacement]],
-            'changes.0.games'      => ['changes' => [['games' => 'eaten'] + $withdrawal, $replacement]],
-            'changes.0.finished.0' => ['changes' => [['finished' => [0]] + $withdrawal, $replacement]],
+            'changes.0.gamesAre'   => ['changes' => [['gamesAre' => 'eaten'] + $withdrawal, $replacement]],
+            'changes.0.finishedBefore.0' => ['changes' => [['finishedBefore' => [0]] + $withdrawal, $replacement]],
             'changes.1.entrant'    => ['changes' => [$withdrawal, ['entrant' => 9] + $replacement]],
             'changes.1.by'         => ['changes' => [$withdrawal, ['by' => 1] + $replacement]],
-            'changes.1.results'    => ['changes' => [$withdrawal, ['results' => 'some'] + $replacement]],
-            'changes.1.kept.0'     => ['changes' => [$withdrawal, ['kept' => ['A-9']] + $replacement]],
+            'changes.1.resultsAre' => ['changes' => [$withdrawal, ['resultsAre' => 'some'] + $replacement]],
+            'changes.1.keptGames.0' => ['changes' => [$withdrawal, ['keptGames' => ['A-9']] + $replacement]],
             'changes:'             => ['changes' => [$withdrawal, ['by' => 2] + $replacement]],
-            'results.0.absent.0'   => ['results' => [['absent' => [1]] + $result]],
-            'results.0.positions'  => ['results' => [array_diff_key($result, ['absent' => 0])]],
+            'results.0.absentSeats.0' => ['results' => [['absentSeats' => [1]] + $result]],
+            'results.0.positions'  => ['results' => [array_diff_key($result, ['absentSeats' => 0])]],
         ];
         foreach ($forged as $path => $changed) {
             $refusal = self::refusal(InvalidStateException::class, static fn () => Tournament::fromState(self::throughJson($changed + $state)));

@@ -29,11 +29,7 @@ final readonly class Adjustments
         $given = $entrant instanceof Entrant ? $entrant->id() : $entrant;
         $this->refuseOtherThanCurrent($group, $given);
         $name = Id::shown($group->id);
-        // As in the whole library, 7 and "7" are the same id
-        $id = array_find(
-            $this->state->members($group->id),
-            static fn (int|string $one) : bool => (string) $one === (string) $given,
-        );
+        $id = Id::among($this->state->members($group->id), $given);
         if (null === $id) {
             $by = $this->state->lineups->departures->replacedBy($given);
 
@@ -114,36 +110,25 @@ final readonly class Adjustments
     }
 
     private function refuseOtherThanCurrent(Group $group, int|string $entrant) : void {
-        $plan = $this->state->plan;
-        $round = $plan->roundOf($group->id);
-        if (in_array($round, $this->state->current, true)) {
+        $closed = $this->state->notPlayed($group);
+        if (null === $closed) {
             return;
         }
-        $name = Id::shown($group->id);
-        $category = $plan->categoryOfRound($round);
+        [$finished, $where] = $closed;
+        $category = $this->state->plan->categoryOfRound($this->state->plan->roundOf($group->id));
 
-        throw isset($this->state->finished[$round])
-            ? new InvalidPointsAdjustmentException(
-                sprintf(
-                    'Group %s is in %s, which is finished: its table has decided who moved on. Reopen it with '
-                    . 'reopenRound(%s), change the points and finish it again.',
-                    $name,
-                    $plan->roundName($round),
+        throw new InvalidPointsAdjustmentException(
+            $finished
+                ? sprintf(
+                    '%s: its table has decided who moved on. Reopen it with reopenRound(%s), change the points and '
+                    . 'finish it again.',
+                    $where,
                     null === $category ? '' : Id::shown($category->id),
-                ),
-                PointsRefusal::RoundFinished,
-                $group->id,
-                $entrant,
-            )
-            : new InvalidPointsAdjustmentException(
-                sprintf(
-                    'Group %s is in %s Points can only be added or taken in groups of rounds that are being played.',
-                    $name,
-                    $this->state->notStarted($round),
-                ),
-                PointsRefusal::RoundNotStarted,
-                $group->id,
-                $entrant,
-            );
+                )
+                : "{$where} Points can only be added or taken in groups of rounds that are being played.",
+            $finished ? PointsRefusal::RoundFinished : PointsRefusal::RoundNotStarted,
+            $group->id,
+            $entrant,
+        );
     }
 }

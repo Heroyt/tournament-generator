@@ -453,7 +453,13 @@ final readonly class Selection
             }
         }
 
-        return $this->refused($problem->message, $problem->refusal, groups: $problem->groups, entrants: $problem->entrants);
+        // Nothing about the results can change this, only the plan of what comes after
+        $way = FinishRefusal::EntrantTwice === $problem->refusal
+            ? ' Change the rules of the rounds ahead with changePlan(), so that only one of them takes the entrant; a '
+              . 'round that has started is first reopened with reopenRound().'
+            : '';
+
+        return $this->refused($problem->message . $way, $problem->refusal, groups: $problem->groups, entrants: $problem->entrants);
     }
 
     /**
@@ -900,7 +906,7 @@ final readonly class Selection
         $allowed = [];
         foreach ($rule->sources() as $source) {
             foreach ($this->lineups->known($source->id) as $id) {
-                if (!$this->lineups->departures->hasLeftDuring($id, $this->round)) {
+                if (!$this->lineups->departures->hasWithdrawnDuring($id, $this->round)) {
                     $allowed[$id] = $id;
                 }
             }
@@ -1081,7 +1087,7 @@ final readonly class Selection
 
         $how = null === $tie->group
             ? ' Set their order by hand, ' . OrderByHand::howToOrderAcross($this->plan, $this->round) . '.'
-            : '';
+            : ' Set their order with orderByHand(), or add a deciding game with addDecidingGame().';
 
         return $this->refused(
             "{$names} are level {$where}, and that decides who moves on or into which group.{$more}{$how}",

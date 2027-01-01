@@ -65,13 +65,15 @@ final readonly class Finishing
         }
         [$round, $id, $first, $second] = $twice;
 
-        return sprintf(
-            'the entrant %s would be in %s twice, in group %s and in group %s.',
-            Id::shown($id),
-            $plan->roundName($round),
-            Id::shown($first),
-            Id::shown($second),
-        );
+        return $first === $second
+            ? sprintf('the entrant %s would be in group %s of %s twice.', Id::shown($id), Id::shown($first), $plan->roundName($round))
+            : sprintf(
+                'the entrant %s would be in %s twice, in group %s and in group %s.',
+                Id::shown($id),
+                $plan->roundName($round),
+                Id::shown($first),
+                Id::shown($second),
+            );
     }
 
     /**
@@ -112,26 +114,33 @@ final readonly class Finishing
 
         return [
             ...(null === $category ? [] : ['category' => $category->id]),
-            'moved'     => $moved,
-            'ties'      => array_map(static fn (array $tie) : array => ['group' => $tie[0], 'entrants' => $tie[1]], $this->ties),
-            'cancelled' => $this->cancelled,
-            'removed'   => array_map(
-                static fn (array $removed) : array => ['game' => $removed[0]->toState(), 'after' => $removed[1]],
+            'moved'                => $moved,
+            'ties'                 => array_map(static fn (array $tie) : array => ['group' => $tie[0], 'entrants' => $tie[1]], $this->ties),
+            'stoppedGames'         => $this->cancelled,
+            'removedDecidingGames' => array_map(
+                static fn (array $removed) : array => [...$removed[0]->toState(), 'afterGame' => $removed[1]],
                 $this->removed,
             ),
-            'order' => $this->order,
+            'previousOrder' => $this->order,
         ];
     }
 
     /**
      * A finished round as it was saved. It isn't decided again, but everything it names has to fit the plan.
      *
-     * @param int             $round    the index of the round
-     * @param array<int,self> $previous the rounds finished before, by their index
-     * @param list<Entry>     $changes  with the withdrawals and replacements
+     * @param int              $round    the index of the round
+     * @param array<int,self>  $previous the rounds finished before, by their index
+     * @param array<int,Entry> $changes  by their place in the list: what says who has which spot
      */
     public static function fromState(SavedState $state, Plan $plan, int $round, array $previous, array $changes) : self {
-        $state->only('moved', 'ties', 'cancelled', 'removed', 'order', ...([] === $plan->categories ? [] : ['category']));
+        $state->only(
+            'moved',
+            'ties',
+            'stoppedGames',
+            'removedDecidingGames',
+            'previousOrder',
+            ...([] === $plan->categories ? [] : ['category']),
+        );
         $standing = new Lineups($plan, $previous, $changes);
         $lineups = $standing->byGroup;
         // Who had withdrawn when the round was finished
@@ -215,13 +224,13 @@ final readonly class Finishing
         }
 
         // Whether the games named here fit the others is checked once all of them are read
-        $order = $state->isNull('order') ? null : $state->strings('order');
+        $order = $state->isNull('previousOrder') ? null : $state->strings('previousOrder');
         if (null !== $order && count(array_unique($order)) < count($order)) {
-            throw $state->invalid('a game is there twice.', 'order');
+            throw $state->invalid('a game is there twice.', 'previousOrder');
         }
 
         return $finished->withUndo(
-            $state->strings('cancelled'),
+            $state->strings('stoppedGames'),
             self::removedFromState($state, $plan, $round, $lineups, $previous),
             $order,
         );
@@ -241,16 +250,16 @@ final readonly class Finishing
         array $previous,
     ) : array {
         $removed = [];
-        foreach ($state->maps('removed') as $entry) {
-            $entry->only('game', 'after');
-            $game = Game::fromState($entry->map('game'), $plan, $lineups, $previous);
-            if (!$game->deciding || $plan->roundOf($game->group) !== $round) {
+        foreach ($state->maps('removedDecidingGames') as $entry) {
+            $id = $entry->string('id');
+            $game = Game::fromState($entry, $plan, $lineups, $previous, [$id => true], 'afterGame');
+            if ($plan->roundOf($game->group) !== $round) {
                 throw $entry->invalid(
                     sprintf('only a deciding game of %s can have been removed here.', $plan->roundName($round)),
-                    'game',
+                    'group',
                 );
             }
-            $removed[] = [$game, $entry->isNull('after') ? null : $entry->string('after')];
+            $removed[] = [$game, $entry->isNull('afterGame') ? null : $entry->string('afterGame')];
         }
 
         return $removed;

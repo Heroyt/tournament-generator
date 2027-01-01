@@ -74,7 +74,7 @@ final readonly class TableBuilder
             $marks = $this->marks($ids);
             $behind = [];
             foreach ($ids as $id) {
-                if ($this->state->lineups->departures->hasLeftDuring($id, $round)) {
+                if ($this->state->lineups->departures->hasWithdrawnDuring($id, $round)) {
                     $behind[spl_object_id($this->state->plan->entrant($id))] = true;
                 }
             }
@@ -262,12 +262,16 @@ final readonly class TableBuilder
      */
     private function adjusted(array $groups) : array {
         $points = [];
-        foreach ($this->state->changes as $change) {
+        foreach ($this->state->changes as $place => $change) {
             if (!$change instanceof PointsAdjustment || !isset($groups[$change->group])) {
                 continue;
             }
             // They go with the results to whoever takes those over
-            $id = $this->state->lineups->departures->takenOver($change->id(), $this->state->plan->roundOf($change->group));
+            $id = $this->state->lineups->departures->takenOver(
+                $change->id(),
+                $this->state->plan->roundOf($change->group),
+                $place,
+            );
             $object = spl_object_id($this->state->plan->entrant($id));
             $points[$object] = ($points[$object] ?? 0) + $change->points;
         }

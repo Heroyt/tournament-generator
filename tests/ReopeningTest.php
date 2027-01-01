@@ -299,7 +299,7 @@ final class ReopeningTest extends TestCase
 
         $reopened = self::reload($added->reopenRound(dropChanges: true));
         self::assertSame(
-            [['group' => 'W', 'last' => $count + 1, 'taken' => [$count + 1]]],
+            [['group' => 'W', 'last' => $count + 1, 'skippedNumbers' => [$count + 1]]],
             $reopened->toState()['gameNumbers'],
         );
         // The same results give the same games again
@@ -327,9 +327,9 @@ final class ReopeningTest extends TestCase
         $entrants = array_map(static fn ($row) => $row->entrant->id(), $bigger->table('W')->rows);
         $more = self::reload($bigger->addDecidingGame('W', array_slice($entrants, 0, 2)));
         self::assertContains('W-' . ($highest + 1), self::ids($more->games('W')));
-        self::assertSame([$count + 1], self::listed($other, 'gameNumbers')[0]['taken']);
+        self::assertSame([$count + 1], self::listed($other, 'gameNumbers')[0]['skippedNumbers']);
         $again = self::reload($more->reopenRound(dropChanges: true));
-        self::assertSame([$count + 1, $highest + 1], self::listed($again, 'gameNumbers')[0]['taken']);
+        self::assertSame([$count + 1, $highest + 1], self::listed($again, 'gameNumbers')[0]['skippedNumbers']);
     }
 
     #[TestWith(['state-version-1-finished-round'])]
@@ -393,41 +393,35 @@ final class ReopeningTest extends TestCase
      * @return iterable<string,array{string,mixed,string}>
      */
     public static function damagedRecords() : iterable {
-        $game = ['id' => 'A-7', 'group' => 'A', 'spots' => [0, 1], 'deciding' => true];
+        $game = ['id' => 'A-7', 'group' => 'A', 'spots' => [0, 1]];
 
         yield 'a cancelled game that is not' => [
-            'cancelled',
+            'stoppedGames',
             ['A-1'],
-            "finishedRounds.0.cancelled.0: 'A-1' has to be a different cancelled game of round 1.",
+            "finishedRounds.0.stoppedGames.0: 'A-1' has to be a different cancelled game of round 1.",
         ];
 
         yield 'a removed game that is there' => [
-            'removed',
-            [['game' => ['id' => 'A-1'] + $game, 'after' => null]],
-            "finishedRounds.0.removed.0.game.id: the state already has a game 'A-1'.",
-        ];
-
-        yield 'a removed game that does not decide' => [
-            'removed',
-            [['game' => ['deciding' => false] + $game, 'after' => null]],
-            'finishedRounds.0.removed.0.game: only a deciding game of round 1 can have been removed here.',
+            'removedDecidingGames',
+            [['id' => 'A-1', 'afterGame' => null] + $game],
+            "finishedRounds.0.removedDecidingGames.0.id: the state already has a game 'A-1'.",
         ];
 
         yield 'a removed game after none' => [
-            'removed',
-            [['game' => $game, 'after' => 'A-9']],
-            "finishedRounds.0.removed.0.after: the state has no game 'A-9'.",
+            'removedDecidingGames',
+            [$game + ['afterGame' => 'A-9']],
+            "finishedRounds.0.removedDecidingGames.0.afterGame: the state has no game 'A-9'.",
         ];
 
         yield 'a removed game that no change added' => [
-            'removed',
-            [['game' => $game, 'after' => null], ['game' => ['id' => 'A-6'] + $game, 'after' => null]],
+            'removedDecidingGames',
+            [$game + ['afterGame' => null], ['id' => 'A-6', 'afterGame' => null] + $game],
             "the state already has a game 'A-6'.",
         ];
 
-        yield 'an order of a game there never was' => ['order', ['F-9'], "finishedRounds.0.order.0: the state has no game 'F-9'."];
+        yield 'an order of a game there never was' => ['previousOrder', ['F-9'], "finishedRounds.0.previousOrder.0: the state has no game 'F-9'."];
 
-        yield 'a game twice in the order' => ['order', ['A-1', 'A-1'], 'finishedRounds.0.order: a game is there twice.'];
+        yield 'a game twice in the order' => ['previousOrder', ['A-1', 'A-1'], 'finishedRounds.0.previousOrder: a game is there twice.'];
     }
 
     public function testRefusesDamagedTakenNumbers() : void {
@@ -439,9 +433,9 @@ final class ReopeningTest extends TestCase
         self::assertIsArray($number);
 
         foreach ([
-            [['taken' => []], 'gameNumbers.0.taken: the numbers have to end with the last one'],
-            [['taken' => [2, 1]], 'gameNumbers.0.taken.1: numbers from 1 to'],
-            [['taken' => [1]], 'gameNumbers.0.taken: the numbers have to end with the last one'],
+            [['skippedNumbers' => []], 'gameNumbers.0.skippedNumbers: the numbers have to end with the last one'],
+            [['skippedNumbers' => [2, 1]], 'gameNumbers.0.skippedNumbers.1: numbers from 1 to'],
+            [['skippedNumbers' => [1]], 'gameNumbers.0.skippedNumbers: the numbers have to end with the last one'],
         ] as [$change, $message]) {
             $damaged = $state;
             $damaged['gameNumbers'] = [$change + $number];

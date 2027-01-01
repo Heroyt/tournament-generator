@@ -20,7 +20,7 @@ final class UpgradedState
             foreach ($state['finishedRounds'] as $i => $round) {
                 if (is_array($round)) {
                     // What reopening a round needs and version 1 didn't know
-                    $state['finishedRounds'][$i] = [...$round, 'cancelled' => [], 'removed' => [], 'order' => null];
+                    $state['finishedRounds'][$i] = [...$round, 'stoppedGames' => [], 'removedDecidingGames' => [], 'previousOrder' => null];
                 }
             }
         }
@@ -30,6 +30,13 @@ final class UpgradedState
                 // One list of all changes by hand: the deciding games, then the orders
                 $key = 'changes';
                 $value = self::changes($state['games'], $value);
+            }
+            if ('games' === $key && is_array($value)) {
+                // Which games are deciding ones is said by the changes only
+                $value = array_map(
+                    static fn (mixed $game) : mixed => is_array($game) ? array_diff_key($game, ['deciding' => true]) : $game,
+                    $value,
+                );
             }
             $upgraded[$key] = $value;
         }
@@ -46,12 +53,12 @@ final class UpgradedState
         foreach ($games as $game) {
             assert(is_array($game));
             if ($game['deciding']) {
-                $changes[] = ['change' => 'decidingGame', 'game' => $game['id']];
+                $changes[] = ['type' => 'decidingGame', 'game' => $game['id']];
             }
         }
         foreach ($orders as $order) {
             assert(is_array($order));
-            $changes[] = ['change' => 'orderByHand', ...$order];
+            $changes[] = ['type' => 'orderByHand', ...$order];
         }
 
         return $changes;

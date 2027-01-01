@@ -16,6 +16,19 @@ final class Id
     }
 
     /**
+     * As in the whole library, 7 and "7" are the same id.
+     *
+     * @param array<int|string> $ids
+     *
+     * @return null|int|string the one among them that reads like the given one, with its own type
+     */
+    public static function among(array $ids, int|string $id) : int|string|null {
+        $given = (string) $id;
+
+        return array_find($ids, static fn (int|string $one) : bool => (string) $one === $given);
+    }
+
+    /**
      * @param array<int|string> $ids
      */
     public static function listed(array $ids, string $between = ' and ') : string {

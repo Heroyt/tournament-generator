@@ -15,11 +15,13 @@ use TournamentGenerator\Id;
 use TournamentGenerator\IdentifiedEntrant;
 use TournamentGenerator\LateEntrant;
 use TournamentGenerator\Limits;
+use TournamentGenerator\OpenSpot;
 use TournamentGenerator\OrderByHand;
 use TournamentGenerator\Pairing\JoinablePairing;
 use TournamentGenerator\Plan;
 use TournamentGenerator\PointsAdjustment;
 use TournamentGenerator\Progression\ProgressionRule;
+use TournamentGenerator\Progression\Rest;
 
 /**
  * Changing who plays in a group of the current rounds: a late entrant joins it, or is removed from it again. The group
@@ -49,10 +51,9 @@ final readonly class LineupChanges
                 [$id],
             );
         }
-        // As in the whole library, 7 and "7" are the same id
         foreach ($this->state->plan->groups as $otherGroup) {
             // Also who played there and was replaced
-            $known = array_find($this->state->members($otherGroup->id), static fn (int|string $one) : bool => (string) $one === (string) $id);
+            $known = Id::among($this->state->members($otherGroup->id), $id);
             if (null === $known) {
                 continue;
             }
@@ -108,6 +109,26 @@ final readonly class LineupChanges
                 previous: $e,
             );
         }
+        $twice = $this->certainTwice($plan, [$group], $id);
+        if (null !== $twice) {
+            [$has, , $later] = $twice;
+
+            throw new InvalidLineupChangeException(
+                sprintf(
+                    'Group %s can\'t take the entrant %s, who plays in group %s: everybody of both groups moves into %s, '
+                    . 'so they would be in it twice. Take another entrant, or change the rules of that round with '
+                    . 'changePlan() first.',
+                    $name,
+                    Id::shown($id),
+                    Id::shown($has->id),
+                    $plan->roundName($later),
+                ),
+                LineupRefusal::InLaterRound,
+                $group->id,
+                [$id],
+                $has->id,
+            );
+        }
         $joined = $this->reshaped($plan, $group, $id);
 
         return $joined->with(changes: [...$joined->changes, new LateEntrant($group->id, $plan->entrant($id), $id)]);
@@ -125,7 +146,7 @@ final readonly class LineupChanges
             static fn (IdentifiedEntrant $one) : int|string => $one->id(),
             $this->state->plan->lateEntrants($group->id),
         );
-        $id = array_find($late, static fn (int|string $id) : bool => (string) $id === (string) $given);
+        $id = Id::among($late, $given);
         if (null === $id) {
             throw new InvalidLineupChangeException(
                 sprintf(
@@ -155,6 +176,24 @@ final readonly class LineupChanges
         $this->refuseLeft($group, $id);
         // The one who joined last has the last spot
         $spot = count($this->state->lineups->byGroup[$group->id]) - 1;
+        // Replaced and back for another one since, so the spot they joined with is somebody else's
+        $holder = $this->state->lineups->byGroup[$group->id][$spot];
+        if ($holder !== $id) {
+            assert(!$holder instanceof OpenSpot);
+
+            throw new InvalidLineupChangeException(
+                sprintf(
+                    'Group %s: the spot that the entrant %s joined with is %s\'s since a replacement, so it can\'t be '
+                    . 'removed. Withdraw %3$s instead.',
+                    $name,
+                    Id::shown($id),
+                    Id::shown($holder),
+                ),
+                LineupRefusal::Replaced,
+                $group->id,
+                [$holder],
+            );
+        }
         $own = array_values(
             array_filter($this->state->games($group), static fn (Game $game) : bool => in_array($spot, $game->spots, true))
         );
@@ -196,13 +235,14 @@ final readonly class LineupChanges
             );
         }
 
-        $adjustments = array_values(
-            array_filter(
-                $this->state->changes,
-                static fn (Entry $change) : bool => $change instanceof PointsAdjustment
-                    && $change->group === $group->id
-                    && $change->id() === $id,
-            )
+        $round = $this->state->plan->roundOf($group->id);
+        $departures = $this->state->lineups->departures;
+        $adjustments = array_filter(
+            $this->state->changes,
+            static fn (Entry $change, int $place) : bool => $change instanceof PointsAdjustment
+                && $change->group === $group->id
+                && $departures->takenOver($change->id(), $round, $place) === $id,
+            ARRAY_FILTER_USE_BOTH,
         );
         if ([] !== $adjustments) {
             throw new InvalidLineupChangeException(
@@ -234,17 +274,17 @@ final readonly class LineupChanges
                 previous: $e,
             );
         }
-        $round = $this->state->plan->roundOf($group->id);
         // Before the games change: an order that names them can't be kept, as nobody may be left with its ids
         $kept = array_values(
             array_filter(
                 $this->state->changes,
-                fn (Entry $change) : bool => match (true) {
+                fn (Entry $change, int $place) : bool => match (true) {
                     $change instanceof LateEntrant => !$change->isOf($group->id, $id),
-                    $change instanceof OrderByHand => !$change->names($id)
-                        || ($change->round ?? $this->state->plan->roundOf((string) $change->group)) !== $round,
+                    $change instanceof OrderByHand => ($change->round ?? $this->state->plan->roundOf((string) $change->group)) !== $round
+                        || !$this->state->names($change, $place, $id),
                     default                        => true,
                 },
+                ARRAY_FILTER_USE_BOTH,
             )
         );
 
@@ -268,18 +308,7 @@ final readonly class LineupChanges
         $state = $this->state;
         $lineups = new Lineups($plan, $state->finished, $state->changes)->byGroup;
         // Without games, which have their spots as they were numbered before
-        $next = new State(
-            $plan,
-            $state->seed,
-            [],
-            $state->results,
-            $state->finished,
-            $state->changes,
-            $state->gameNumbers,
-            $state->taken,
-            $state->absent,
-            $state->removedGroups,
-        );
+        $next = $state->with(plan: $plan, games: []);
         $schedule = new Schedule($next);
         $games = $state->games;
         $removed = $new = [];
@@ -379,20 +408,7 @@ final readonly class LineupChanges
             $next->changesWithout(...$removed),
         );
 
-        // A deleted game that's gone had a result
-        $results = $state->results;
-        $absent = $state->absent;
-        foreach ($removed as $game) {
-            unset($results[$game->id], $absent[$game->id]);
-        }
-
-        return $next->with(
-            games: $games,
-            results: $results,
-            changes: $changes,
-            gameNumbers: $gameNumbers,
-            absent: $absent,
-        );
+        return $next->with(games: $games, changes: $changes, gameNumbers: $gameNumbers);
     }
 
     /**
@@ -449,26 +465,14 @@ final readonly class LineupChanges
     }
 
     private function refuseOtherThanCurrent(Group $group, int|string $entrant) : void {
-        $round = $this->state->plan->roundOf($group->id);
-        if (in_array($round, $this->state->current, true)) {
+        $closed = $this->state->notPlayed($group);
+        if (null === $closed) {
             return;
         }
-        $name = Id::shown($group->id);
-        $finished = isset($this->state->finished[$round]);
+        [$finished, $where] = $closed;
 
         throw new InvalidLineupChangeException(
-            $finished
-                ? sprintf(
-                    'Group %s is in %s, which is finished. Entrants can only join or leave groups of rounds that are '
-                    . 'being played.',
-                    $name,
-                    $this->state->plan->roundName($round),
-                )
-                : sprintf(
-                    'Group %s is in %s Entrants can only join or leave groups of rounds that are being played.',
-                    $name,
-                    $this->state->notStarted($round),
-                ),
+            $where . ($finished ? '.' : '') . ' Entrants can only join or leave groups of rounds that are being played.',
             $finished ? LineupRefusal::RoundFinished : LineupRefusal::RoundNotStarted,
             $group->id,
             [$entrant],
@@ -550,6 +554,90 @@ final readonly class LineupChanges
         }
 
         return null;
+    }
+
+    /**
+     * A round that the entrant is certain to get into twice: everybody moves there from a group they play in, and from
+     * one of those they're getting into. Only categories in parallel have somebody play in two groups.
+     *
+     * @param Plan        $plan with the entrant counted in the groups they're getting into
+     * @param list<Group> $into those they're getting into
+     *
+     * @return null|array{Group,Group,int} the group they play in, the one they're getting into and the index of the round
+     */
+    public function certainTwice(Plan $plan, array $into, int|string $entrant) : ?array {
+        if (!$plan->parallelCategories) {
+            return null;
+        }
+        $lineups = new Lineups($plan, $this->state->finished, $this->state->changes)->byGroup;
+        foreach ($this->state->current as $round) {
+            foreach ($plan->rounds[$round]->groups as $group) {
+                if (!in_array($entrant, $this->state->lineups->known($group->id), true)) {
+                    continue;
+                }
+                $reached = self::certainRounds($plan, $group, $lineups);
+                foreach ($into as $other) {
+                    if ($plan->roundOf($other->id) === $round) {
+                        continue;
+                    }
+                    $both = array_key_first(array_intersect_key(self::certainRounds($plan, $other, $lineups), $reached));
+                    if (null !== $both) {
+                        return [$group, $other, $both];
+                    }
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @param array<list<int|OpenSpot|string>> $lineups who has each spot, by the id of the group
+     *
+     * @return array<int,true> the later rounds that everybody of the group gets into, whatever the results are
+     */
+    private static function certainRounds(Plan $plan, Group $group, array $lineups) : array {
+        if ($plan->progressions->isOpen($group->id)) {
+            return [];
+        }
+        // By round: how many its rules take from the group, whether one takes the rest, and which groups take from it
+        $taken = $rest = $takers = [];
+        foreach ($plan->rounds as $number => $round) {
+            foreach ($round->groups as $other) {
+                foreach ($other->entries as $i => $rule) {
+                    if (!$rule instanceof ProgressionRule || !array_any(
+                        $rule->sources(),
+                        static fn (Group $source) : bool => $source->id === $group->id,
+                    )) {
+                        continue;
+                    }
+                    $takers[$number][$other->id] = $other;
+                    $taken[$number] ??= 0;
+                    if ($rule instanceof Rest) {
+                        $rest[$number] = true;
+                    } elseif (1 === count($rule->sources())) {
+                        $taken[$number] += $plan->progressions->count($other, $i) ?? 0;
+                    }
+                }
+            }
+        }
+        $certain = [];
+        foreach ($taken as $number => $count) {
+            // The rest and the rules beside it take everybody, if no other round takes anybody
+            if ($count < count($lineups[$group->id]) && !(isset($rest[$number]) && 1 === count($taken))) {
+                continue;
+            }
+            $certain[$number] = true;
+            // And from there on, what's certain from every group they can be in
+            $further = null;
+            foreach ($takers[$number] as $taker) {
+                $own = self::certainRounds($plan, $taker, $lineups);
+                $further = null === $further ? $own : array_intersect_key($further, $own);
+            }
+            $certain += $further;
+        }
+
+        return $certain;
     }
 
     /**

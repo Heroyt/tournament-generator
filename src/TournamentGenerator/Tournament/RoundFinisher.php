@@ -11,7 +11,6 @@ use TournamentGenerator\Exception\CannotFinishRoundException;
 use TournamentGenerator\Exception\FinishRefusal;
 use TournamentGenerator\Game;
 use TournamentGenerator\Id;
-use TournamentGenerator\Progression\Selection;
 use TournamentGenerator\Tie;
 
 /**
@@ -84,11 +83,7 @@ final readonly class RoundFinisher
             }
 
             throw new CannotFinishRoundException(
-                sprintf(
-                    '%s No game was cancelled: settle the tie first, with %s, and stop the round again.',
-                    $e->getMessage(),
-                    null === $e->tie->group ? 'orderByHand()' : 'orderByHand() or addDecidingGame()',
-                ),
+                sprintf('%s No game was cancelled: settle the tie first, and stop the round again.', $e->getMessage()),
                 FinishRefusal::Tie,
                 tie: $e->tie,
                 previous: $e,
@@ -104,17 +99,7 @@ final readonly class RoundFinisher
      */
     private function moveOn(int $round, array $cancelled = []) : State {
         $plan = $this->state->plan;
-        $tables = new TableBuilder($this->state);
-        $finished = new Selection(
-            $plan,
-            $round,
-            $this->state->lineups,
-            $this->state->changes,
-            static fn (array $groups, bool $byHand) : array => $tables->ofGroups($groups, $byHand),
-            static fn (array $rows, array $orders) : array => $tables->across($round, $rows, $orders),
-            new Ties($this->state)->ordersAcross($round),
-            $this->state->finished,
-        )->finish();
+        $finished = new Reselection($this->state)->selection($round, $this->state->finished)->finish();
         $done = $this->state->finished;
         $done[$round] = $finished;
         $lineups = new Lineups($plan, $done, $this->state->changes)->byGroup;
@@ -123,7 +108,8 @@ final readonly class RoundFinisher
         $previous = null;
         foreach ($this->state->games as $game) {
             if ($game->deciding && $this->state->isOpen($game) && $plan->roundOf($game->group) === $round) {
-                $removed[] = [$game, $previous];
+                // Without what withdrawals made of it, which is worked out again if the game comes back
+                $removed[] = [$game->withAbsence(null, []), $previous];
             } else {
                 // The same game, now with those who moved on
                 $left[] = $lineups[$game->group] === $this->state->lineups->byGroup[$game->group]
@@ -135,18 +121,7 @@ final readonly class RoundFinisher
         $games = new Schedule($this->state)->afterRound($round, $done, $lineups, $left);
         $done[$round] = $finished->withUndo($cancelled, $removed, self::moved($left, $games));
 
-        return new State(
-            $plan,
-            $this->state->seed,
-            $games,
-            $this->state->results,
-            $done,
-            $this->state->changes,
-            $this->state->gameNumbers,
-            $this->state->taken,
-            $this->state->absent,
-            $this->state->removedGroups,
-        );
+        return $this->state->with(games: $games, finished: $done);
     }
 
     /**
