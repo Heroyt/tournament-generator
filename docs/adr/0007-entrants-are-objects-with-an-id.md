@@ -6,4 +6,4 @@ A plain id is accepted wherever an entrant is given and becomes a simple built-i
 
 ## Consequences
 
-A saved tournament holds only ids. The application passes its objects when it loads one. Entrants it leaves out come back as simple entrants with their ids.
+A saved tournament holds only ids. The application passes its objects when it loads one. Without any objects, all entrants come back as simple entrants with their ids. If objects are passed and one is missing, loading is refused and names the id: otherwise a deleted or renumbered team would only show up much later, as an object of the wrong class.

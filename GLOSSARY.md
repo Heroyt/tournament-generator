@@ -100,6 +100,9 @@ _Avoid_: Placeholder, blank team
 **Finishing a round**:
 The explicit step that closes a round and moves its entrants on.
 
+**Reopening a round**:
+The step back that undoes finishing the last round, as long as nothing later has been played.
+
 **Skipped group**:
 A group with a condition that wasn't met, so its games are never played. The second final of double elimination is one when the first final decides everything.
 
@@ -115,3 +118,14 @@ _Avoid_: Dropout, forfeit
 **Replacement**:
 Another entrant takes over a spot.
 _Avoid_: Substitution
+
+**Late entrant**:
+An entrant who joins a group of a round that has already started.
+
+**Cancelled game**:
+A game that won't be played. It counts for nobody.
+_Avoid_: Deleted game, skipped game
+
+**Added game**:
+A game the organiser adds to a group by hand. It counts in the table like every other game.
+_Avoid_: Extra game
