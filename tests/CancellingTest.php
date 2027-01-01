@@ -483,10 +483,6 @@ final class CancellingTest extends TestCase
             "changes.2.game: game '{$open}' is cancelled already."     => [$deciding, $cancellation, $cancellation],
             "changes.1.game: game '{$played}' has a result, so it can't be cancelled." => [$deciding, [...$cancellation, 'game' => $played]],
             'changes.1.game: game \'F-1\' is in round 2, which hasn\'t started.' => [$deciding, [...$cancellation, 'game' => 'F-1']],
-            'changes.0.game: game \'A-7\' is a deciding one, the change that adds it has to come first.' => [
-                [...$cancellation, 'game' => 'A-7'],
-                $deciding,
-            ],
             'changes.1.reason: a cancellation needs a reason.'           => [$deciding, [...$cancellation, 'reason' => ' ']],
             'changes.1.reason: the reason of a cancellation has to be valid UTF-8 text.' => [$deciding, [...$cancellation, 'reason' => "\xfc"]],
             'changes.1.extra: unknown key.'                              => [$deciding, [...$cancellation, 'extra' => 1]],

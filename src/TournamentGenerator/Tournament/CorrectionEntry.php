@@ -50,6 +50,18 @@ final readonly class CorrectionEntry implements Entry
         );
     }
 
+    /**
+     * @param list<int|string> $ids
+     *
+     * @return bool whether a result here names one of them
+     */
+    public function names(array $ids) : bool {
+        return array_any(
+            [...$this->before->results ?? [], ...$this->after->results ?? []],
+            static fn (SingleResult $one) : bool => in_array($one->id, $ids, true),
+        );
+    }
+
     public function toState() : array {
         return [
             'type'        => self::KIND,

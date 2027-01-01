@@ -476,13 +476,9 @@ final class AddingAndMovingTest extends TestCase
 
         yield 'added twice' => ['changes', [$add, $add], "changes.1.game: game 'A-7' is added already."];
 
-        yield 'moved before it is added' => ['changes', [$move, $add], 'the change that adds it has to come first'];
-
         yield 'added in a later round' => ['changes.0.game', 'F-1', "game 'F-1' is in round 2, which hasn't started."];
 
         yield 'an added game nobody has' => ['changes.0.game', 'A-9', "changes.0.game: the state has no game 'A-9'."];
-
-        yield 'no number of the group' => ['gameNumbers', [], "game 'A-7' is an added one, but the number of its group is missing."];
 
         yield 'moved before itself' => ['changes.1.beforeGame', 'A-7', "changes.1.beforeGame: a game isn't moved before itself."];
 

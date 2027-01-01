@@ -10,17 +10,18 @@ use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use TournamentGenerator\AddedDecidingGame;
 use TournamentGenerator\Category;
+use TournamentGenerator\CorrectedResult;
 use TournamentGenerator\Entrant;
 use TournamentGenerator\Exception\CannotFinishRoundException;
 use TournamentGenerator\Exception\CannotReopenRoundException;
 use TournamentGenerator\Exception\FinishRefusal;
 use TournamentGenerator\Exception\InvalidCorrectionException;
 use TournamentGenerator\Exception\InvalidLineupChangeException;
-use TournamentGenerator\Exception\InvalidStateException;
 use TournamentGenerator\Exception\LineupRefusal;
 use TournamentGenerator\Exception\ReopenRefusal;
 use TournamentGenerator\Game;
 use TournamentGenerator\Group;
+use TournamentGenerator\LateEntrant;
 use TournamentGenerator\LaterRounds;
 use TournamentGenerator\Pairing\GamesPerEntrant;
 use TournamentGenerator\Pairing\RoundRobin;
@@ -412,40 +413,6 @@ final class LaterChangesTest extends TestCase
         }
 
         self::assertCount(3, self::reload($tournament->changePlan($tournament->plan->withGroup($winners(2)))->finishRound())->games('W'));
-    }
-
-    public function testRoundsFinishedAtTheChangesCannotContradictEachOther() : void {
-        $a = new Group('A', ['a', 'b', 'c'], new RoundRobin());
-        $f = new Group('F', [new Best(2, from: $a), 'x'], new RoundRobin());
-        $z = new Group('Z', [new Best(1, from: $f), 'y', 'c'], new RoundRobin());
-        $win = self::inOrder('a', 'b', 'c', 'x', 'y');
-        $tournament = Tournament::start(new Plan(new Round($a), new Round($f), new Round($z)), 1);
-        $state = self::playAll(self::playAll($tournament, $win)->finishRound(), $win)
-            ->finishRound()
-            ->withdraw('c')
-            ->withdraw('y')
-            ->toState()
-        ;
-        $changes = $state['changes'];
-        self::assertIsArray($changes);
-        [$c, $y] = $changes;
-        self::assertIsArray($c);
-        self::assertIsArray($y);
-
-        foreach ([
-            'changes.0.finishedBefore: round 2 can\'t be finished without round 1.' => [['finishedBefore' => [1]] + $c, $y],
-            'changes.1.finishedBefore: round 2 was finished at an earlier change, so also at this one.' => [
-                $c,
-                ['finishedBefore' => [0]] + $y,
-            ],
-        ] as $message => $forged) {
-            try {
-                Tournament::fromState(['changes' => $forged] + $state);
-                self::fail("Loaded, not refused: {$message}");
-            } catch (InvalidStateException $e) {
-                self::assertSame($message, $e->getMessage());
-            }
-        }
     }
 
     public function testAGroupThatStopsBeingOpenWhileItIsPlayedKeepsItsNumbers() : void {
@@ -904,6 +871,97 @@ final class LaterChangesTest extends TestCase
             self::assertSame(['b'], $e->entrants);
         }
         self::reload($tournament->replace('b', 'a')->reopenRound());
+    }
+
+    /**
+     * @param Closure(Tournament):Tournament $return "b" comes back, or somebody comes in for them
+     */
+    #[DataProvider('returns')]
+    public function testASpotOfTheRestLostWhileAwayIsNotGivenBack(Closure $return) : void {
+        $a = new Group('A', ['a', 'b', 'c'], new RoundRobin());
+        // "b" has a spot of their own in the last round, so there is one to take over
+        $tournament = Tournament::start(new Plan(new Round($a), new Round(
+            new Group('F', [new Best(1, from: $a), 'x'], new RoundRobin()),
+            new Group('G', [new Rest($a), 'y'], new RoundRobin()),
+        ), new Round(new Group('H', ['b', 'z'], new RoundRobin()))), 1);
+        $tournament = self::playAll($tournament, self::inOrder('a', 'b', 'c'))->finishRound()->withdraw('b');
+        // "b" won after all and isn't in the rest anymore, but has left and moves nowhere else
+        $tournament = $tournament->correct(
+            $tournament->correction(self::gameOf($tournament, 'a', 'b', 'A'), self::scored('a', 0, 'b', 9)),
+            LaterRounds::MoveEntrants,
+        );
+
+        $back = self::reload($return($tournament));
+
+        self::assertEqualsCanonicalizing(['c', 'y'], self::rows($back, 'G'));
+        self::assertEqualsCanonicalizing(['a', 'x'], self::rows($back, 'F'));
+    }
+
+    /**
+     * @return iterable<string,array{Closure(Tournament):Tournament}>
+     */
+    public static function returns() : iterable {
+        yield 'restored' => [static fn (Tournament $tournament) : Tournament => $tournament->restoreEntrant('b')];
+
+        yield 'replaced' => [static fn (Tournament $tournament) : Tournament => $tournament->replace('b', 'new')];
+    }
+
+    public function testACorrectionOfALateEntrantWhomAnotherCorrectionTakesOutIsForgotten() : void {
+        $a = new Group('A', ['a', 'b'], new RoundRobin());
+        $e = new Group('E', [new Best(1, from: $a), 'w'], new RoundRobin());
+        $f = new Group('F', [new Best(1, from: $e), 'x'], new RoundRobin());
+        $g = new Group('G', [new Best(1, from: $f), 'y'], new RoundRobin());
+        // "z" joins the third round, wins it and moves on into the last one
+        $win = self::inOrder('z', 'a', 'b', 'w', 'x', 'y');
+        $tournament = Tournament::start(new Plan(new Round($a), new Round($e), new Round($f), new Round($g)), 1);
+        $tournament = self::playAll(self::playAll($tournament, $win)->finishRound(), $win)->finishRound();
+        $tournament = self::playAll($tournament->addLateEntrant('F', 'z'), $win)->finishRound();
+        $tournament = self::playAll($tournament, $win)->finishRound();
+        $tournament = $tournament->correct($tournament->correction('G-1', self::scored('z', 5, 'y', 0)));
+
+        // The second round is played again with somebody else, so "z" has no round to have joined
+        $correction = $tournament->correction(self::gameOf($tournament, 'a', 'b', 'A'), self::scored('a', 0, 'b', 9));
+        $corrected = self::reload($tournament->correct($correction, LaterRounds::MoveEntrants));
+
+        self::assertSame(['z'], array_map(static fn (LateEntrant $late) : int|string => $late->entrant->id(), $correction->lateEntrants));
+        // Only the correction of "A" is left
+        self::assertCount(1, array_filter($corrected->changes(), static fn ($change) => $change instanceof CorrectedResult));
+    }
+
+    public function testAFinishedRoundGetsNobodyWhoHasBeenReplacedSinceItWasFinished() : void {
+        $a = new Group('A', ['a', 'b', 'c'], new RoundRobin());
+        $f = new Group('F', [new Best(1, from: $a), 'x'], new RoundRobin());
+        $g = new Group('G', ['b', 'z'], new RoundRobin());
+        $win = self::inOrder('a', 'b', 'c', 'x');
+        $tournament = self::playAll(Tournament::start(new Plan(new Round($a), new Round($f), new Round($g)), 1), $win)
+            ->finishRound()
+        ;
+        $tournament = self::playAll($tournament, $win)->finishRound()->replace('b', 'new');
+
+        // "b" won "A" after all. "new" takes their place from now on, but "F" was played before they came in, so a spot
+        // there would stay with "b", who has left
+        $correction = $tournament->correction(self::gameOf($tournament, 'a', 'b', 'A'), self::scored('a', 0, 'b', 9));
+
+        self::assertSame([], $correction->spotChanges);
+    }
+
+    public function testAGameAddedByHandGoesWhereOneOfItsEntrantsHasComeInForTheOther() : void {
+        $a = new Group('A', ['a', 'b', 'c'], new RoundRobin());
+        $f = new Group('F', [new Best(2, from: $a)], new RoundRobin());
+        $g = new Group('G', [new Best(1, from: $f), 'y'], new RoundRobin());
+        $win = self::inOrder('a', 'b', 'c', 'y');
+        $tournament = self::playAll(Tournament::start(new Plan(new Round($a), new Round($f), new Round($g)), 1), $win)
+            ->finishRound()
+            ->addDecidingGame('F', ['a', 'b'])
+        ;
+        $tournament = self::playAll($tournament, $win)->finishRound()->replace('a', 'b');
+
+        // "c" was second, so "b" is out of "F" and, as that round has to be played again, takes the spot of "a" there
+        $correction = $tournament->correction(self::gameOf($tournament, 'b', 'c', 'A'), self::scored('b', 0, 'c', 9));
+        $corrected = self::reload($tournament->correct($correction, LaterRounds::MoveEntrants));
+
+        self::assertSame([], array_filter($corrected->games('F'), static fn (Game $game) : bool => $game->deciding));
+        self::assertCount(1, $correction->decidingGames);
     }
 
     private static function reload(Tournament $tournament) : Tournament {

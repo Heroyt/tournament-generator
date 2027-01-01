@@ -73,9 +73,6 @@ final readonly class OrderByHandEntry implements Entry
             }
             $state->checkMembers($ids, $allowed, 'the groups of ' . $plan->roundName((int) $round), 'entrants');
             $groups = array_map(static fn (int|string $id) : int|string => $groupOf[$id], $ids);
-            if (count(array_unique($groups)) !== count($ids)) {
-                throw $state->invalid('an order across groups is of entrants of different groups.', 'entrants');
-            }
         } else {
             $state->checkMembers($ids, $lineups[$group->id], 'group ' . Id::shown($group->id), 'entrants');
             $groups = [$group->id];

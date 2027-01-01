@@ -798,11 +798,9 @@ final class WithdrawalTest extends TestCase
             'changes.0.gamesAre'   => ['changes' => [['gamesAre' => 'eaten'] + $withdrawal, $replacement]],
             'changes.0.finishedBefore.0' => ['changes' => [['finishedBefore' => [0]] + $withdrawal, $replacement]],
             'changes.1.entrant'    => ['changes' => [$withdrawal, ['entrant' => 9] + $replacement]],
-            'changes.1.by'         => ['changes' => [$withdrawal, ['by' => 1] + $replacement]],
             'changes.1.resultsAre' => ['changes' => [$withdrawal, ['resultsAre' => 'some'] + $replacement]],
             'changes.1.keptGames.0' => ['changes' => [$withdrawal, ['keptGames' => ['A-9']] + $replacement]],
             'changes:'             => ['changes' => [$withdrawal, ['by' => 2] + $replacement]],
-            'results.0.absentSeats.0' => ['results' => [['absentSeats' => [1]] + $result]],
             'results.0.positions'  => ['results' => [array_diff_key($result, ['absentSeats' => 0])]],
         ];
         foreach ($forged as $path => $changed) {

@@ -13,7 +13,6 @@ use TournamentGenerator\IdentifiedEntrant;
 use TournamentGenerator\LateEntrant;
 use TournamentGenerator\LaterRounds;
 use TournamentGenerator\Limits;
-use TournamentGenerator\OrderByHand;
 use TournamentGenerator\Plan;
 use TournamentGenerator\PlanChange;
 use TournamentGenerator\PointsAdjustment;
@@ -103,7 +102,6 @@ final readonly class SavedChanges
                     throw $entry->invalid(sprintf('the plan has no group %s.', Id::shown($groupId)), 'group');
                 }
                 $id = self::newId($entry, 'entrant');
-                self::refuseLeft($entry, new Departures($changes), $id, 'entrant');
 
                 try {
                     $plan = $plan->withLateEntrant($groupId, new IdentifiedEntrant($id, $objects[$id] ?? new SimpleEntrant($id)));
@@ -116,7 +114,7 @@ final readonly class SavedChanges
                 $changes[$place] = new LateEntrantEntry(new LateEntrant($groupId, new SimpleEntrant($id), $id));
             } elseif (WithdrawalEntry::KIND === $kind) {
                 $entry->only('type', 'entrant', 'gamesAre', 'finishedBefore');
-                $id = self::knownId($entry, new Departures($changes), $known);
+                $id = self::knownId($entry, $known);
                 $name = $entry->string('gamesAre');
                 $games = Withdrawal::tryFrom($name) ?? throw $entry->invalid(
                     sprintf('there is no withdrawal of the kind %s.', var_export($name, true)),
@@ -125,17 +123,9 @@ final readonly class SavedChanges
                 $changes[$place] = new WithdrawalEntry($id, $games, self::finishedList($entry));
             } elseif (ReplacementEntry::KIND === $kind) {
                 $entry->only('type', 'entrant', 'by', 'resultsAre', 'finishedBefore', 'keptGames');
-                $departures = new Departures($changes);
-                // Who has withdrawn can be replaced, who has been replaced can't
-                $id = $entry->id('entrant');
-                if (!in_array($id, $known, true) || null !== $departures->replacedBy($id)) {
-                    throw $entry->invalid(
-                        sprintf('%s has to be an entrant who has a spot to give up.', Id::shown($id)),
-                        'entrant',
-                    );
-                }
+                $id = self::knownId($entry, $known);
                 $by = self::newId($entry, 'by');
-                if ((string) $by === (string) $id || null !== $departures->withdrawalOf($by)) {
+                if ((string) $by === (string) $id) {
                     throw $entry->invalid(
                         sprintf("%s can't come in for %s.", Id::shown($by), Id::shown($id)),
                         'by',
@@ -262,43 +252,6 @@ final readonly class SavedChanges
         }
     }
 
-    /**
-     * The rounds that were finished when the changes were made can't contradict each other: a round is only finished
-     * after those it waits for, and a change that comes later has every finished round that an earlier one has, as
-     * reopening a round takes it from all of them.
-     *
-     * @param list<Entry> $changes in the order of time
-     */
-    private static function refuseContradictions(SavedState $saved, Plan $plan, array $changes) : void {
-        $before = [];
-        foreach ($changes as $place => $change) {
-            $rounds = $change->finishedBefore();
-            if (null === $rounds) {
-                continue;
-            }
-            $there = array_flip($rounds);
-            foreach ($rounds as $round) {
-                foreach ($plan->progressions->waiting->needs[$round] as $need) {
-                    if (!isset($there[$need])) {
-                        throw $saved->invalid(
-                            sprintf("%s can't be finished without %s.", $plan->roundName($round), $plan->roundName($need)),
-                            "changes.{$place}.finishedBefore",
-                        );
-                    }
-                }
-            }
-            foreach ($before as $round) {
-                if (!isset($there[$round])) {
-                    throw $saved->invalid(
-                        sprintf('%s was finished at an earlier change, so also at this one.', $plan->roundName($round)),
-                        "changes.{$place}.finishedBefore",
-                    );
-                }
-            }
-            $before = $rounds;
-        }
-    }
-
     private static function newId(SavedState $entry, string $key) : int|string {
         $id = $entry->id($key);
         if (is_string($id) && 1 !== preg_match('//u', $id)) {
@@ -311,20 +264,13 @@ final readonly class SavedChanges
     /**
      * @param list<int|string> $known
      */
-    private static function knownId(SavedState $entry, Departures $departures, array $known) : int|string {
+    private static function knownId(SavedState $entry, array $known) : int|string {
         $id = $entry->id('entrant');
         if (!in_array($id, $known, true)) {
             throw $entry->invalid(sprintf('the state has no entrant %s.', Id::shown($id)), 'entrant');
         }
-        self::refuseLeft($entry, $departures, $id, 'entrant');
 
         return $id;
-    }
-
-    private static function refuseLeft(SavedState $entry, Departures $departures, int|string $id, string $key) : void {
-        if (null !== $departures->find($id)) {
-            throw $entry->invalid(sprintf('the entrant %s has left already.', Id::shown($id)), $key);
-        }
     }
 
     /**
@@ -363,9 +309,7 @@ final readonly class SavedChanges
         array $results,
         array $lineupChanges,
     ) : array {
-        $changes = $orders = $added = $moved = [];
-        // Where the last replacement was: after one, the same ids can mean others
-        $replaced = -1;
+        $changes = $added = [];
         // An order can name somebody who has been replaced since
         $held = [];
         foreach ($plan->groups as $group) {
@@ -379,24 +323,11 @@ final readonly class SavedChanges
 
             switch ($kind) {
                 case OrderByHandEntry::KIND:
-                    $order = OrderByHandEntry::fromState($entry, $plan, $held, $finished);
-                    if (array_any(
-                        $orders,
-                        static fn (OrderByHand $other, int $at) : bool => $at > $replaced && $order->isOfSameEntrants($other),
-                    )) {
-                        throw $entry->invalid('the state already has an order of these entrants.', 'entrants');
-                    }
-                    $orders[$place] = $order;
-                    $changes[] = new OrderByHandEntry($order);
+                    $changes[] = new OrderByHandEntry(OrderByHandEntry::fromState($entry, $plan, $held, $finished));
 
                     break;
 
                 case ReplacementEntry::KIND:
-                    $replaced = $place;
-                    $changes[] = $lineupChanges[$place];
-
-                    break;
-
                 case WithdrawalEntry::KIND:
                 case PlanChangeEntry::KIND:
                     $changes[] = $lineupChanges[$place];
@@ -436,12 +367,6 @@ final readonly class SavedChanges
                             'game',
                         );
                     }
-                    if (isset($moved[$game->id])) {
-                        throw $entry->invalid(
-                            sprintf('game %s is moved, the change that adds it has to come first.', Id::shown($game->id)),
-                            'game',
-                        );
-                    }
                     $added[$game->id] = true;
                     $changes[] = new AddedDecidingGameEntry($game->id);
 
@@ -456,8 +381,6 @@ final readonly class SavedChanges
                         !$plan->hasStarted($round, $finished) => "game {$name} is in {$plan->roundName($round)}, which hasn't started.",
                         $game->deciding                      => "game {$name} is a deciding one.",
                         $game->added                         => "game {$name} is added already.",
-                        null !== $game->cancelReason          => "game {$name} is cancelled, the change that adds it has to come first.",
-                        isset($moved[$game->id])             => "game {$name} is moved, the change that adds it has to come first.",
                         default                               => null,
                     };
                     if (null !== $problem) {
@@ -484,7 +407,6 @@ final readonly class SavedChanges
                             );
                         }
                     }
-                    $moved[$game->id] = true;
                     $changes[] = new MovedGameEntry($game->id, $before, $rounds);
 
                     break;
@@ -504,7 +426,6 @@ final readonly class SavedChanges
                         !$plan->hasStarted($round, $finished) => "game {$name} is in {$plan->roundName($round)}, which hasn't started.",
                         null !== $game->cancelReason          => "game {$name} is cancelled already.",
                         isset($results[$game->id])            => "game {$name} has a result, so it can't be cancelled.",
-                        $game->deciding && !isset($added[$game->id]) => "game {$name} is a deciding one, the change that adds it has to come first.",
                         default                               => null,
                     };
                     if (null !== $problem) {
@@ -527,8 +448,6 @@ final readonly class SavedChanges
                     );
             }
         }
-        self::refuseContradictions($saved, $plan, $changes);
-
         // The games are deciding ones by their changes, those that finishing a round removed by being there
         foreach ($removed as $game) {
             if (!isset($added[$game->id])) {

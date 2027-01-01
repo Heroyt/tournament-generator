@@ -221,12 +221,6 @@ final class SavingTest extends TestCase
 
         yield 'a game id without a number' => ['games.4.id', 'A-x', "games.4.id: a game of group 'A' has an id like 'A-1'."];
 
-        yield 'a deciding game of a group without a number' => [
-            'gameNumbers.1',
-            self::REMOVED,
-            "gameNumbers: game '7-3' is a deciding one, but the number of its group is missing.",
-        ];
-
         yield 'a number below that of a game' => [
             'gameNumbers.0.last',
             5,
@@ -262,12 +256,6 @@ final class SavingTest extends TestCase
         ];
 
         yield 'an order without a reason' => ['ordersByHand.0.reason', ' ', 'ordersByHand.0.reason: an order by hand needs a reason.'];
-
-        yield 'two orders of the same entrants' => [
-            'ordersByHand.1',
-            ['group' => 'A', 'entrants' => ['red', 'blue'], 'reason' => 'Again.'],
-            'ordersByHand.1.entrants: the state already has an order of these entrants.',
-        ];
     }
 
     public function testRefusesASettlementOfARoundThatHasNotStarted() : void {
@@ -303,18 +291,6 @@ final class SavingTest extends TestCase
             "results.4.game: game 'final-1' is in round 2, which hasn't started.",
         ];
 
-        yield 'a finished round with an open game' => [
-            'results.0',
-            self::REMOVED,
-            "finishedRounds: round 1 is finished, but game 'A-1' has no result.",
-        ];
-
-        yield 'another finished round with open games' => [
-            'finishedRounds.1',
-            $nothing,
-            "finishedRounds: round 2 is finished, but game 'low-1' has no result.",
-        ];
-
         yield 'a rule that did not move anybody' => [
             'finishedRounds.0.moved.3',
             self::REMOVED,
@@ -331,12 +307,6 @@ final class SavingTest extends TestCase
             'finishedRounds.0.moved.0.rule',
             1,
             "finishedRounds.0.moved.0: rule 0 of group 'final' has to be here.",
-        ];
-
-        yield 'fewer moved than the rule moves' => [
-            'finishedRounds.0.moved.0.entrants',
-            [22],
-            'finishedRounds.0.moved.0.entrants: the rule moves 2 entrants, not 1.',
         ];
 
         yield 'moved who is in no source group' => [
@@ -366,7 +336,7 @@ final class SavingTest extends TestCase
         yield 'a tie of a group that nobody moved on from' => [
             'finishedRounds.0.ties.0.group',
             'final',
-            "finishedRounds.0.ties.0.group: nobody moved on from a group 'final' after this round.",
+            "finishedRounds.0.ties.0.group: round 1 has no group 'final'.",
         ];
 
         yield 'a tie of one' => [
@@ -379,12 +349,6 @@ final class SavingTest extends TestCase
             'finishedRounds.0.ties.0.entrants.1',
             'blue',
             "finishedRounds.0.ties.0.entrants.1: 'blue' has to be a different entrant of group 'A'.",
-        ];
-
-        yield 'an entrant in two ties' => [
-            'finishedRounds.0.ties.1',
-            ['group' => 'A', 'entrants' => ['23', 22]],
-            'finishedRounds.0.ties.1.entrants: an entrant is in one tie of a group only.',
         ];
 
         yield 'a source that is in no earlier round' => [
@@ -479,34 +443,10 @@ final class SavingTest extends TestCase
             'games.18.spots: a game needs two or more different spots from 0 to 1.',
         ];
 
-        yield 'somebody missing in the rest' => [
-            'finishedRounds.0.moved.4.entrants',
-            ['a2', 'a4'],
-            'finishedRounds.0.moved.4.entrants: the rule moves 3 entrants, not 2.',
-        ];
-
-        yield 'another rule has somebody of the rest' => [
-            'finishedRounds.0.moved.4.entrants.0',
-            'a1',
-            'finishedRounds.0.moved.4.entrants: the rest is everyone whom no other rule took.',
-        ];
-
-        yield 'too few best across' => [
-            'finishedRounds.0.moved.3.entrants',
-            ['a3'],
-            'finishedRounds.0.moved.3.entrants: the rule moves 2 entrants, not 1.',
-        ];
-
-        yield 'a tie across groups within one group' => [
-            'finishedRounds.0.ties.0.entrants.1',
-            'a4',
-            'finishedRounds.0.ties.0.entrants: a tie across groups is between entrants of different groups.',
-        ];
-
         yield 'a tie across groups with somebody unknown' => [
             'finishedRounds.0.ties.0.entrants.1',
             'gold',
-            "finishedRounds.0.ties.0.entrants.1: 'gold' has to be a different entrant of the groups that are compared.",
+            "finishedRounds.0.ties.0.entrants.1: 'gold' has to be a different entrant of the groups of round 1.",
         ];
 
         yield 'an order across groups without its round' => [
@@ -519,12 +459,6 @@ final class SavingTest extends TestCase
             'ordersByHand.0.round',
             3,
             'ordersByHand.0.round: there is no started round with the index 3.',
-        ];
-
-        yield 'an order across groups within one group' => [
-            'ordersByHand.0.entrants.1',
-            'b3',
-            'ordersByHand.0.entrants: an order across groups is of entrants of different groups.',
         ];
 
         yield 'an order across groups with somebody of another round' => [

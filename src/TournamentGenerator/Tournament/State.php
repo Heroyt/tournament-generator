@@ -151,21 +151,22 @@ final readonly class State
     }
 
     /**
-     * @param array<Group> $sources those the rules of a finished round take from
-     * @param Lineups      $lineups who has each spot in them
-     *
-     * @return array<int,true> those in them who have left since the round was finished, see
+     * @return array<int,true> those who can't get a spot from the finished round anymore, as they have left since, see
      *                         Departures::hasLeftSince(), by the object of the entrant
      */
-    public function leftSince(int $round, array $sources, Lineups $lineups) : array {
+    public function leftSince(int $round) : array {
         $left = [];
         if ($this->lineups->departures->isEmpty()) {
             return $left;
         }
-        foreach ($sources as $source) {
-            foreach ($lineups->known($source->id) as $id) {
-                if ($this->lineups->departures->hasLeftSince($id, $round)) {
-                    $left[spl_object_id($this->plan->entrant($id))] = true;
+        $rules = $this->plan->progressions->rulesAfter($round);
+        $targets = array_map(fn (array $rule) : int => $this->plan->roundOf($rule[0]->id), $rules);
+        foreach ($rules as [, , $rule]) {
+            foreach ($rule->sources() as $source) {
+                foreach ($this->lineups->known($source->id) as $id) {
+                    if ($this->lineups->departures->hasLeftSince($id, $round, $targets)) {
+                        $left[spl_object_id($this->plan->entrant($id))] = true;
+                    }
                 }
             }
         }

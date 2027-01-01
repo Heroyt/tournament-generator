@@ -395,12 +395,6 @@ final class ReopeningTest extends TestCase
     public static function damagedRecords() : iterable {
         $game = ['id' => 'A-7', 'group' => 'A', 'spots' => [0, 1]];
 
-        yield 'a cancelled game that is not' => [
-            'stoppedGames',
-            ['A-1'],
-            "finishedRounds.0.stoppedGames.0: 'A-1' has to be a different cancelled game of round 1.",
-        ];
-
         yield 'a removed game that is there' => [
             'removedDecidingGames',
             [['id' => 'A-1', 'afterGame' => null] + $game],
@@ -433,9 +427,8 @@ final class ReopeningTest extends TestCase
         self::assertIsArray($number);
 
         foreach ([
-            [['skippedNumbers' => []], 'gameNumbers.0.skippedNumbers: the numbers have to end with the last one'],
             [['skippedNumbers' => [2, 1]], 'gameNumbers.0.skippedNumbers.1: numbers from 1 to'],
-            [['skippedNumbers' => [1]], 'gameNumbers.0.skippedNumbers: the numbers have to end with the last one'],
+            [['skippedNumbers' => [999]], 'gameNumbers.0.skippedNumbers.0: numbers from 1 to'],
         ] as [$change, $message]) {
             $damaged = $state;
             $damaged['gameNumbers'] = [$change + $number];

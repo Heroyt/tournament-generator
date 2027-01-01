@@ -51,8 +51,8 @@ use TournamentGenerator\WithdrawnEntrant;
  * categories in both modes. After each one the state is saved and loaded, and what holds for every tournament is
  * checked. At the end the event is played until it's over.
  *
- * The seeds are fixed. TOURNAMENT_SEEDS gives how many are tried, TOURNAMENT_FIRST_SEED where to start, for a longer
- * run or to repeat one that failed.
+ * The seeds are fixed. TOURNAMENT_SEEDS gives how many are tried, TOURNAMENT_FIRST_SEED where to start and
+ * TOURNAMENT_STEPS how many operations each event gets, for a longer run or to repeat one that failed.
  *
  * @internal
  *
@@ -72,6 +72,7 @@ final class RandomEventTest extends TestCase
     public function testAnyEventStaysCorrectAndCanBePlayedToTheEnd() : void {
         $first = (int) (getenv('TOURNAMENT_FIRST_SEED') ?: 1);
         $seeds = (int) (getenv('TOURNAMENT_SEEDS') ?: self::SEEDS);
+        $length = (int) (getenv('TOURNAMENT_STEPS') ?: self::STEPS);
         $steps = 0;
         for ($seed = $first; $seed < $first + $seeds; ++$seed) {
             $this->random = new Randomizer(new Xoshiro256StarStar($seed));
@@ -79,10 +80,10 @@ final class RandomEventTest extends TestCase
 
             try {
                 $tournament = Tournament::start($this->plan(), $seed);
-                for ($step = 0; $step < self::STEPS; ++$step) {
+                for ($step = 0; $step < $length; ++$step) {
                     $tournament = $this->step($tournament, $log);
                 }
-                $steps += self::STEPS + $this->playToTheEnd($tournament, $log);
+                $steps += $length + $this->playToTheEnd($tournament, $log);
             } catch (Throwable $e) {
                 self::fail(
                     sprintf(
@@ -98,7 +99,7 @@ final class RandomEventTest extends TestCase
             }
         }
 
-        self::assertGreaterThanOrEqual($seeds * self::STEPS, $steps);
+        self::assertGreaterThanOrEqual($seeds * $length, $steps);
     }
 
     /**

@@ -443,7 +443,7 @@ final readonly class MovingEntrants
 
     /**
      * @return null|list<int> the spots that the entrants of the game, or those who have come in for them, have now, null
-     *                        if one of them isn't in the group anymore
+     *                        if one of them isn't in the group anymore, also if one of them has come in for another one
      */
     private function followed(Game $game, Lineups $lineups) : ?array {
         $lineup = $lineups->byGroup[$game->group];
@@ -463,7 +463,8 @@ final readonly class MovingEntrants
             $spots[] = $now;
         }
 
-        return $spots;
+        // A spot is in a game once
+        return count(array_unique($spots)) < count($spots) ? null : $spots;
     }
 
     /**

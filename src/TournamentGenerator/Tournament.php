@@ -451,6 +451,9 @@ final readonly class Tournament
      * as long as no round with the entrant was finished since and no game was played without it. A game that another
      * withdrawal has deleted since, and that was played without this one, loses its result: it's open when it's back.
      *
+     * A spot of a later round that the entrant lost while it was away, to a correction or a changed plan, isn't given
+     * back by itself: another correction or a changed plan does that.
+     *
      * @return self<TEntrant> the tournament with the entrant back, this one stays as it is
      *
      * @throws InvalidLineupChangeException if the entrant hasn't withdrawn, has been replaced, a round with it was
@@ -474,6 +477,9 @@ final readonly class Tournament
      * Replacing the new one by the old one takes a replacement back. One with StartsAtZero that was made by mistake is
      * taken back once the games that stayed with the old one have no result: remove their results with removeResult(),
      * replace back, and record them again.
+     *
+     * The new one takes over only the spots the old one still has. One that the old one lost after withdrawing, to a
+     * correction or a changed plan, stays lost: another correction or a changed plan gives it to somebody.
      *
      * @template TNew of Entrant|int|string
      *

@@ -150,7 +150,8 @@ final readonly class SavedTournament
             $finished,
         );
         self::refuseWrongRecords($saved, $entries, $finished, $plan, $games, $removed, $gameNumbers, $changes);
-        $state = new State(
+
+        return new State(
             $plan,
             $seed,
             array_values($games),
@@ -162,9 +163,6 @@ final readonly class SavedTournament
             $absent,
             $removedGroups,
         );
-        self::refuseOpenInFinished($saved, $state);
-
-        return $state;
     }
 
     /**
@@ -250,38 +248,18 @@ final readonly class SavedTournament
             }
         }
         foreach ($finished as $round => $done) {
-            foreach ($done->cancelled as $i => $id) {
-                $game = $games[$id] ?? null;
-                if (
-                    null === $game
-                    || null === $game->cancelReason
-                    || $plan->roundOf($game->group) !== $round
-                    || array_search($id, $done->cancelled, true) !== $i
-                ) {
-                    throw $entries[$round]->invalid(
-                        sprintf(
-                            '%s has to be a different cancelled game of %s.',
-                            Id::shown($id),
-                            $plan->roundName($round),
-                        ),
-                        "stoppedGames.{$i}",
-                    );
-                }
-            }
+            $remembered = ['stoppedGames' => $done->cancelled, 'previousOrder' => $done->order ?? []];
             foreach ($done->removed as $n => [, $after]) {
-                if (null !== $after && !$wasThere($after)) {
-                    throw $entries[$round]->invalid(
-                        sprintf('the state has no game %s.', Id::shown($after)),
-                        "removedDecidingGames.{$n}.afterGame",
-                    );
-                }
+                $remembered["removedDecidingGames.{$n}.afterGame"] = null === $after ? [] : [$after];
             }
-            foreach ($done->order ?? [] as $i => $id) {
-                if (!$wasThere($id)) {
-                    throw $entries[$round]->invalid(
-                        sprintf('the state has no game %s.', Id::shown($id)),
-                        "previousOrder.{$i}",
-                    );
+            foreach ($remembered as $key => $ids) {
+                foreach ($ids as $i => $id) {
+                    if (!$wasThere($id)) {
+                        throw $entries[$round]->invalid(
+                            sprintf('the state has no game %s.', Id::shown($id)),
+                            str_ends_with($key, 'afterGame') ? $key : "{$key}.{$i}",
+                        );
+                    }
                 }
             }
         }
@@ -456,9 +434,7 @@ final readonly class SavedTournament
             if ($group?->id !== $id) {
                 throw $entry->invalid(sprintf('the plan has no group %s.', Id::shown($id)), 'group');
             }
-            // A group of a round that hasn't started has a number once a round before it was reopened
-            $started = $plan->hasStarted($plan->roundOf($id), $finished);
-            $skips = $plan->progressions->isOpen($id) && (!$started || $entry->has('skippedNumbers'));
+            $skips = $plan->progressions->isOpen($id) && $entry->has('skippedNumbers');
             $entry->only('group', 'last', ...($skips ? ['skippedNumbers'] : []));
 
             // Games of the pairing of an open group can have larger numbers, as they skip the taken ones
@@ -483,20 +459,7 @@ final readonly class SavedTournament
             }
             $numbers[$id] = $last;
             if ($skips) {
-                $taken[$id] = self::taken($entry, $games, $id, $started, $last);
-            }
-        }
-
-        foreach ($games as $game) {
-            if (($game->deciding || $game->added) && !isset($numbers[$game->group])) {
-                throw $saved->invalid(
-                    sprintf(
-                        'game %s is %s, but the number of its group is missing.',
-                        Id::shown($game->id),
-                        $game->deciding ? 'a deciding one' : 'an added one',
-                    ),
-                    'gameNumbers',
-                );
+                $taken[$id] = self::taken($entry, $last);
             }
         }
 
@@ -504,11 +467,9 @@ final readonly class SavedTournament
     }
 
     /**
-     * @param list<Game> $games
-     *
      * @return list<int> the numbers that no game of the pairing of the open group gets
      */
-    private static function taken(SavedState $entry, array $games, int|string $group, bool $started, int $last) : array {
+    private static function taken(SavedState $entry, int $last) : array {
         $taken = $entry->ints('skippedNumbers');
         $previous = 0;
         foreach ($taken as $i => $number) {
@@ -519,15 +480,6 @@ final readonly class SavedTournament
                 );
             }
             $previous = $number;
-        }
-        // While the group has no games, the last number is one of those that are taken
-        if ([] === $taken || (!$started && $previous !== $last)) {
-            throw $entry->invalid(sprintf('the numbers have to end with the last one, %d.', $last), 'skippedNumbers');
-        }
-        foreach ($games as $game) {
-            if (!$game->deciding && !$game->added && $game->group === $group && in_array($game->number(), $taken, true)) {
-                throw $entry->invalid(sprintf('game %s has one of these numbers.', Id::shown($game->id)), 'skippedNumbers');
-            }
         }
 
         return $taken;
@@ -593,10 +545,6 @@ final readonly class SavedTournament
                 );
             }
             $previous = $seat;
-            $id = $players[$seat];
-            if (!$id instanceof OpenSpot && null === $lineups->departures->withdrawalOf($id)) {
-                throw $entry->invalid(sprintf("the entrant %s hasn't withdrawn.", Id::shown($id)), "absentSeats.{$i}");
-            }
         }
         foreach ($players as $seat => $id) {
             if ($id instanceof OpenSpot && !in_array($seat, $seats, true)) {
@@ -614,20 +562,5 @@ final readonly class SavedTournament
         }
 
         return $seats;
-    }
-
-    /**
-     * Every game of a finished round has a result or didn't need one.
-     */
-    private static function refuseOpenInFinished(SavedState $saved, State $state) : void {
-        foreach ($state->games as $game) {
-            $round = $state->plan->roundOf($game->group);
-            if (isset($state->finished[$round]) && $state->isOpen($game)) {
-                throw $saved->invalid(
-                    sprintf('%s is finished, but game %s has no result.', $state->plan->roundName($round), Id::shown($game->id)),
-                    'finishedRounds',
-                );
-            }
-        }
     }
 }

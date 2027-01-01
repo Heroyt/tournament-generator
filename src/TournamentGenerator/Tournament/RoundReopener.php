@@ -243,6 +243,13 @@ final readonly class RoundReopener
                 },
             )
         );
+        // As with a changed plan, a correction that names somebody whom the tournament doesn't have anymore goes
+        $kept = array_values(
+            array_filter(
+                $kept,
+                static fn (Entry $change) : bool => !$change instanceof CorrectionEntry || !$change->names($gone),
+            )
+        );
         // Points and orders of late entrants go with them, also of those who came in for one of them
         $lineups = new Lineups($plan, $this->state->finished, $kept);
         $kept = array_values(

@@ -43,14 +43,8 @@ final readonly class Reselection
         if (null === $finished) {
             return $selection;
         }
-        $sources = [];
-        foreach ($state->plan->progressions->rulesAfter($round) as [, , $rule]) {
-            foreach ($rule->sources() as $source) {
-                $sources[$source->id] = $source;
-            }
-        }
 
-        return $selection->keeping($state->leftSince($round, $sources, $state->lineups), $finished->moved);
+        return $selection->keeping($state->leftSince($round), $finished->moved);
     }
 
     /**

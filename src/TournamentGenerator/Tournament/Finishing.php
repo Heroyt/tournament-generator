@@ -9,8 +9,6 @@ use TournamentGenerator\Group;
 use TournamentGenerator\Id;
 use TournamentGenerator\OpenSpot;
 use TournamentGenerator\Plan;
-use TournamentGenerator\Progression\BestAcross;
-use TournamentGenerator\Progression\Rest;
 use TournamentGenerator\SavedState;
 
 /**
@@ -126,7 +124,10 @@ final readonly class Finishing
     }
 
     /**
-     * A finished round as it was saved. It isn't decided again, but everything it names has to fit the plan.
+     * A finished round as it was saved. What it says happened: it isn't decided again, and a correction, a withdrawal or a
+     * changed plan can have made it differ from what the rules would take now. It only has to be something the code can
+     * work with, which names the rules of the round and entrants of their groups, no more of them than there are spots,
+     * and nobody twice in a round.
      *
      * @param int              $round    the index of the round
      * @param array<int,self>  $previous the rounds finished before, by their index
@@ -141,25 +142,7 @@ final readonly class Finishing
             'previousOrder',
             ...([] === $plan->categories ? [] : ['category']),
         );
-        $standing = new Lineups($plan, $previous, $changes);
-        $lineups = $standing->byGroup;
-        // A change of the plan since can have brought rules that passed over whoever had left by then, also if they have
-        // come back since
-        $planned = array_any(
-            $changes,
-            static fn (Entry $change) : bool => $change instanceof PlanChangeEntry && in_array($round, $change->finishedBefore(), true),
-        );
-        // Who has left since kept what they had moved into and got nothing else, so fewer can have moved, see
-        // Selection::keeping()
-        $departed = static fn (int|OpenSpot|string $id) : bool => !$id instanceof OpenSpot
-            && $standing->departures->hasLeftSince($id, $round);
-        // Who had withdrawn when the round was finished
-        $withdrawn = [];
-        foreach ($standing->departures->withdrawals as $withdrawal) {
-            if (!in_array($round, $withdrawal->finished, true)) {
-                $withdrawn[] = $withdrawal->entrant;
-            }
-        }
+        $lineups = new Lineups($plan, $previous, $changes)->byGroup;
         $rules = $plan->progressions->rulesAfter($round);
         $entries = $state->maps('moved');
         if (count($entries) !== count($rules)) {
@@ -169,7 +152,7 @@ final readonly class Finishing
             );
         }
 
-        $moved = $sources = $compared = $taken = [];
+        $moved = [];
         foreach ($entries as $n => $entry) {
             [$group, $place, $rule] = $rules[$n];
             $entry->only('group', 'rule', 'entrants');
@@ -179,64 +162,19 @@ final readonly class Finishing
                 );
             }
             $allowed = [];
-            $short = $planned;
             foreach ($rule->sources() as $source) {
-                $sources[$source->id] = $source;
                 $allowed = array_merge($allowed, $lineups[$source->id]);
-                // Fewer can move if some of a source has left or a spot of it stayed empty
-                $short = $short || array_any(
-                    $lineups[$source->id],
-                    static fn (mixed $id) : bool => $id instanceof OpenSpot || in_array($id, $withdrawn, true)
-                        || $departed($id),
-                );
-                if ($rule instanceof BestAcross) {
-                    $compared[$source->id] = $source;
-                }
             }
             $ids = $entry->ids('entrants');
-            $count = $plan->progressions->count($group, $place);
-            if (null !== $count && count($ids) !== $count && (count($ids) > $count || !$short)) {
-                throw $entry->invalid(sprintf('the rule moves %d entrants, not %d.', $count, count($ids)), 'entrants');
-            }
-            $most = $rule->count();
-            if (null === $count && null !== $most && count($ids) > $most) {
+            $most = $plan->progressions->count($group, $place) ?? $rule->count();
+            if (null !== $most && count($ids) > $most) {
                 throw $entry->invalid(sprintf('the rule moves at most %d entrants, not %d.', $most, count($ids)), 'entrants');
             }
             $entry->checkMembers($ids, $allowed, 'the source groups of the rule', 'entrants');
-            if ([] !== array_intersect($ids, $withdrawn)) {
-                throw $entry->invalid('nobody who has withdrawn moves on.', 'entrants');
-            }
             $moved[] = $ids;
-            if (!$rule instanceof Rest) {
-                array_push($taken, ...$ids);
-            }
-        }
-        foreach ($rules as $n => [, , $rule]) {
-            if (!$rule instanceof Rest) {
-                continue;
-            }
-            $left = [];
-            foreach ($rule->from as $source) {
-                foreach ($lineups[$source->id] as $id) {
-                    if (!$id instanceof OpenSpot && !in_array($id, $taken, true) && !in_array($id, $withdrawn, true)) {
-                        $left[] = $id;
-                    }
-                }
-            }
-            $all = [] === array_filter(
-                $left,
-                static fn (int|string $id) : bool => !in_array($id, $moved[$n], true) && !$departed($id),
-            );
-            if (
-                (!$all && !$planned)
-                || !array_all($moved[$n], static fn (mixed $id) : bool => in_array($id, $left, true))
-                || count(array_unique($moved[$n])) !== count($moved[$n])
-            ) {
-                throw $entries[$n]->invalid('the rest is everyone whom no other rule took.', 'entrants');
-            }
         }
 
-        $finished = new self($moved, self::tiesFromState($state, $sources, $compared, $lineups));
+        $finished = new self($moved, self::tiesFromState($state, $plan, $round, $lineups));
         $twice = self::twice($plan, new Lineups($plan, $previous + [$round => $finished], $changes)->byGroup);
         if (null !== $twice) {
             throw $state->invalid($twice, 'moved');
@@ -285,51 +223,36 @@ final readonly class Finishing
     }
 
     /**
-     * @param array<Group>                     $sources  of the rules of the round, by id
-     * @param array<Group>                     $compared those a rule compares across, by id
-     * @param array<list<int|OpenSpot|string>> $lineups  who has each spot, by the id of the group
+     * @param array<list<int|OpenSpot|string>> $lineups who has each spot, by the id of the group
      *
      * @return list<array{null|int|string,list<int|string>}>
      */
-    private static function tiesFromState(SavedState $state, array $sources, array $compared, array $lineups) : array {
-        // Who can be level across groups, and in which group
-        $groupOf = [];
-        foreach ($compared as $id => $source) {
-            foreach ($lineups[$id] as $entrant) {
-                if (!$entrant instanceof OpenSpot) {
-                    $groupOf[$entrant] = $source->id;
-                }
-            }
-        }
-
-        $ties = $tied = [];
+    private static function tiesFromState(SavedState $state, Plan $plan, int $round, array $lineups) : array {
+        $ties = [];
         foreach ($state->maps('ties') as $tie) {
             $tie->only('group', 'entrants');
             $id = $tie->isNull('group') ? null : $tie->id('group');
-            if (null !== $id && ($sources[$id] ?? null)?->id !== $id) {
-                throw $tie->invalid(
-                    sprintf('nobody moved on from a group %s after this round.', Id::shown($id)),
-                    'group',
-                );
+            $groups = $plan->rounds[$round]->groups;
+            if (null !== $id) {
+                // Not the text "7" for the group 7, or the id would come back with another type
+                $groups = [
+                    array_find($groups, static fn (Group $group) : bool => $group->id === $id)
+                        ?? throw $tie->invalid(
+                            sprintf('%s has no group %s.', $plan->roundName($round), Id::shown($id)),
+                            'group',
+                        ),
+                ];
             }
             $ids = $tie->ids('entrants');
             if (count($ids) < 2) {
                 throw $tie->invalid('a tie is between two or more entrants.', 'entrants');
             }
-            if (null === $id) {
-                // The type of an id counts, which array keys don't keep
-                $allowed = array_merge([], ...array_map(static fn (int|string $group) : array => $lineups[$group], array_keys($compared)));
-                $tie->checkMembers($ids, $allowed, 'the groups that are compared', 'entrants');
-                if (count(array_unique(array_map(static fn (int|string $entrant) : int|string => $groupOf[$entrant], $ids))) !== count($ids)) {
-                    throw $tie->invalid('a tie across groups is between entrants of different groups.', 'entrants');
-                }
-            } else {
-                $tie->checkMembers($ids, $lineups[$id], 'group ' . Id::shown($id), 'entrants');
-                if ([] !== array_intersect($ids, $tied[$id] ?? [])) {
-                    throw $tie->invalid('an entrant is in one tie of a group only.', 'entrants');
-                }
-                $tied[$id] = array_merge($tied[$id] ?? [], $ids);
-            }
+            $tie->checkMembers(
+                $ids,
+                array_merge([], ...array_map(static fn (Group $group) : array => $lineups[$group->id], $groups)),
+                null === $id ? 'the groups of ' . $plan->roundName($round) : 'group ' . Id::shown($id),
+                'entrants',
+            );
             $ties[] = [$id, $ids];
         }
 

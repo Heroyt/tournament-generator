@@ -88,14 +88,16 @@ final readonly class Departures
     /**
      * Whether the entrant has left since the round was finished, so that it can't move them anymore: they have
      * withdrawn, or somebody has come in for them who doesn't take over what they did. Somebody who takes over their
-     * results takes their place, as long as they haven't left either.
+     * results takes their place, as long as they haven't left either. In a round that was finished when they came in,
+     * the spot would stay with the one who has left, so there nobody takes their place.
      *
-     * @param int $round the index of the finished round
+     * @param int       $round   the index of the finished round
+     * @param list<int> $targets the indexes of the rounds that the spots are in
      */
-    public function hasLeftSince(int|string $id, int $round) : bool {
+    public function hasLeftSince(int|string $id, int $round, array $targets = []) : bool {
         // Of no round in particular: the replacements made since the round was finished
         foreach ($this->succession($id, -1, -1, $round) as $one) {
-            if (Replacement::StartsAtZero === $one->results) {
+            if (Replacement::StartsAtZero === $one->results || [] !== array_intersect($targets, $one->finished)) {
                 return true;
             }
             $id = $one->by;
