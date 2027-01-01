@@ -4,10 +4,13 @@ declare(strict_types=1);
 
 namespace TournamentGenerator\Tournament;
 
+use TournamentGenerator\Absence;
+use TournamentGenerator\Entrant;
 use TournamentGenerator\Exception\InvalidResultException;
 use TournamentGenerator\Game;
 use TournamentGenerator\Id;
 use TournamentGenerator\Result;
+use TournamentGenerator\SingleResult;
 
 /**
  * Which games take a result, and recording and removing it.
@@ -34,14 +37,39 @@ final readonly class Results
                 $game,
             );
         }
+        if (!isset($this->state->results[$game->id]) && !$game->isInPlay()) {
+            throw new InvalidResultException(
+                sprintf(
+                    'Game %s takes no result, %s',
+                    Id::shown($game->id),
+                    [] === $game->withdrawn
+                        ? 'one of its spots stays empty.'
+                        : sprintf(
+                            '%s has withdrawn: %s. restoreEntrant() undoes that.',
+                            Id::listed(array_map(static fn (Entrant $entrant) : int|string => $entrant->id(), $game->withdrawn)),
+                            Absence::DecidedWithoutPlay === $game->absence
+                                ? 'it\'s decided without being played'
+                                : 'it isn\'t played',
+                        ),
+                ),
+                $game,
+            );
+        }
+        $absent = [];
+        foreach ($game->entrants as $seat => $entrant) {
+            if (!$entrant instanceof Entrant || in_array($entrant, $game->withdrawn, true)) {
+                $absent[] = $seat;
+            }
+        }
+        $this->refuseWithdrawnInResult($game, $result);
         $results = $this->state->results;
         $results[$game->id] = $result->recordedFor(
             $game,
-            $this->state->lineups->identified($game),
+            $this->state->lineups->identified($game, isset($results[$game->id]), $absent),
             $this->state->plan->groups[$game->group]->lowestScoreWins,
         );
 
-        return $this->state->with(results: $results);
+        return $this->state->with(results: $results, absent: $this->absent($game, $absent));
     }
 
     public function remove(Game|string $game) : State {
@@ -50,7 +78,38 @@ final readonly class Results
         $results = $this->state->results;
         unset($results[$game->id]);
 
-        return $this->state->with(results: $results);
+        return $this->state->with(results: $results, absent: $this->absent($game, []));
+    }
+
+    /**
+     * @param list<int> $seats of those who don't play the game
+     *
+     * @return array<string,list<int>> who didn't play which game, with this one
+     */
+    private function absent(Game $game, array $seats) : array {
+        $absent = $this->state->absent;
+        unset($absent[$game->id]);
+        if ([] !== $seats) {
+            $absent[$game->id] = $seats;
+        }
+
+        return $absent;
+    }
+
+    private function refuseWithdrawnInResult(Game $game, Result $result) : void {
+        foreach ($game->withdrawn as $entrant) {
+            $id = (string) $entrant->id();
+            if (array_any($result->results, static fn (SingleResult $single) : bool => (string) $single->id === $id)) {
+                throw new InvalidResultException(
+                    sprintf(
+                        "Game %s: %s has withdrawn and doesn't play in it, leave them out of the result.",
+                        Id::shown($game->id),
+                        Id::shown($entrant->id()),
+                    ),
+                    $game,
+                );
+            }
+        }
     }
 
     private function refuseFinished(Game $game) : void {

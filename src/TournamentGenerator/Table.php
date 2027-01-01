@@ -56,6 +56,36 @@ final readonly class Table
     }
 
     /**
+     * @internal what progression rules select from
+     *
+     * @param null|array<int,true> $gone those to leave out, by the object of the entrant; by default all who have left
+     *
+     * @return self<TEntrant> the table without them, the others ranked as if they had never been there
+     */
+    public function standing(?array $gone = null) : self {
+        $left = static fn (TableRow $row) : bool => null === $gone
+            ? $row->hasLeft()
+            : isset($gone[spl_object_id($row->entrant)]);
+        if (!array_any($this->rows, $left)) {
+            return $this;
+        }
+        $rows = [];
+        $rank = $previous = 0;
+        foreach ($this->rows as $row) {
+            if ($left($row)) {
+                continue;
+            }
+            if ($row->rank !== $previous) {
+                $previous = $row->rank;
+                $rank = count($rows) + 1;
+            }
+            $rows[] = $row->ranked($rank, [] === $rows ? null : $row->separatedBy);
+        }
+
+        return new self($rows);
+    }
+
+    /**
      * Who is level with whom: nothing has decided between the entrants of one tie, although one row comes first.
      *
      * @return list<list<TEntrant>> the entrants of each tie, best tie first

@@ -67,6 +67,9 @@ final class Plan
     /** @var array<list<IdentifiedEntrant>> the late entrants of each group, by its id, in the order they joined */
     private array $late = [];
 
+    /** @var list<IdentifiedEntrant> those who came in for another one, in the order they did */
+    private array $substitutes = [];
+
     /** @var array<int> the place of every category among them, by its id */
     private readonly array $categoryPlaces;
 
@@ -233,6 +236,25 @@ final class Plan
             }
             $takenByRound[$number] = $taken;
         }
+        foreach ($this->substitutes as $substitute) {
+            $id = $substitute->id();
+            $object = $substitute->entrant;
+            $ids[$id] ??= $id;
+            $first = $idOfObject[spl_object_id($object)] ??= $id;
+            if ($first !== $id) {
+                throw new InvalidPlanException(
+                    sprintf(
+                        "The entrant %s has the object that the plan already has as %s. One object can't stand for two "
+                        . 'entrants.',
+                        Id::shown($id),
+                        Id::shown($first),
+                    )
+                );
+            }
+            if (!isset($entrants[$id]) || ($entrants[$id] instanceof SimpleEntrant && !$object instanceof SimpleEntrant)) {
+                $entrants[$id] = $object;
+            }
+        }
         // Who certainly moves on is known once the rounds they come from are checked
         foreach ($this->progressions->waiting->order as $number) {
             $certain = $this->progressions->checkRound($number, $takenByRound[$number], $certain);
@@ -266,6 +288,21 @@ final class Plan
         if ([] === $plan->late[$group]) {
             unset($plan->late[$group]);
         }
+        $plan->check();
+
+        return $plan;
+    }
+
+    /**
+     * @internal a tournament adds those who replace others to its own plan
+     *
+     * @return self<Entrant|int|string> the plan that knows the entrant too, who has no spot of its own
+     *
+     * @throws InvalidPlanException if the object of the entrant stands for another one already
+     */
+    public function withSubstitute(IdentifiedEntrant $entrant) : self {
+        $plan = clone $this;
+        $plan->substitutes[] = $entrant;
         $plan->check();
 
         return $plan;

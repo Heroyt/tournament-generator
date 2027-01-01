@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace TournamentGenerator\Tournament;
 
 use TournamentGenerator\Category;
+use TournamentGenerator\Entrant;
 use TournamentGenerator\Exception\InvalidTableException;
 use TournamentGenerator\Group;
 use TournamentGenerator\Id;
@@ -47,7 +48,7 @@ final readonly class TableBuilder
             $played[$group->id] = [];
         }
         foreach ($this->state->games as $game) {
-            if (isset($played[$game->group], $this->state->results[$game->id])) {
+            if (isset($played[$game->group], $this->state->counted[$game->id])) {
                 $played[$game->group][] = $game;
             }
         }
@@ -65,16 +66,32 @@ final readonly class TableBuilder
             $orders = $byHand
                 ? array_values(array_filter($this->state->orders, static fn (OrderByHand $order) : bool => $order->group === $group->id))
                 : [];
-            $ids = $this->state->lineups->known($group->id);
-            // A group with an open spot has no results, so the spots of the played games fit the entrants
+            $ids = $this->state->members($group->id);
+            $round = $this->state->plan->roundOf($group->id);
+            $marks = $this->marks($ids);
+            $behind = [];
+            foreach ($ids as $id) {
+                if ($this->state->lineups->departures->hasLeftDuring($id, $round)) {
+                    $behind[spl_object_id($this->state->plan->entrant($id))] = true;
+                }
+            }
+            // Who played from a spot that's somebody else's now has left the group, also after coming back elsewhere
+            foreach ($this->state->formerMembers($group->id) as [$id, $holder]) {
+                $object = spl_object_id($this->state->plan->entrant($id));
+                [$withdrawn, $replaces, $replacedBy] = $marks[$object] ?? [false, null, null];
+                $marks[$object] = [$withdrawn, $replaces, $replacedBy ?? $this->state->plan->entrant($holder)];
+                $behind[$object] = true;
+            }
             $ranker = new Ranker(
                 [$group->id => $group],
                 $this->state->seed,
                 array_map($this->state->plan->entrant(...), $ids),
                 $ids,
                 $games,
-                $this->state->results,
+                $this->state->counted,
                 $decidingGames,
+                marks: $marks,
+                behind: $behind,
             );
             $tables[$group->id] = new Table($ranker->rows($group->rankingRules ?? $this->state->plan->rankingRules, $orders));
         }
@@ -146,7 +163,7 @@ final readonly class TableBuilder
         $plan = $this->state->plan;
         $places = [];
         foreach ($plan->rounds[$round]->groups as $group) {
-            foreach ($this->state->lineups->known($group->id) as $id) {
+            foreach ($this->state->members($group->id) as $id) {
                 $places[spl_object_id($plan->entrant($id))] = [$group->id, $id];
             }
         }
@@ -171,7 +188,7 @@ final readonly class TableBuilder
         $plan = $this->state->plan;
         $known = [];
         foreach ($groups as $group) {
-            foreach ($this->state->lineups->known($group->id) as $id) {
+            foreach ($this->state->members($group->id) as $id) {
                 $known[$id] ??= [$id, $group->id];
             }
         }
@@ -180,7 +197,7 @@ final readonly class TableBuilder
         // Who got how far is a matter of more than the groups the table is over. The furthest group comes last
         $last = [];
         foreach ($plan->groupsReachedFrom($groups) as $group) {
-            foreach ($this->state->lineups->known($group->id) as $id) {
+            foreach ($this->state->members($group->id) as $id) {
                 $last[$id] = $group->id;
             }
         }
@@ -213,7 +230,7 @@ final readonly class TableBuilder
         };
         $games = [];
         foreach ($this->state->games as $game) {
-            if (!$game->deciding && isset($groups[$game->group], $this->state->results[$game->id])) {
+            if (!$game->deciding && isset($groups[$game->group], $this->state->counted[$game->id])) {
                 $games[] = $game;
             }
         }
@@ -223,13 +240,39 @@ final readonly class TableBuilder
             $entrants,
             $ids,
             $games,
-            $this->state->results,
+            $this->state->counted,
             groupOf: array_column($known, 1),
             progress: $howFar,
             standings: $standings,
+            marks: $this->marks($ids),
         );
 
         return new Table($ranker->rows($rankingRules));
+    }
+
+    /**
+     * What the rows of these say about withdrawals and replacements.
+     *
+     * @param list<int|string> $ids
+     *
+     * @return array<int,array{bool,?Entrant,?Entrant}> see Ranker
+     */
+    private function marks(array $ids) : array {
+        $departures = $this->state->lineups->departures;
+        if ($departures->isEmpty()) {
+            return [];
+        }
+        $entrant = fn (int|string|null $id) : ?Entrant => null === $id ? null : $this->state->plan->entrant($id);
+        $marks = [];
+        foreach ($ids as $id) {
+            $marks[spl_object_id($this->state->plan->entrant($id))] = [
+                null !== $departures->withdrawalOf($id),
+                $entrant($departures->replacing($id)),
+                $entrant($departures->replacedBy($id)),
+            ];
+        }
+
+        return $marks;
     }
 
     /**

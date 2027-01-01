@@ -188,7 +188,9 @@ final readonly class Progressions
             $lineup = [];
             foreach ($group->entries as $i => $entry) {
                 if ($entry instanceof ProgressionRule) {
-                    array_push($lineup, ...($moved[$id][$i] ?? $this->openSpots[$id][$i]));
+                    // Places that nobody could take stay empty, so that those after them keep their spots
+                    $own = $moved[$id][$i] ?? [];
+                    array_push($lineup, ...$own, ...array_slice($this->openSpots[$id][$i], count($own)));
                 } else {
                     $lineup[] = $entry;
                 }

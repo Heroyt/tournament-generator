@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace TournamentGenerator\Tournament;
 
+use TournamentGenerator\Absence;
 use TournamentGenerator\Category;
 use TournamentGenerator\Exception\AmbiguousRoundException;
 use TournamentGenerator\Exception\CannotReopenRoundException;
@@ -14,6 +15,7 @@ use TournamentGenerator\Game;
 use TournamentGenerator\Id;
 use TournamentGenerator\LateEntrant;
 use TournamentGenerator\OrderByHand;
+use TournamentGenerator\Progression\ProgressionRule;
 
 /**
  * Reopening a finished round: whether it can be reopened, and what's undone.
@@ -31,7 +33,7 @@ final readonly class RoundReopener
         $round = $this->roundToReopen($category);
         $plan = $this->state->plan;
         $dependents = $plan->dependentRounds($round);
-        $this->refuseDependents($round, $dependents);
+        $this->refuseDependents($round, $dependents, $dropChanges);
         $byHand = $this->doneByHand($round, $dependents);
         if (!$dropChanges && [] !== $byHand) {
             throw $this->refusedToDrop($round, $byHand);
@@ -44,7 +46,33 @@ final readonly class RoundReopener
         $done = $this->state->finished[$round];
         $isLast = array_key_last($this->state->finished) === $round;
         $finished = $this->withoutRound($round);
-        $lineups = $plan->progressions->lineups($finished);
+        $changes = array_map(
+            static fn (Change $change) : Change => $change instanceof Withdrawn || $change instanceof Replaced
+                ? $change->withoutRound($round)
+                : $change,
+            $this->state->changes,
+        );
+        $lineups = new Lineups($plan, $finished, $changes)->byGroup;
+        // Who came in for others after playing in the round themselves would take their spots there too
+        $twice = FinishedRound::twice($plan, $lineups);
+        if (null !== $twice) {
+            throw new CannotReopenRoundException(
+                sprintf(
+                    "%s can't be reopened: a replacement made since gives spots in it to somebody who has another one "
+                    . 'there, %s',
+                    ucfirst($plan->roundName($round)),
+                    $twice,
+                )
+            );
+        }
+        // Nothing of a round that hasn't started has a result: only deleted games can have had one
+        $results = $this->state->results;
+        $absent = $this->state->absent;
+        foreach ($this->state->games as $game) {
+            if (isset($dependents[$plan->roundOf($game->group)])) {
+                unset($results[$game->id], $absent[$game->id]);
+            }
+        }
 
         $cancelled = array_flip($done->cancelled);
         $games = [];
@@ -86,27 +114,24 @@ final readonly class RoundReopener
         }
         [$gameNumbers, $taken] = $this->numbers($dependents);
 
+        $kept = [];
+        foreach ($this->state->changes as $place => $change) {
+            if (in_array($change, $byHand, true) || ($change instanceof Cancellation && isset($cancelled[$change->game]))) {
+                continue;
+            }
+            $kept[] = $change instanceof MovedGame ? $change->withoutRound($round) : $changes[$place];
+        }
+
         return new State(
             $plan,
             $this->state->seed,
-            new Lineups($plan, $lineups),
             $games,
-            $this->state->results,
+            $results,
             $finished,
-            array_values(
-                array_map(
-                    static fn (Change $change) : Change => $change instanceof MovedGame
-                        ? $change->withoutRound($round)
-                        : $change,
-                    array_filter(
-                        $this->state->changes,
-                        static fn (Change $change) : bool => !in_array($change, $byHand, true)
-                            && !($change instanceof Cancellation && isset($cancelled[$change->game])),
-                    ),
-                )
-            ),
+            $kept,
             $gameNumbers,
             $taken,
+            $absent,
         );
     }
 
@@ -135,8 +160,35 @@ final readonly class RoundReopener
                     $plan = $plan->withoutLateEntrant($change->group);
                 }
             }
+            // A late entrant who is gone can't have withdrawn or been replaced either
+            $known = [];
+            foreach ($this->state->plan->groups as $group) {
+                foreach ($plan->lateEntrants($group->id) as $late) {
+                    $known[] = $late->id();
+                }
+                foreach ($group->entries as $entry) {
+                    if (!$entry instanceof ProgressionRule) {
+                        $known[] = $entry;
+                    }
+                }
+            }
             $kept = array_values(
-                array_filter($this->state->changes, static fn (Change $change) : bool => !in_array($change, $dropped, true))
+                array_filter(
+                    $this->state->changes,
+                    static function (Change $change) use ($dropped, &$known) : bool {
+                        if ($change instanceof Replaced && in_array($change->entrant, $known, true)) {
+                            $known[] = $change->by;
+
+                            return true;
+                        }
+
+                        return match (true) {
+                            $change instanceof Replaced  => false,
+                            $change instanceof Withdrawn => in_array($change->entrant, $known, true),
+                            default                      => !in_array($change, $dropped, true),
+                        };
+                    },
+                )
             );
 
             return new LineupChanges($this->state->with(changes: $kept))->reshaped($plan);
@@ -190,7 +242,7 @@ final readonly class RoundReopener
     /**
      * @param array<int,true> $dependents the rounds that couldn't start before this one was finished
      */
-    private function refuseDependents(int $round, array $dependents) : void {
+    private function refuseDependents(int $round, array $dependents, bool $dropChanges) : void {
         $plan = $this->state->plan;
         $name = ucfirst($plan->roundName($round));
         $later = array_find(
@@ -202,7 +254,8 @@ final readonly class RoundReopener
             array_filter(
                 $this->state->games,
                 fn (Game $game) : bool => isset($dependents[$plan->roundOf($game->group)])
-                    && isset($this->state->results[$game->id]),
+                    && isset($this->state->results[$game->id])
+                    && Absence::Deleted !== $game->absence,
             )
         );
         if ([] !== $played) {
@@ -216,6 +269,25 @@ final readonly class RoundReopener
                 ),
                 playedGames: $played,
                 reopenFirst: $category,
+            );
+        }
+        $deleted = array_values(
+            array_filter(
+                $this->state->games,
+                fn (Game $game) : bool => isset($dependents[$plan->roundOf($game->group)])
+                    && isset($this->state->results[$game->id])
+                    && Absence::Deleted === $game->absence,
+            )
+        );
+        if (null === $later && !$dropChanges && [] !== $deleted) {
+            throw new CannotReopenRoundException(
+                sprintf(
+                    "%s can't be reopened, games that came after it have results, although a withdrawal has deleted "
+                    . 'them since: %s. reopenRound(dropChanges: true) drops these results for good.',
+                    $name,
+                    Id::ofGames($deleted),
+                ),
+                playedGames: $deleted,
             );
         }
         if (null === $later) {
@@ -278,16 +350,16 @@ final readonly class RoundReopener
         $cancelled = $deciding = $added = $moved = $orders = $late = $named = [];
         foreach ($byHand as $change) {
             if ($change instanceof Cancellation) {
-                $cancelled[] = $this->state->game($change->game);
+                $cancelled[] = $this->state->anyGame($change->game);
                 $named[] = sprintf('the cancellation of game %s', Id::shown($change->game));
             } elseif ($change instanceof AddedDecidingGame) {
-                $deciding[] = $this->state->game($change->game);
+                $deciding[] = $this->state->anyGame($change->game);
                 $named[] = sprintf('deciding game %s', Id::shown($change->game));
             } elseif ($change instanceof AddedGame) {
-                $added[] = $this->state->game($change->game);
+                $added[] = $this->state->anyGame($change->game);
                 $named[] = sprintf('added game %s', Id::shown($change->game));
             } elseif ($change instanceof MovedGame) {
-                $game = $this->state->game($change->game);
+                $game = $this->state->anyGame($change->game);
                 $moved[$game->id] = $game;
                 $named[] = sprintf('the move of game %s', Id::shown($game->id));
             } elseif ($change instanceof LateEntrant) {

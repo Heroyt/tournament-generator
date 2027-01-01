@@ -63,7 +63,7 @@ final readonly class Moves
 
         return array_values(
             array_filter(
-                $this->state->games,
+                $this->state->shownGames(),
                 function (Game $game) use ($latest, $there, $schedule) : bool {
                     $before = ($latest[$game->id] ?? null)?->before;
 
@@ -90,6 +90,10 @@ final readonly class Moves
             null !== $game->cancelReason => [
                 GameChangeRefusal::Cancelled,
                 "Game {$name} is cancelled, bring it back with restoreGame() to move it.",
+            ],
+            !$game->isInPlay() => [
+                GameChangeRefusal::Withdrawn,
+                "Game {$name} isn't played, as an entrant has withdrawn or its spot stays empty: it can't be moved.",
             ],
             default => [null, ''],
         };

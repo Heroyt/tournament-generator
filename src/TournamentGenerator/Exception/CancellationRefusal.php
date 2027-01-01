@@ -26,4 +26,7 @@ enum CancellationRefusal
 
     /** The reason is empty or not valid UTF-8 text */
     case InvalidReason;
+
+    /** The game isn't played anyway: an entrant of it has withdrawn, or one of its spots stays empty */
+    case Withdrawn;
 }

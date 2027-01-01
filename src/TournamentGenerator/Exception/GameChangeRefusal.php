@@ -50,4 +50,7 @@ enum GameChangeRefusal
 
     /** The game would be played after a game whose round waits for its round, see $otherGame */
     case RoundWaitsForIt;
+
+    /** The entrant has left the tournament, or the game isn't played as an entrant has or its spot stays empty */
+    case Withdrawn;
 }

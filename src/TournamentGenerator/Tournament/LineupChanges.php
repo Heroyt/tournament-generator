@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace TournamentGenerator\Tournament;
 
+use TournamentGenerator\Absence;
 use TournamentGenerator\Entrant;
 use TournamentGenerator\Exception\InvalidLineupChangeException;
 use TournamentGenerator\Exception\InvalidPlanException;
@@ -14,7 +15,6 @@ use TournamentGenerator\Id;
 use TournamentGenerator\IdentifiedEntrant;
 use TournamentGenerator\LateEntrant;
 use TournamentGenerator\Limits;
-use TournamentGenerator\OpenSpot;
 use TournamentGenerator\OrderByHand;
 use TournamentGenerator\Pairing\JoinablePairing;
 use TournamentGenerator\Plan;
@@ -49,13 +49,13 @@ final readonly class LineupChanges
             );
         }
         // As in the whole library, 7 and "7" are the same id
-        foreach ($this->state->lineups->byGroup as $other => $lineup) {
-            $known = array_find($lineup, static fn (mixed $one) : bool => !$one instanceof OpenSpot && (string) $one === (string) $id);
+        foreach ($this->state->plan->groups as $otherGroup) {
+            // Also who played there and was replaced
+            $known = array_find($this->state->members($otherGroup->id), static fn (int|string $one) : bool => (string) $one === (string) $id);
             if (null === $known) {
                 continue;
             }
             $id = $known;
-            $otherGroup = $this->state->group($other);
             if ($this->state->plan->roundOf($otherGroup->id) === $round) {
                 throw new InvalidLineupChangeException(
                     sprintf(
@@ -74,6 +74,7 @@ final readonly class LineupChanges
                 );
             }
         }
+        $this->refuseLeft($group, $id);
         $this->refuseTwiceLater($group, $id);
         if (!$group->pairing instanceof JoinablePairing) {
             throw new InvalidLineupChangeException(
@@ -150,13 +151,17 @@ final readonly class LineupChanges
                 [$last],
             );
         }
+        $this->refuseLeft($group, $id);
         // The one who joined last has the last spot
         $spot = count($this->state->lineups->byGroup[$group->id]) - 1;
         $own = array_values(
             array_filter($this->state->games($group), static fn (Game $game) : bool => in_array($spot, $game->spots, true))
         );
         $played = array_values(
-            array_filter($own, fn (Game $game) : bool => isset($this->state->results[$game->id]))
+            array_filter(
+                $own,
+                fn (Game $game) : bool => isset($this->state->results[$game->id]) && Absence::Deleted !== $game->absence,
+            )
         );
         if ([] !== $played) {
             throw new InvalidLineupChangeException(
@@ -238,17 +243,18 @@ final readonly class LineupChanges
      */
     public function reshaped(Plan $plan, ?Group $target = null, int|string|null $entrant = null) : State {
         $state = $this->state;
-        $lineups = $plan->progressions->lineups($state->finished);
+        $lineups = new Lineups($plan, $state->finished, $state->changes)->byGroup;
+        // Without games, which have their spots as they were numbered before
         $next = new State(
             $plan,
             $state->seed,
-            new Lineups($plan, $lineups),
-            $state->games,
+            [],
             $state->results,
             $state->finished,
             $state->changes,
             $state->gameNumbers,
             $state->taken,
+            $state->absent,
         );
         $schedule = new Schedule($next);
         $games = $state->games;
@@ -349,7 +355,20 @@ final readonly class LineupChanges
             $next->changesWithout(...$removed),
         );
 
-        return $next->with(games: $games, changes: $changes, gameNumbers: $gameNumbers);
+        // A deleted game that's gone had a result
+        $results = $state->results;
+        $absent = $state->absent;
+        foreach ($removed as $game) {
+            unset($results[$game->id], $absent[$game->id]);
+        }
+
+        return $next->with(
+            games: $games,
+            results: $results,
+            changes: $changes,
+            gameNumbers: $gameNumbers,
+            absent: $absent,
+        );
     }
 
     /**
@@ -433,13 +452,53 @@ final readonly class LineupChanges
     }
 
     /**
-     * Refuses an entrant with a place in a later round that a rule could give a second one, as the round they're joining
-     * leads there.
+     * Whoever has left doesn't come back by joining a group, and neither is somebody removed who has.
      */
-    private function refuseTwiceLater(Group $group, int|string $entrant) : void {
+    private function refuseLeft(Group $group, int|string $entrant) : void {
+        $departures = $this->state->lineups->departures;
+        $id = $departures->find($entrant);
+        if (null === $id) {
+            return;
+        }
+        $by = $departures->replacedBy($id);
+
+        throw new InvalidLineupChangeException(
+            null === $by
+                ? sprintf(
+                    'Group %s: the entrant %s has withdrawn. Undo that with restoreEntrant() first.',
+                    Id::shown($group->id),
+                    Id::shown($id),
+                )
+                : sprintf(
+                    'Group %s: the entrant %s has been replaced by %s, who has their spots. Withdraw or replace %s '
+                    . 'instead.',
+                    Id::shown($group->id),
+                    Id::shown($id),
+                    Id::shown($by),
+                    Id::shown($by),
+                ),
+            null === $by ? LineupRefusal::Withdrawn : LineupRefusal::Replaced,
+            $group->id,
+            null === $by ? [$id] : [$by],
+        );
+    }
+
+    /**
+     * A place in a round that hasn't started, of somebody who is to get into one of the groups, which a rule could give
+     * a second one there, as the groups lead to it.
+     *
+     * @param list<Group> $from those they're getting into
+     *
+     * @return null|array{Group,Group,int} the group with the place, the group of that round the others lead to, and the
+     *                                     index of the round
+     */
+    public function placeLater(array $from, int|string $entrant) : ?array {
         $plan = $this->state->plan;
-        // The groups that somebody from the joined one can get to
-        $reached = [$group->id => true];
+        // The groups that somebody from these ones can get to
+        $reached = [];
+        foreach ($from as $group) {
+            $reached[$group->id] = true;
+        }
         foreach ($plan->progressions->waiting->order as $round) {
             foreach ($plan->rounds[$round]->groups as $other) {
                 foreach ($other->entries as $entry) {
@@ -461,25 +520,39 @@ final readonly class LineupChanges
                 fn (Group $other) : bool => in_array($entrant, $this->state->lineups->known($other->id), true),
             );
             $into = array_find($round->groups, static fn (Group $other) : bool => isset($reached[$other->id]));
-            if (null === $has || null === $into) {
-                continue;
+            if (null !== $has && null !== $into) {
+                return [$has, $into, $number];
             }
-
-            throw new InvalidLineupChangeException(
-                sprintf(
-                    'Group %s can\'t take the entrant %s, who already has a place in group %s in %s: a rule of group %s '
-                    . 'could give them a second one there. Only a group that doesn\'t lead there can take them.',
-                    Id::shown($group->id),
-                    Id::shown($entrant),
-                    Id::shown($has->id),
-                    $plan->roundName($number),
-                    Id::shown($into->id),
-                ),
-                LineupRefusal::InLaterRound,
-                $group->id,
-                [$entrant],
-                $has->id,
-            );
         }
+
+        return null;
+    }
+
+    /**
+     * Refuses an entrant with a place in a later round that a rule could give a second one, as the round they're joining
+     * leads there.
+     */
+    private function refuseTwiceLater(Group $group, int|string $entrant) : void {
+        $place = $this->placeLater([$group], $entrant);
+        if (null === $place) {
+            return;
+        }
+        [$has, $into, $number] = $place;
+
+        throw new InvalidLineupChangeException(
+            sprintf(
+                'Group %s can\'t take the entrant %s, who already has a place in group %s in %s: a rule of group %s '
+                . 'could give them a second one there. Only a group that doesn\'t lead there can take them.',
+                Id::shown($group->id),
+                Id::shown($entrant),
+                Id::shown($has->id),
+                $this->state->plan->roundName($number),
+                Id::shown($into->id),
+            ),
+            LineupRefusal::InLaterRound,
+            $group->id,
+            [$entrant],
+            $has->id,
+        );
     }
 }

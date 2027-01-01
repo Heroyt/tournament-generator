@@ -23,7 +23,6 @@ use TournamentGenerator\Ranking\RankingRule;
 use TournamentGenerator\Tournament\Additions;
 use TournamentGenerator\Tournament\Cancellations;
 use TournamentGenerator\Tournament\LineupChanges;
-use TournamentGenerator\Tournament\Lineups;
 use TournamentGenerator\Tournament\Moves;
 use TournamentGenerator\Tournament\Results;
 use TournamentGenerator\Tournament\RoundFinisher;
@@ -33,6 +32,7 @@ use TournamentGenerator\Tournament\Schedule;
 use TournamentGenerator\Tournament\State;
 use TournamentGenerator\Tournament\TableBuilder;
 use TournamentGenerator\Tournament\Ties;
+use TournamentGenerator\Tournament\Withdrawals;
 
 /**
  * A plan that has started.
@@ -42,7 +42,8 @@ use TournamentGenerator\Tournament\Ties;
  * Games of a current round can be added by hand and removed again, and games that haven't been played can be moved.
  * A tie that no ranking rule could break is settled by deciding games or by an order by hand. A game that won't be
  * played is cancelled, and a round can be stopped with games still open.
- * An entrant who arrives late joins a group of a current round and gets games there.
+ * An entrant who arrives late joins a group of a current round and gets games there. One who goes home withdraws, and
+ * another one can take over.
  *
  * Categories are played one after the other too, unless the plan runs them in parallel. Then every category has a
  * current round of its own, and each round is finished by itself. A round starts when the round before it in its
@@ -83,7 +84,7 @@ final readonly class Tournament
         $lineups = $plan->progressions->lineups([]);
 
         return self::of(
-            new State($plan, $seed, new Lineups($plan, $lineups), Schedule::start($plan, $seed, $lineups))
+            new State($plan, $seed, Schedule::start($plan, $seed, $lineups))
         );
     }
 
@@ -160,7 +161,8 @@ final readonly class Tournament
     }
 
     /**
-     * Closes a current round: its results can't be changed anymore, and entrants move on by the rules. Deciding games
+     * Closes a current round: its results can't be changed anymore, and entrants move on by the rules, which don't see
+     * those who have withdrawn or been replaced. Deciding games
      * that don't have to be played anymore are removed. Open groups of the rounds that start now get their games. With
      * parallel categories, or if there are new games, what comes after the last played game is ordered anew by the
      * plan's order of games: the games of all current rounds together, then those of the rounds after them, deciding
@@ -204,6 +206,10 @@ final readonly class Tournament
      * ordered anew instead of getting their old order back, by the plan's order of games, and the moves by hand that
      * are left are repeated. A state of version 1 doesn't say what finishing changed besides who moved on: a deciding game it removed stays gone, and the games are ordered
      * anew if the categories run in parallel or open groups lose their games.
+     *
+     * Withdrawals and replacements stay: whoever left is still gone, and where that emptied spots, they're open again.
+     * Results of later rounds that a withdrawal has deleted since are only dropped with dropChanges. Reopening is
+     * refused if a replacement made since would put somebody into the round twice.
      *
      * Ids: a game keeps its id. Games of open groups are numbered by their pairing again, so one that was only there
      * between finishing and reopening can come back under its id: it was never played, and with the same results it's
@@ -366,6 +372,77 @@ final readonly class Tournament
     }
 
     /**
+     * An entrant leaves the tournament for good: not one group, but every current round it plays in and every later one
+     * it has a fixed spot in. Games in finished rounds stay as they are. The second argument says what happens to the
+     * others:
+     *
+     * - OpenGamesLost, the default: an open game whose other entrants have all but one left is decided without being
+     *   played, that one wins without a score. A game of three or more is still played by the others, without a result
+     *   for whoever withdrew, who is last in it.
+     * - AllGamesDeleted: every game of theirs is gone, the played ones too, also for the others in games of three or
+     *   more. Their ids aren't used again.
+     * - OpenGamesUnplayed: their open games won't be played and count for nobody.
+     *
+     * What's decided without being played says so in Game::$absence. The tables keep the entrant's row, ranked by its
+     * results but behind those it's level with, and say that it has withdrawn. Progression rules don't see it: the next
+     * in the table moves on. If there's nobody left for a place, the place stays empty, and its games aren't played.
+     * A round is never blocked by that. restoreEntrant() undoes it.
+     *
+     * @return self<TEntrant> the tournament without the entrant, this one stays as it is
+     *
+     * @throws InvalidLineupChangeException if the tournament is over or doesn't have the entrant, or it has withdrawn or
+     *                                      been replaced already
+     */
+    #[NoDiscard]
+    public function withdraw(Entrant|int|string $entrant, Withdrawal $games = Withdrawal::OpenGamesLost) : self {
+        return self::of(new Withdrawals($this->state)->withdraw($entrant, $games));
+    }
+
+    /**
+     * Undoes a withdrawal: the entrant's games are open again, deleted ones are back with their results. It can be done
+     * as long as no round with the entrant was finished since and no game was played without it.
+     *
+     * @return self<TEntrant> the tournament with the entrant back, this one stays as it is
+     *
+     * @throws InvalidLineupChangeException if the entrant hasn't withdrawn, has been replaced, a round with it was
+     *                                      finished since or games were played without it
+     */
+    #[NoDiscard]
+    public function restoreEntrant(Entrant|int|string $entrant) : self {
+        return self::of(new Withdrawals($this->state)->restore($entrant));
+    }
+
+    /**
+     * Another entrant takes over every spot of one in current and later rounds, also of one who has withdrawn. Ids and
+     * the order of games stay the same. Finished rounds keep the old one, but the spot that moved on from them is the
+     * new one's in later rounds. The old one has left: it can't move on anymore, and tables say who came in for whom.
+     *
+     * With TakesOverResults, the default, the new one gets the results of current rounds. With StartsAtZero the games
+     * already played stay with the old one, which stays in the table with them, and the new one gets the open ones.
+     * Open games that a withdrawal decided or left unplayed are open again for the new one. Games that it deleted stay
+     * deleted, and those played without the old one stay its own.
+     *
+     * @template TNew of Entrant|int|string
+     *
+     * @param TNew $new the application's object, or the id; somebody who plays in none of the rounds concerned
+     *
+     * @return self<TEntrant|(TNew is int|string ? SimpleEntrant : TNew)> the tournament with the new one, this one stays
+     *                                                                    as it is
+     *
+     * @throws InvalidLineupChangeException if the tournament is over or doesn't have the old one, that one has been
+     *                                      replaced already or has no spot left, or the new one has withdrawn or plays
+     *                                      in one of the rounds already
+     */
+    #[NoDiscard]
+    public function replace(
+        Entrant|int|string $old,
+        Entrant|int|string $new,
+        Replacement $results = Replacement::TakesOverResults,
+    ) : self {
+        return self::of(new Withdrawals($this->state)->replace($old, $new, $results));
+    }
+
+    /**
      * Moves a game that hasn't been played and isn't cancelled before another one, or to the end. Only the order
      * changes, and no rest between games is kept. A game of a later round can be moved too, but a game is never played
      * before one of a round that its round waits for: moved to the end, it goes as far as that allows.
@@ -407,7 +484,7 @@ final readonly class Tournament
      */
     public function cancelledGames(Group|Category|int|string|null $of = null) : array {
         return array_values(
-            array_filter($this->state->games($of), static fn (Game $game) : bool => null !== $game->cancelReason)
+            array_filter($this->state->shownGames($of), static fn (Game $game) : bool => null !== $game->cancelReason)
         );
     }
 
@@ -443,14 +520,16 @@ final readonly class Tournament
 
     /**
      * The games in the order they should be played, those of later rounds with open spots until the entrants are known.
-     * Cancelled games are among them, at their place: they have a cancelReason.
+     * Cancelled games are among them, at their place: they have a cancelReason. So are those that a withdrawal decided
+     * or left unplayed, see Game::$absence; those it deleted are gone. A game of three or more from whose round somebody
+     * is missing, as a place stayed empty, is between those who are there.
      *
      * @param null|Category|Group|int|string $of only the games of this group or category, or with this id
      *
      * @return list<Game<OpenSpot|TEntrant>>
      */
     public function games(Group|Category|int|string|null $of = null) : array {
-        return $this->state->games($of);
+        return $this->state->shownGames($of);
     }
 
     /**
@@ -462,6 +541,9 @@ final readonly class Tournament
      *
      * With a pairing of the application whose late entrants give only some of the others another game, those who got
      * none are listed here.
+     *
+     * Games that a withdrawal deleted or left unplayed don't count, those it decided do. Whoever has withdrawn or been
+     * replaced isn't listed, and whoever came in at zero has only the games left to them.
      *
      * @return list<TEntrant> in the order of their seeding; those with an open spot are listed once they're known
      */
@@ -552,8 +634,9 @@ final readonly class Tournament
     /**
      * @param null|Category|Group|int|string $of only the games of this group or category, or with this id
      *
-     * @return list<Game<OpenSpot|TEntrant>> the games without a result that aren't cancelled, of all rounds, in the order
-     *                                       they should be played
+     * @return list<Game<OpenSpot|TEntrant>> the games without a result that still have to be played, of all rounds, in
+     *                                       the order they should be played: not the cancelled ones, nor those that a
+     *                                       withdrawal decided or left unplayed
      */
     public function openGames(Group|Category|int|string|null $of = null) : array {
         return array_values(array_filter($this->games($of), $this->state->isOpen(...)));
@@ -570,7 +653,7 @@ final readonly class Tournament
         // From the state, not from openGames(): these have no open spots
         return array_values(
             array_filter(
-                $this->state->games($of),
+                $this->state->shownGames($of),
                 fn (Game $game) : bool => $this->state->isOpen($game)
                     && in_array($this->plan->roundOf($game->group), $this->state->current, true),
             )
@@ -580,22 +663,24 @@ final readonly class Tournament
     /**
      * @param null|Category|Group|int|string $of only the games of this group or category, or with this id
      *
-     * @return list<Game<TEntrant>> the games with a result, in the order of the games, not in which they were played
+     * @return list<Game<TEntrant>> the games with a result, in the order of the games, not in which they were played;
+     *                              also those decided without being played, see Game::$absence
      */
     public function playedGames(Group|Category|int|string|null $of = null) : array {
         return array_values(
-            array_filter($this->state->games($of), fn (Game $game) : bool => isset($this->state->results[$game->id]))
+            array_filter($this->state->shownGames($of), fn (Game $game) : bool => isset($this->state->counted[$game->id]))
         );
     }
 
     /**
      * @param Game|string $game the game or its id
      *
-     * @return null|Result null as long as the game is open and if it's cancelled; otherwise it has every entrant of the
-     *                     game, in their order
+     * @return null|Result null as long as the game is open and if it's cancelled or not played; otherwise it has every
+     *                     entrant of the game, in their order. Whoever didn't play, as they had withdrawn, is last and
+     *                     has no score. In a game decided without being played, whoever is left is first, without one
      */
     public function result(Game|string $game) : ?Result {
-        return $this->state->results[$this->state->game($game)->id] ?? null;
+        return $this->state->counted[$this->state->game($game)->id] ?? null;
     }
 
     /**
@@ -681,8 +766,8 @@ final readonly class Tournament
      * before what comes after them. It stays like that when a category gets ahead of another one while they're played,
      * so that the time of the whole event doesn't change with what has been finished.
      *
-     * Only the games that exist count: an open group adds its time once it has its games. Cancelled games take no time,
-     * and a round in which all are cancelled needs no break.
+     * Only the games that exist count: an open group adds its time once it has its games. Games that are cancelled or
+     * not played because of a withdrawal take no time, and a round in which none is left needs no break.
      *
      * @param int $perGame       minutes one game takes
      * @param int $betweenGames  minutes of break between two games of a round

@@ -187,7 +187,8 @@ final readonly class Schedule
         $own = $byHand = $sides = $cancelled = [];
         for ($place = $from; $place < count($games); ++$place) {
             $game = $games[$place];
-            if (null !== $game->cancelReason) {
+            // Those that aren't played keep their place, like cancelled ones
+            if (!$game->isInPlay()) {
                 $cancelled[$place] = $game;
             } elseif ($game->deciding || $game->added) {
                 $byHand[$depths[$plan->roundOf($game->group)]][] = $game;
@@ -414,14 +415,19 @@ final readonly class Schedule
      */
     private function playingOtherThanDue(Group $group, int $side) : array {
         $lineup = $this->state->lineups->byGroup[$group->id];
-        $games = $paired = array_fill(0, count($lineup), 0);
+        $paired = array_fill(0, count($lineup), 0);
+        // By the object of the entrant: a spot can have had somebody before
+        $games = [];
         foreach ($this->state->games($group) as $game) {
-            if ($game->deciding || null !== $game->cancelReason) {
+            if ($game->deciding || !$game->counts()) {
                 continue;
             }
-            foreach ($game->spots as $spot) {
-                ++$games[$spot];
+            foreach ($game->spots as $seat => $spot) {
                 $paired[$spot] += $game->added ? 0 : 1;
+                $entrant = $game->entrants[$seat];
+                if ($entrant instanceof Entrant && !in_array($entrant, $game->withdrawn, true)) {
+                    $games[spl_object_id($entrant)] = ($games[spl_object_id($entrant)] ?? 0) + 1;
+                }
             }
         }
 
@@ -432,8 +438,12 @@ final readonly class Schedule
         }
         $other = [];
         foreach ($lineup as $spot => $id) {
-            if (($games[$spot] <=> $due) === $side && !$id instanceof OpenSpot) {
-                $other[$spot] = $this->state->plan->entrant($id);
+            if ($id instanceof OpenSpot || $this->state->lineups->departures->hasLeft($id)) {
+                continue;
+            }
+            $entrant = $this->state->plan->entrant($id);
+            if ((($games[spl_object_id($entrant)] ?? 0) <=> $due) === $side) {
+                $other[$spot] = $entrant;
             }
         }
 
@@ -456,22 +466,27 @@ final readonly class Schedule
         $pairing = $group->pairing;
         assert($pairing instanceof JoinablePairing);
         $count = count($lineup);
+        // The pairing only sees the spots that somebody is in, as the others stay empty
+        $there = array_keys(array_filter($lineup, static fn (int|OpenSpot|string $id) : bool => !$id instanceof OpenSpot));
+        $seen = array_flip($there);
         // Too few for a game still
-        if ($count < max(2, $pairing->fewestEntrants())) {
+        if (count($there) < max(2, $pairing->fewestEntrants())) {
             return [];
         }
-        $counted = array_values(
-            array_map(
-                static fn (Game $game) : array => $game->spots,
-                array_filter($games, static fn (Game $game) : bool => !$game->deciding && null === $game->cancelReason),
-            )
-        );
+        $counted = [];
+        foreach ($games as $game) {
+            if (!$game->deciding && null === $game->cancelReason && [] === array_diff($game->spots, $there)) {
+                $counted[] = array_map(static fn (int $spot) : int => $seen[$spot], $game->spots);
+            }
+        }
         $new = [];
         foreach ($added as $spot) {
             $randomizer = new Randomizer(
                 new Xoshiro256StarStar(hash('sha256', "{$this->state->seed} {$group->id} {$count} {$spot}", binary: true))
             );
-            foreach ($pairing->join($count, $spot, $counted, $randomizer) as $spots) {
+            foreach ($pairing->join(count($there), $seen[$spot], $counted, $randomizer) as $met) {
+                // The pairing can be the application's own: a spot it makes up stays one that isn't there
+                $spots = array_map(static fn (int $one) : int => $there[$one] ?? $count, $met);
                 $game = Game::at($this->state->plan, $group, $lineup, "{$group->id}-{$number}", $spots);
                 // The pairing can be the application's own
                 if (null === $game || !in_array($spot, $game->spots, true)) {
@@ -479,12 +494,12 @@ final readonly class Schedule
                         sprintf(
                             'its pairing made a game of the spots [%s], but a new game needs two or more different '
                             . 'spots from 0 to %d, that of the one who joins among them.',
-                            implode(', ', $spots),
-                            $count - 1,
+                            implode(', ', $met),
+                            count($there) - 1,
                         )
                     );
                 }
-                $counted[] = $game->spots;
+                $counted[] = $met;
                 $new[] = $game;
                 ++$number;
             }
@@ -562,13 +577,13 @@ final readonly class Schedule
 
         $left = $cancelled = [];
         for ($place = $from; $place < $to; ++$place) {
-            if (null === $games[$place]->cancelReason) {
+            if ($games[$place]->isInPlay()) {
                 $left[] = $games[$place];
             } else {
                 $cancelled[$place] = $games[$place];
             }
         }
-        $played = static fn (Game $game) : bool => null === $game->cancelReason;
+        $played = static fn (Game $game) : bool => $game->isInPlay();
         $merged = Spread::into(
             $left,
             $new,
@@ -661,7 +676,7 @@ final readonly class Schedule
         $count = 0;
         $stages = [];
         foreach ($this->state->games as $game) {
-            if (null === $game->cancelReason) {
+            if ($game->isInPlay()) {
                 ++$count;
                 $stages[$this->state->plan->stage($this->state->plan->roundOf($game->group))] = true;
             }
@@ -710,10 +725,14 @@ final readonly class Schedule
                 sprintf(
                     "%s can't be finished, %d entrants don't fit. %s Correct the results of this round if they're "
                     . "wrong. If they're right, start a tournament with a plan whose pairing and points fit every number "
-                    . 'that can come out, and record the results again.',
+                    . 'that can come out, and record the results again.%s',
                     ucfirst($this->state->plan->roundName($finished)),
                     count($lineup),
                     $e->getMessage(),
+                    [] === $this->state->lineups->departures->withdrawals
+                        ? ''
+                        : ' If an entrant who has withdrawn is what makes the number not fit, undo the withdrawal with '
+                        . 'restoreEntrant(), finish the round and withdraw them again.',
                 )
             );
         }

@@ -105,6 +105,7 @@ final readonly class RoundFinisher
             $plan,
             $round,
             $this->state->lineups,
+            $this->state->changes,
             static fn (array $groups, bool $byHand) : array => $tables->ofGroups($groups, $byHand),
             static fn (array $rows, array $orders) : array => $tables->across($round, $rows, $orders),
             new Ties($this->state)->ordersAcross($round),
@@ -112,7 +113,7 @@ final readonly class RoundFinisher
         )->finish();
         $done = $this->state->finished;
         $done[$round] = $finished;
-        $lineups = $plan->progressions->lineups($done);
+        $lineups = new Lineups($plan, $done, $this->state->changes)->byGroup;
         // A deciding game of the round that's still open was not needed. A cancelled one stays, as it was cancelled.
         $removed = $left = [];
         $previous = null;
@@ -123,7 +124,7 @@ final readonly class RoundFinisher
                 // The same game, now with those who moved on
                 $left[] = $lineups[$game->group] === $this->state->lineups->byGroup[$game->group]
                     ? $game
-                    : new Game($game->id, $game->group, $plan->entrantsAt($lineups[$game->group], $game->spots), $game->spots);
+                    : $game->withEntrants($plan->entrantsAt($lineups[$game->group], $game->spots));
             }
             $previous = $game->id;
         }
@@ -133,13 +134,13 @@ final readonly class RoundFinisher
         return new State(
             $plan,
             $this->state->seed,
-            new Lineups($plan, $lineups),
             $games,
             $this->state->results,
             $done,
             $this->state->changes,
             $this->state->gameNumbers,
             $this->state->taken,
+            $this->state->absent,
         );
     }
 
@@ -230,7 +231,7 @@ final readonly class RoundFinisher
                 ucfirst($this->state->plan->roundName($round)),
                 Id::ofGames($open),
             ),
-            openGames: $open,
+            openGames: array_map($this->state->shown(...), $open),
         );
     }
 }

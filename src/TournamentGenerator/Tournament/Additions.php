@@ -160,6 +160,14 @@ final readonly class Additions
             // As in the whole library, 7 and "7" are the same id
             $id = array_find($known, static fn (int|string $id) : bool => (string) $id === (string) $given)
                 ?? throw $this->foreign($group, $given);
+            if ($this->state->lineups->departures->hasLeft($id)) {
+                throw new InvalidGameChangeException(
+                    sprintf('%s: the entrant %s has left the tournament and gets no games.', $subject, Id::shown($id)),
+                    GameChangeRefusal::Withdrawn,
+                    group: $group->id,
+                    entrants: [$id],
+                );
+            }
             if (in_array($id, $ids, true)) {
                 throw new InvalidGameChangeException(
                     sprintf('%s: the entrant %s is named twice, a game needs different ones.', $subject, Id::shown($id)),

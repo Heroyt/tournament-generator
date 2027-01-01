@@ -1,0 +1,327 @@
+<?php
+
+declare(strict_types=1);
+
+namespace TournamentGenerator\Tournament;
+
+use TournamentGenerator\Absence;
+use TournamentGenerator\Entrant;
+use TournamentGenerator\Exception\InvalidLineupChangeException;
+use TournamentGenerator\Exception\InvalidPlanException;
+use TournamentGenerator\Exception\LineupRefusal;
+use TournamentGenerator\Game;
+use TournamentGenerator\Group;
+use TournamentGenerator\Id;
+use TournamentGenerator\IdentifiedEntrant;
+use TournamentGenerator\OrderByHand;
+use TournamentGenerator\Replacement;
+use TournamentGenerator\Withdrawal;
+
+/**
+ * Entrants who leave the tournament: withdrawing, undoing that, and replacing. Each is one change, and everything it
+ * means follows from it, see Departures.
+ *
+ * @internal
+ */
+final readonly class Withdrawals
+{
+    public function __construct(private State $state) {}
+
+    /**
+     * See Tournament::withdraw().
+     */
+    public function withdraw(Entrant|int|string $entrant, Withdrawal $games) : State {
+        $given = $entrant instanceof Entrant ? $entrant->id() : $entrant;
+        $this->refuseOver($given, 'withdraw');
+        $id = $this->member($given);
+        $this->refuseReplaced($id, "can't withdraw");
+        if (null !== $this->state->lineups->departures->withdrawalOf($id)) {
+            throw $this->refused(
+                sprintf(
+                    'The entrant %s has withdrawn already. To choose differently for their games, undo that with '
+                    . 'restoreEntrant() first.',
+                    Id::shown($id),
+                ),
+                LineupRefusal::Withdrawn,
+                [$id],
+            );
+        }
+
+        return $this->state->with(
+            changes: [...$this->state->changes, new Withdrawn($id, $games, array_keys($this->state->finished))],
+        );
+    }
+
+    /**
+     * See Tournament::restoreEntrant().
+     */
+    public function restore(Entrant|int|string $entrant) : State {
+        $given = $entrant instanceof Entrant ? $entrant->id() : $entrant;
+        $id = $this->member($given);
+        $departures = $this->state->lineups->departures;
+        $this->refuseReplaced($id, "can't come back");
+        $withdrawal = $departures->withdrawalOf($id) ?? throw $this->refused(
+            sprintf("The entrant %s hasn't withdrawn, there's nothing to undo.", Id::shown($id)),
+            LineupRefusal::NotWithdrawn,
+            [$id],
+        );
+        $plan = $this->state->plan;
+        foreach (array_keys($this->state->finished) as $round) {
+            if (in_array($round, $withdrawal->finished, true)) {
+                continue;
+            }
+            $group = array_find(
+                $plan->rounds[$round]->groups,
+                fn (Group $group) : bool => in_array($id, $this->state->lineups->held($group->id), true),
+            );
+            if (null !== $group) {
+                $category = $plan->categoryOfRound($round);
+
+                throw $this->refused(
+                    sprintf(
+                        "The entrant %s can't come back: %s was finished without them. Reopen it with "
+                        . 'reopenRound(%s) first.',
+                        Id::shown($id),
+                        $plan->roundName($round),
+                        null === $category ? '' : Id::shown($category->id),
+                    ),
+                    LineupRefusal::RoundFinished,
+                    [$id],
+                    group: $group->id,
+                );
+            }
+        }
+        $object = $plan->entrant($id);
+        $without = array_values(
+            array_filter(
+                $this->state->games,
+                fn (Game $game) : bool => isset($this->state->results[$game->id])
+                    && in_array($object, $game->withdrawn, true),
+            )
+        );
+        if ([] !== $without) {
+            throw $this->refused(
+                sprintf(
+                    "The entrant %s can't come back, games were played without them: %s. Remove these results with "
+                    . 'removeResult() first.',
+                    Id::shown($id),
+                    Id::ofGames($without),
+                ),
+                LineupRefusal::HasResult,
+                [$id],
+                games: $without,
+            );
+        }
+
+        return $this->state->with(
+            changes: array_values(
+                array_filter($this->state->changes, static fn (Change $change) : bool => $change !== $withdrawal)
+            ),
+        );
+    }
+
+    /**
+     * See Tournament::replace().
+     */
+    public function replace(Entrant|int|string $old, Entrant|int|string $new, Replacement $results) : State {
+        $state = $this->state;
+        $plan = $state->plan;
+        $departures = $state->lineups->departures;
+        $given = $old instanceof Entrant ? $old->id() : $old;
+        $this->refuseOver($given, 'be replaced');
+        $old = $this->member($given);
+        $this->refuseReplaced($old, "can't be replaced again");
+
+        $identified = IdentifiedEntrant::of($new);
+        $id = $identified->id();
+        if (is_string($id) && 1 !== preg_match('//u', $id)) {
+            throw $this->refused(
+                sprintf('The id of an entrant has to be valid UTF-8 text, not the bytes %s.', bin2hex($id)),
+                LineupRefusal::InvalidEntrant,
+                [$id],
+            );
+        }
+        // As in the whole library, 7 and "7" are the same id
+        $id = $this->find($id) ?? $id;
+        if ($id === $old) {
+            throw $this->refused(
+                sprintf("The entrant %s can't replace themselves.", Id::shown($old)),
+                LineupRefusal::InvalidEntrant,
+                [$id],
+            );
+        }
+        if (null !== $departures->withdrawalOf($id)) {
+            throw $this->refused(
+                sprintf(
+                    "The entrant %s has withdrawn and can't come in for %s. Undo that with restoreEntrant() first.",
+                    Id::shown($id),
+                    Id::shown($old),
+                ),
+                LineupRefusal::Withdrawn,
+                [$id],
+            );
+        }
+
+        // Where the old one has a spot that isn't over
+        $groups = [];
+        foreach ($plan->groups as $group) {
+            if (!isset($state->finished[$plan->roundOf($group->id)]) && in_array($old, $state->lineups->known($group->id), true)) {
+                $groups[] = $group;
+            }
+        }
+        if ([] === $groups) {
+            throw $this->refused(
+                sprintf(
+                    'The entrant %s has no spot in a current or later round, there is nothing to take over.',
+                    Id::shown($old),
+                ),
+                LineupRefusal::NoSpot,
+                [$old],
+            );
+        }
+        foreach ($groups as $group) {
+            $round = $plan->roundOf($group->id);
+            foreach ($plan->rounds[$round]->groups as $other) {
+                if (in_array($id, $state->members($other->id), true)) {
+                    throw $this->refused(
+                        sprintf(
+                            "The entrant %s can't come in for %s: they already play in group %s of %s. An entrant plays "
+                            . 'in one group of a round.',
+                            Id::shown($id),
+                            Id::shown($old),
+                            Id::shown($other->id),
+                            $plan->roundName($round),
+                        ),
+                        LineupRefusal::AlreadyInRound,
+                        [$id],
+                        $other->id,
+                    );
+                }
+            }
+        }
+        $place = new LineupChanges($state)->placeLater($groups, $id);
+        if (null !== $place) {
+            [$has, $into, $round] = $place;
+
+            throw $this->refused(
+                sprintf(
+                    "The entrant %s can't come in for %s: they already have a place in group %s in %s, and a rule of "
+                    . 'group %s could give them a second one there.',
+                    Id::shown($id),
+                    Id::shown($old),
+                    Id::shown($has->id),
+                    $plan->roundName($round),
+                    Id::shown($into->id),
+                ),
+                LineupRefusal::InLaterRound,
+                [$id],
+                $has->id,
+            );
+        }
+
+        try {
+            $plan = $plan->withSubstitute(new IdentifiedEntrant($id, $identified->entrant));
+        } catch (InvalidPlanException $e) {
+            throw $this->refused($e->getMessage(), LineupRefusal::InvalidEntrant, [$id]);
+        }
+
+        // Games with a result that stay with the old one: all they played if the new one starts at zero, or if they're
+        // deleted, otherwise only those played without them
+        $object = $state->plan->entrant($old);
+        $kept = [];
+        foreach ($state->games as $game) {
+            if (
+                isset($state->results[$game->id])
+                && in_array($object, $game->entrants, true)
+                && (
+                    Replacement::StartsAtZero === $results
+                    || Absence::Deleted === $game->absence
+                    || in_array($object, $game->withdrawn, true)
+                )
+            ) {
+                $kept[] = $game->id;
+            }
+        }
+
+        // With the objects the plan has now: one can stand in place of a plain id
+        $changes = array_map(
+            static fn (Change $change) : Change => $change instanceof OrderByHand ? $change->of($plan) : $change,
+            $state->changes,
+        );
+
+        return $state->with(
+            changes: [...$changes, new Replaced($old, $id, $results, array_keys($state->finished), $kept)],
+            plan: $plan,
+        );
+    }
+
+    /**
+     * @return null|int|string the id of the entrant who is or was in the tournament and reads like this one
+     */
+    private function find(int|string $given) : int|string|null {
+        $given = (string) $given;
+        foreach (array_keys($this->state->plan->groups) as $group) {
+            $id = array_find(
+                $this->state->lineups->held($group),
+                static fn (int|string $id) : bool => (string) $id === $given,
+            );
+            if (null !== $id) {
+                return $id;
+            }
+        }
+
+        return null;
+    }
+
+    private function member(int|string $given) : int|string {
+        return $this->find($given) ?? throw $this->refused(
+            sprintf('The tournament has no entrant %s.', Id::shown($given)),
+            LineupRefusal::UnknownEntrant,
+            [$given],
+        );
+    }
+
+    private function refuseOver(int|string $entrant, string $what) : void {
+        if ($this->state->isOver()) {
+            throw $this->refused(
+                sprintf("The tournament is over, the entrant %s can't %s anymore.", Id::shown($entrant), $what),
+                LineupRefusal::TournamentOver,
+                [$entrant],
+            );
+        }
+    }
+
+    private function refuseReplaced(int|string $id, string $consequence) : void {
+        $by = $this->state->lineups->departures->replacedBy($id);
+        if (null === $by) {
+            return;
+        }
+
+        throw $this->refused(
+            sprintf(
+                'The entrant %s %s, as %s has come in for them. Do it with %s instead.',
+                Id::shown($id),
+                $consequence,
+                Id::shown($by),
+                Id::shown($by),
+            ),
+            LineupRefusal::Replaced,
+            [$by],
+        );
+    }
+
+    /**
+     * @param list<int|string> $entrants
+     * @param list<Game>       $games
+     */
+    private function refused(
+        string $message,
+        LineupRefusal $why,
+        array $entrants,
+        int|string|null $otherGroup = null,
+        array $games = [],
+        int|string|null $group = null,
+    ) : InvalidLineupChangeException {
+        return new InvalidLineupChangeException($message, $why, $group, $entrants, $otherGroup, $games);
+    }
+}

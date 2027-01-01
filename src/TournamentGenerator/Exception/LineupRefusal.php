@@ -5,11 +5,12 @@ declare(strict_types=1);
 namespace TournamentGenerator\Exception;
 
 /**
- * Why somebody couldn't join a group late, or couldn't be removed from it again.
+ * Why somebody couldn't join a group late or be removed from it, couldn't withdraw or be replaced, or couldn't come
+ * back.
  */
 enum LineupRefusal
 {
-    /** The round of the group is finished */
+    /** The round of the group is finished; to undo a withdrawal, a round with the entrant was finished since */
     case RoundFinished;
 
     /** The round of the group hasn't started, only groups of rounds that are being played can be joined */
@@ -47,4 +48,22 @@ enum LineupRefusal
 
     /** Games were added for the entrant by hand, see $games, and have to be removed first */
     case ChangedByHand;
+
+    /** The tournament has no such entrant */
+    case UnknownEntrant;
+
+    /** The entrant has withdrawn */
+    case Withdrawn;
+
+    /** The entrant has been replaced, see $entrants for who has their spots now */
+    case Replaced;
+
+    /** The entrant hasn't withdrawn, so there's nothing to undo */
+    case NotWithdrawn;
+
+    /** The entrant has no spot in a current or later round that could be taken over */
+    case NoSpot;
+
+    /** The tournament is over */
+    case TournamentOver;
 }

@@ -58,12 +58,12 @@ final readonly class Result
      *
      * @internal
      *
-     * @param list<IdentifiedEntrant> $entrants of the game
+     * @param list<IdentifiedEntrant> $entrants who played the game
      */
     public static function fromState(SavedState $state, Game $game, array $entrants, bool $lowestScoreWins) : self {
-        $state->only('game', 'positions', 'scores');
-        $positions = self::ofEveryone($state, 'positions', $game);
-        $scores = $state->isNull('scores') ? null : self::ofEveryone($state, 'scores', $game);
+        $state->only('game', 'positions', 'scores', 'absent');
+        $positions = self::ofEveryone($state, 'positions', $game, count($entrants));
+        $scores = $state->isNull('scores') ? null : self::ofEveryone($state, 'scores', $game, count($entrants));
 
         try {
             $results = [];
@@ -159,13 +159,13 @@ final readonly class Result
     }
 
     /**
-     * @return list<int> the saved numbers, one for every entrant of the game
+     * @return list<int> the saved numbers, one for everybody who played the game
      */
-    private static function ofEveryone(SavedState $state, string $key, Game $game) : array {
+    private static function ofEveryone(SavedState $state, string $key, Game $game, int $entrants) : array {
         $numbers = $state->ints($key);
-        if (count($numbers) !== count($game->entrants)) {
+        if (count($numbers) !== $entrants) {
             throw $state->invalid(
-                sprintf('game %s is for %d entrants, not %d.', Id::shown($game->id), count($game->entrants), count($numbers)),
+                sprintf('game %s is for %d entrants, not %d.', Id::shown($game->id), $entrants, count($numbers)),
                 $key,
             );
         }

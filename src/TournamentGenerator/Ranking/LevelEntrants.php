@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace TournamentGenerator\Ranking;
 
+use TournamentGenerator\Absence;
 use TournamentGenerator\Entrant;
 use TournamentGenerator\Exception\UnknownGameException;
 use TournamentGenerator\Game;
@@ -45,11 +46,22 @@ final readonly class LevelEntrants
 
     /**
      * The games among them: the played ones in which nobody else plays. A game of three or more counts only if all who
-     * play in it are level.
+     * play in it are level; whoever didn't play it, as they had left, doesn't matter. A game that was decided without
+     * being played is none.
      *
      * @return list<Game<Entrant>> in the order of the games
      */
     public function games() : array {
+        /** @var list<Game<Entrant>> $games they've been played, so nothing in them is open */
+        $games = array_map(static fn (Game $game) : Game => $game->withoutEmptySpots(), $this->among());
+
+        return $games;
+    }
+
+    /**
+     * @return list<Game> the same, with the places that stayed empty, which the points depend on
+     */
+    private function among() : array {
         $level = [];
         foreach ($this->rows as $row) {
             $level[spl_object_id($row->entrant)] = true;
@@ -58,9 +70,11 @@ final readonly class LevelEntrants
         return array_values(
             array_filter(
                 $this->ranker->games,
-                static fn (Game $game) : bool => array_all(
+                static fn (Game $game) : bool => Absence::DecidedWithoutPlay !== $game->absence && array_all(
                     $game->entrants,
-                    static fn (Entrant|OpenSpot $entrant) : bool => isset($level[spl_object_id($entrant)]),
+                    static fn (Entrant|OpenSpot $entrant) : bool => !$entrant instanceof Entrant
+                        || in_array($entrant, $game->withdrawn, true)
+                        || isset($level[spl_object_id($entrant)]),
                 ),
             )
         );
@@ -81,7 +95,7 @@ final readonly class LevelEntrants
      */
     public function rowsAmong() : array {
         $counted = [];
-        foreach ($this->ranker->count($this->games()) as $row) {
+        foreach ($this->ranker->count($this->among()) as $row) {
             $counted[spl_object_id($row->entrant)] = $row;
         }
 

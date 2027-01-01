@@ -54,6 +54,15 @@ final readonly class Cancellations
             );
         }
 
+        if (!$game->isInPlay()) {
+            throw new InvalidCancellationException(
+                "Game {$name} can't be cancelled: it isn't played anyway, as an entrant has withdrawn or its spot "
+                . 'stays empty.',
+                CancellationRefusal::Withdrawn,
+                $game,
+            );
+        }
+
         return $this->cancelled([$game], $reason, "Game {$name}", $game);
     }
 

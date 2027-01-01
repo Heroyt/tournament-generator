@@ -6,6 +6,8 @@ namespace TournamentGenerator;
 
 use TournamentGenerator\Progression\BestAcross;
 use TournamentGenerator\Progression\Rest;
+use TournamentGenerator\Tournament\Change;
+use TournamentGenerator\Tournament\Lineups;
 
 /**
  * What was decided when a round was finished, who moved on and which ties the seeding decided, and what reopening the
@@ -106,10 +108,19 @@ final readonly class FinishedRound
      *
      * @param int             $round    the index of the round
      * @param array<int,self> $previous the rounds finished before, by their index
+     * @param list<Change>    $changes  with the withdrawals and replacements
      */
-    public static function fromState(SavedState $state, Plan $plan, int $round, array $previous) : self {
+    public static function fromState(SavedState $state, Plan $plan, int $round, array $previous, array $changes) : self {
         $state->only('moved', 'ties', 'cancelled', 'removed', 'order', ...([] === $plan->categories ? [] : ['category']));
-        $lineups = $plan->progressions->lineups($previous);
+        $standing = new Lineups($plan, $previous, $changes);
+        $lineups = $standing->byGroup;
+        // Who had withdrawn when the round was finished
+        $withdrawn = [];
+        foreach ($standing->departures->withdrawals as $withdrawal) {
+            if (!in_array($round, $withdrawal->finished, true)) {
+                $withdrawn[] = $withdrawal->entrant;
+            }
+        }
         $rules = $plan->progressions->rulesAfter($round);
         $entries = $state->maps('moved');
         if (count($entries) !== count($rules)) {
@@ -129,16 +140,22 @@ final readonly class FinishedRound
                 );
             }
             $allowed = [];
+            $short = false;
             foreach ($rule->sources() as $source) {
                 $sources[$source->id] = $source;
                 $allowed = array_merge($allowed, $lineups[$source->id]);
+                // Fewer can move if some of a source had left or a spot of it stayed empty
+                $short = $short || array_any(
+                    $lineups[$source->id],
+                    static fn (mixed $id) : bool => $id instanceof OpenSpot || in_array($id, $withdrawn, true),
+                );
                 if ($rule instanceof BestAcross) {
                     $compared[$source->id] = $source;
                 }
             }
             $ids = $entry->ids('entrants');
             $count = $plan->progressions->count($group, $place);
-            if (null !== $count && count($ids) !== $count) {
+            if (null !== $count && count($ids) !== $count && (count($ids) > $count || !$short)) {
                 throw $entry->invalid(sprintf('the rule moves %d entrants, not %d.', $count, count($ids)), 'entrants');
             }
             $most = $rule->count();
@@ -146,6 +163,9 @@ final readonly class FinishedRound
                 throw $entry->invalid(sprintf('the rule moves at most %d entrants, not %d.', $most, count($ids)), 'entrants');
             }
             $entry->checkMembers($ids, $allowed, 'the source groups of the rule', 'entrants');
+            if ([] !== array_intersect($ids, $withdrawn)) {
+                throw $entry->invalid('nobody who has withdrawn moves on.', 'entrants');
+            }
             $moved[] = $ids;
             if (!$rule instanceof Rest) {
                 array_push($taken, ...$ids);
@@ -158,7 +178,7 @@ final readonly class FinishedRound
             $left = [];
             foreach ($rule->from as $source) {
                 foreach ($lineups[$source->id] as $id) {
-                    if (!in_array($id, $taken, true)) {
+                    if (!$id instanceof OpenSpot && !in_array($id, $taken, true) && !in_array($id, $withdrawn, true)) {
                         $left[] = $id;
                     }
                 }
@@ -169,7 +189,7 @@ final readonly class FinishedRound
         }
 
         $finished = new self($moved, self::tiesFromState($state, $sources, $compared, $lineups));
-        $twice = self::twice($plan, $plan->progressions->lineups($previous + [$round => $finished]));
+        $twice = self::twice($plan, new Lineups($plan, $previous + [$round => $finished], $changes)->byGroup);
         if (null !== $twice) {
             throw $state->invalid($twice, 'moved');
         }

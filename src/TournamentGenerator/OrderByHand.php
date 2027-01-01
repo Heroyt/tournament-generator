@@ -77,6 +77,26 @@ final readonly class OrderByHand implements Change
 
     /**
      * @internal
+     *
+     * @return list<int|string> the ids of the entrants, best first
+     */
+    public function ids() : array {
+        return $this->ids;
+    }
+
+    /**
+     * @internal
+     *
+     * @param list<int|string> $ids
+     *
+     * @return self the order of these ones, as it applies after some have left
+     */
+    public function as(Plan $plan, array $ids) : self {
+        return new self($this->group, array_map($plan->entrant(...), $ids), $this->reason, $ids, $this->round);
+    }
+
+    /**
+     * @internal
      */
     public function names(int|string $id) : bool {
         return in_array($id, $this->ids, true);
@@ -147,7 +167,7 @@ final readonly class OrderByHand implements Change
      *
      * @internal
      *
-     * @param array<list<int|OpenSpot|string>> $lineups  who has each spot, by the id of the group
+     * @param array<list<int|OpenSpot|string>> $lineups  who has or had each spot, by the id of the group
      * @param array<int,mixed>                 $finished by the index of each finished round
      */
     public static function fromState(SavedState $state, Plan $plan, array $lineups, array $finished) : self {

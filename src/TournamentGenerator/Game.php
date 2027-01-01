@@ -17,16 +17,19 @@ final readonly class Game
     /**
      * @internal a tournament makes its games
      *
-     * @param string         $id           the group's id and the number of the game in the group, for example "A-3"
-     * @param int|string     $group        id of the group
-     * @param list<TEntrant> $entrants     who meet, with an open spot where nobody is known yet
-     * @param list<int>      $spots        the spots of the group that meet, in the order of the entrants
-     * @param bool           $deciding     whether it was added to settle a tie: it only orders those who are level,
-     *                                     and counts for nothing else
-     * @param null|string    $cancelReason why it was cancelled and won't be played, null if it isn't cancelled; a
-     *                                     cancelled game counts for nobody
-     * @param bool           $added        whether the organiser added it with addGame(): it counts like the games of
-     *                                     the pairing, and it can be removed again
+     * @param string                                          $id           the group's id and the number of the game in the group, for example "A-3"
+     * @param int|string                                      $group        id of the group
+     * @param list<TEntrant>                                  $entrants     who meet, with an open spot where nobody is known yet
+     * @param list<int>                                       $spots        the spots of the group that meet, in the order of the entrants
+     * @param bool                                            $deciding     whether it was added to settle a tie: it only orders those who are level,
+     *                                                                      and counts for nothing else
+     * @param null|string                                     $cancelReason why it was cancelled and won't be played, null if it isn't cancelled; a
+     *                                                                      cancelled game counts for nobody
+     * @param bool                                            $added        whether the organiser added it with addGame(): it counts like the games of
+     *                                                                      the pairing, and it can be removed again
+     * @param null|Absence                                    $absence      why it isn't played by everybody: it was decided without being played, it
+     *                                                                      isn't played at all or only the others play it; null for any other game
+     * @param list<(TEntrant is OpenSpot ? never : TEntrant)> $withdrawn    those among the entrants who don't play it, as they have withdrawn
      */
     public function __construct(
         public string $id,
@@ -36,6 +39,8 @@ final readonly class Game
         public bool $deciding = false,
         public ?string $cancelReason = null,
         public bool $added = false,
+        public ?Absence $absence = null,
+        public array $withdrawn = [],
     ) {}
 
     /**
@@ -44,7 +49,17 @@ final readonly class Game
      * @return self<TEntrant> the same game, cancelled for the reason or, with null, not cancelled
      */
     public function withCancelReason(?string $cancelReason) : self {
-        return new self($this->id, $this->group, $this->entrants, $this->spots, $this->deciding, $cancelReason, $this->added);
+        return new self(
+            $this->id,
+            $this->group,
+            $this->entrants,
+            $this->spots,
+            $this->deciding,
+            $cancelReason,
+            $this->added,
+            $this->absence,
+            $this->withdrawn,
+        );
     }
 
     /**
@@ -55,7 +70,17 @@ final readonly class Game
      * @return self<TEntrant> the same game between the spots, as they're numbered after its group changed
      */
     public function atSpots(array $spots) : self {
-        return new self($this->id, $this->group, $this->entrants, $spots, $this->deciding, $this->cancelReason, $this->added);
+        return new self(
+            $this->id,
+            $this->group,
+            $this->entrants,
+            $spots,
+            $this->deciding,
+            $this->cancelReason,
+            $this->added,
+            $this->absence,
+            $this->withdrawn,
+        );
     }
 
     /**
@@ -68,7 +93,18 @@ final readonly class Game
      * @return self<TOther> the same game with them
      */
     public function withEntrants(array $entrants) : self {
-        return new self($this->id, $this->group, $entrants, $this->spots, $this->deciding, $this->cancelReason, $this->added);
+        return new self(
+            $this->id,
+            $this->group,
+            $entrants,
+            $this->spots,
+            $this->deciding,
+            $this->cancelReason,
+            $this->added,
+            $this->absence,
+            // Whoever has the same spots now is to be worked out again
+            [],
+        );
     }
 
     /**
@@ -77,7 +113,59 @@ final readonly class Game
      * @return self<TEntrant> the same game as one that was added by hand
      */
     public function asAdded() : self {
-        return new self($this->id, $this->group, $this->entrants, $this->spots, $this->deciding, $this->cancelReason, true);
+        return new self(
+            $this->id,
+            $this->group,
+            $this->entrants,
+            $this->spots,
+            $this->deciding,
+            $this->cancelReason,
+            true,
+            $this->absence,
+            $this->withdrawn,
+        );
+    }
+
+    /**
+     * @internal
+     *
+     * @template TOther of Entrant
+     *
+     * @param list<TOther> $withdrawn
+     *
+     * @return self<TEntrant|TOther> the same game with who is missing in it
+     */
+    public function withAbsence(?Absence $absence, array $withdrawn) : self {
+        return new self(
+            $this->id,
+            $this->group,
+            $this->entrants,
+            $this->spots,
+            $this->deciding,
+            $this->cancelReason,
+            $this->added,
+            $absence,
+            $withdrawn,
+        );
+    }
+
+    /**
+     * @internal
+     *
+     * @return bool whether somebody plays it or has played it: it isn't cancelled, deleted, decided without being
+     *              played or left out
+     */
+    public function isInPlay() : bool {
+        return null === $this->cancelReason && (null === $this->absence || Absence::OthersPlay === $this->absence);
+    }
+
+    /**
+     * @internal
+     *
+     * @return bool whether it takes time and counts for somebody: as isInPlay(), also if it's decided
+     */
+    public function counts() : bool {
+        return null === $this->cancelReason && Absence::NotPlayed !== $this->absence && Absence::Deleted !== $this->absence;
     }
 
     /**
@@ -87,6 +175,34 @@ final readonly class Game
      */
     public function number() : int {
         return (int) substr($this->id, (int) strrpos($this->id, '-') + 1);
+    }
+
+    /**
+     * @internal
+     *
+     * @return self<TEntrant> the game between those who are there, if its round has started and some spot of it stays
+     *                        empty: as long as two are left and somebody plays it
+     */
+    public function withoutEmptySpots() : self {
+        if (Absence::NotPlayed === $this->absence || $this->allEntrantsKnown()) {
+            return $this;
+        }
+        $entrants = array_filter($this->entrants, static fn (Entrant|OpenSpot $one) : bool => $one instanceof Entrant);
+        if (count($entrants) < 2) {
+            return $this;
+        }
+
+        return new self(
+            $this->id,
+            $this->group,
+            array_values($entrants),
+            array_values(array_intersect_key($this->spots, $entrants)),
+            $this->deciding,
+            $this->cancelReason,
+            $this->added,
+            $this->absence,
+            $this->withdrawn,
+        );
     }
 
     /**

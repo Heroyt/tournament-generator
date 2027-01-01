@@ -18,6 +18,7 @@ use TournamentGenerator\Table;
 use TournamentGenerator\TableRow;
 use TournamentGenerator\Tables;
 use TournamentGenerator\Tie;
+use TournamentGenerator\Tournament\Change;
 use TournamentGenerator\Tournament\Lineups;
 
 /**
@@ -89,6 +90,7 @@ final readonly class Selection
 
     /**
      * @param Lineups                                                  $lineups  who has each spot before the round is finished
+     * @param list<Change>                                             $changes  what was done by hand, which says who has left
      * @param Closure(array<Group>,bool):array<Table>                  $byHand   tables of groups, by id, with their orders by
      *                                                                           hand or without them
      * @param Closure(list<TableRow>,list<OrderByHand>):list<TableRow> $across   ranks rows of different groups of the round
@@ -99,6 +101,7 @@ final readonly class Selection
         private Plan $plan,
         private int $round,
         private Lineups $lineups,
+        private array $changes,
         private Closure $byHand,
         Closure $across,
         array $orders,
@@ -120,7 +123,8 @@ final readonly class Selection
         }
         $this->sources = $sources;
         $this->idOf = $idOf;
-        $this->tables = $byHand($sources, true);
+        // The rules don't see those who have left, so the next ones move on
+        $this->tables = array_map(static fn (Table $table) : Table => $table->standing(), $byHand($sources, true));
         $this->across = $across;
         $this->orders = $orders;
         $this->ordered = static fn (TableRow ...$rows) : array => $across(array_values($rows), $orders);
@@ -412,7 +416,7 @@ final readonly class Selection
      * hand, that tie is named.
      */
     private function refusedAsTheyAre(string $problem) : CannotFinishRoundException {
-        $tables = ($this->byHand)($this->sources, false);
+        $tables = array_map(static fn (Table $table) : Table => $table->standing(), ($this->byHand)($this->sources, false));
         $works = fn (Ordering $ordering) : bool => !is_string($this->possible($ordering));
         // First the orders of the groups are kept, then the orders across groups, and then neither
         $orderings = (function () use ($tables) : Generator {
@@ -790,7 +794,7 @@ final readonly class Selection
         if (is_string($moved)) {
             return $moved;
         }
-        $lineups = $this->plan->progressions->lineups($this->previous + [$this->round => new FinishedRound($moved, [])]);
+        $lineups = new Lineups($this->plan, $this->previous + [$this->round => new FinishedRound($moved, [])], $this->changes)->byGroup;
 
         return FinishedRound::twice($this->plan, $lineups) ?? $moved;
     }
@@ -866,7 +870,9 @@ final readonly class Selection
         $allowed = [];
         foreach ($rule->sources() as $source) {
             foreach ($this->lineups->known($source->id) as $id) {
-                $allowed[$id] = $id;
+                if (!$this->lineups->departures->hasLeft($id)) {
+                    $allowed[$id] = $id;
+                }
             }
         }
 
@@ -884,7 +890,7 @@ final readonly class Selection
         }
         $count = $this->plan->progressions->count($group, $entry);
         $most = $count ?? $rule->count();
-        if (null === $problem && null !== $count && count($ids) !== $count) {
+        if (null === $problem && null !== $count && count($ids) !== $count && (count($ids) > $count || !$this->isShort($rule))) {
             $problem = sprintf('%d entrants instead of %d', count($ids), $count);
         } elseif (null === $problem && null !== $most && count($ids) > $most) {
             $problem = sprintf('%d entrants, more than its %d', count($ids), $most);
@@ -895,6 +901,17 @@ final readonly class Selection
             var_export($rule::type(), true),
             Id::shown($group->id),
             $problem,
+        );
+    }
+
+    /**
+     * Whether a source of the rule has fewer to choose from than it has spots, as entrants have left or spots stayed
+     * empty. Then the rule may move fewer, and the places it can't fill stay empty.
+     */
+    private function isShort(ProgressionRule $rule) : bool {
+        return array_any(
+            $rule->sources(),
+            fn (Group $source) : bool => count($this->tables[$source->id]->rows) < count($this->lineups->byGroup[$source->id]),
         );
     }
 

@@ -6,16 +6,19 @@ namespace TournamentGenerator\Tournament;
 
 use TournamentGenerator\Entrant;
 use TournamentGenerator\Exception\InvalidPlanException;
+use TournamentGenerator\FinishedRound;
 use TournamentGenerator\Game;
 use TournamentGenerator\Id;
 use TournamentGenerator\IdentifiedEntrant;
 use TournamentGenerator\LateEntrant;
-use TournamentGenerator\OpenSpot;
 use TournamentGenerator\OrderByHand;
 use TournamentGenerator\Plan;
+use TournamentGenerator\Progression\ProgressionRule;
+use TournamentGenerator\Replacement;
 use TournamentGenerator\Result;
 use TournamentGenerator\SavedState;
 use TournamentGenerator\SimpleEntrant;
+use TournamentGenerator\Withdrawal;
 
 /**
  * The saved list of what was done by hand, and what it says about the games.
@@ -25,56 +28,180 @@ use TournamentGenerator\SimpleEntrant;
 final readonly class SavedChanges
 {
     /**
-     * Late entrants are read before everything else that depends on who has which spot.
+     * Late entrants, withdrawals and replacements are read before everything else that depends on who has which spot.
      *
      * @param array<Entrant> $objects the application's objects, by id
      *
-     * @return array{Plan,array<LateEntrant>} the plan with them, and the changes by their place in the list
+     * @return array{Plan,array<LateEntrant|Replaced|Withdrawn>} the plan with the late entrants and those who came in,
+     *                                                           and the changes by their place in the list
      */
-    public static function lateEntrants(SavedState $saved, Plan $plan, array $objects) : array {
-        $late = [];
+    public static function lineups(SavedState $saved, Plan $plan, array $objects) : array {
+        $changes = $late = [];
+        // Everyone who has come into the tournament so far, with the type of the id
+        $known = [];
+        foreach ($plan->groups as $group) {
+            foreach ($group->entries as $entry) {
+                if (!$entry instanceof ProgressionRule) {
+                    $known[] = $entry;
+                }
+            }
+        }
         foreach ($saved->maps('changes') as $place => $entry) {
-            if (LateEntrant::KIND !== $entry->string('change')) {
-                continue;
-            }
-            $entry->only('change', 'group', 'entrant');
-            $groupId = $entry->id('group');
-            // Not the text "7" for the group 7, or the id would come back with another type
-            if (($plan->groups[$groupId] ?? null)?->id !== $groupId) {
-                throw $entry->invalid(sprintf('the plan has no group %s.', Id::shown($groupId)), 'group');
-            }
-            $id = $entry->id('entrant');
-            if (is_string($id) && 1 !== preg_match('//u', $id)) {
-                throw $entry->invalid('an id has to be valid UTF-8 text.', 'entrant');
-            }
+            $kind = $entry->string('change');
+            if (LateEntrant::KIND === $kind) {
+                $entry->only('change', 'group', 'entrant');
+                $groupId = $entry->id('group');
+                // Not the text "7" for the group 7, or the id would come back with another type
+                if (($plan->groups[$groupId] ?? null)?->id !== $groupId) {
+                    throw $entry->invalid(sprintf('the plan has no group %s.', Id::shown($groupId)), 'group');
+                }
+                $id = self::newId($entry, 'entrant');
+                self::refuseLeft($entry, new Departures(array_values($changes)), $id, 'entrant');
 
-            try {
-                $plan = $plan->withLateEntrant($groupId, new IdentifiedEntrant($id, $objects[$id] ?? new SimpleEntrant($id)));
-            } catch (InvalidPlanException $e) {
-                throw $entry->invalid($e->getMessage(), 'entrant', $e);
+                try {
+                    $plan = $plan->withLateEntrant($groupId, new IdentifiedEntrant($id, $objects[$id] ?? new SimpleEntrant($id)));
+                } catch (InvalidPlanException $e) {
+                    throw $entry->invalid($e->getMessage(), 'entrant', $e);
+                }
+                $late[$place] = [$groupId, $id];
+                $known[] = $id;
+                // A placeholder keeps the place, the object follows
+                $changes[$place] = new LateEntrant($groupId, new SimpleEntrant($id), $id);
+            } elseif (Withdrawn::KIND === $kind) {
+                $entry->only('change', 'entrant', 'games', 'finished');
+                $id = self::knownId($entry, new Departures(array_values($changes)), $known);
+                $name = $entry->string('games');
+                $games = Withdrawal::tryFrom($name) ?? throw $entry->invalid(
+                    sprintf('there is no withdrawal of the kind %s.', var_export($name, true)),
+                    'games',
+                );
+                $changes[$place] = new Withdrawn($id, $games, self::finishedList($entry));
+            } elseif (Replaced::KIND === $kind) {
+                $entry->only('change', 'entrant', 'by', 'results', 'finished', 'kept');
+                $departures = new Departures(array_values($changes));
+                // Who has withdrawn can be replaced, who has been replaced can't
+                $id = $entry->id('entrant');
+                if (!in_array($id, $known, true) || null !== $departures->replacedBy($id)) {
+                    throw $entry->invalid(
+                        sprintf('%s has to be an entrant who has a spot to give up.', Id::shown($id)),
+                        'entrant',
+                    );
+                }
+                $by = self::newId($entry, 'by');
+                if ((string) $by === (string) $id || null !== $departures->withdrawalOf($by)) {
+                    throw $entry->invalid(
+                        sprintf("%s can't come in for %s.", Id::shown($by), Id::shown($id)),
+                        'by',
+                    );
+                }
+                $name = $entry->string('results');
+                $results = Replacement::tryFrom($name) ?? throw $entry->invalid(
+                    sprintf('there is no replacement of the kind %s.', var_export($name, true)),
+                    'results',
+                );
+                $kept = $entry->strings('kept');
+                if (count(array_unique($kept)) < count($kept)) {
+                    throw $entry->invalid('a game is there twice.', 'kept');
+                }
+
+                try {
+                    $plan = $plan->withSubstitute(new IdentifiedEntrant($by, $objects[$by] ?? new SimpleEntrant($by)));
+                } catch (InvalidPlanException $e) {
+                    throw $entry->invalid($e->getMessage(), 'by', $e);
+                }
+                $known[] = $by;
+                $changes[$place] = new Replaced($id, $by, $results, self::finishedList($entry), $kept);
             }
-            $late[$place] = [$groupId, $id];
+        }
+        // The objects are only now the final ones, a late one can stand in place of a plain id
+        foreach ($late as $place => [$group, $id]) {
+            $changes[$place] = new LateEntrant($group, $plan->entrant($id), $id);
         }
 
-        // The objects are only now the final ones, a late one can stand in place of a plain id
-        return [
-            $plan,
-            array_map(
-                static fn (array $one) : LateEntrant => new LateEntrant($one[0], $plan->entrant($one[1]), $one[1]),
-                $late,
-            ),
-        ];
+        return [$plan, $changes];
     }
 
     /**
-     * @param array<int,string>                $paths    where the entries were in a converted state, by their place in the list
-     * @param array<list<int|OpenSpot|string>> $lineups  who has each spot, by the id of the group
-     * @param array<int,mixed>                 $finished by the index of each finished round
-     * @param array<Game>                      $games    the saved ones, by id
-     * @param array<Game>                      $removed  deciding games that finishing a round removed, by id: the
-     *                                                   changes that added them stay
-     * @param array<string,Result>             $results  by the id of the game
-     * @param array<LateEntrant>               $late     see lateEntrants()
+     * What withdrawals and replacements say about rounds and spots has to fit, once the finished rounds are read.
+     *
+     * @param array<LateEntrant|Replaced|Withdrawn> $changes  see lineups()
+     * @param array<int,mixed>                      $finished by the index of each finished round
+     */
+    public static function checkDepartures(
+        SavedState $saved,
+        Plan $plan,
+        Lineups $lineups,
+        array $changes,
+        array $finished,
+    ) : void {
+        foreach ($changes as $place => $change) {
+            if (!$change instanceof Withdrawn && !$change instanceof Replaced) {
+                continue;
+            }
+            foreach ($change->finished as $i => $round) {
+                if (!isset($finished[$round])) {
+                    throw $saved->invalid(
+                        sprintf('%d has to be a finished round.', $round),
+                        "changes.{$place}.finished.{$i}",
+                    );
+                }
+            }
+        }
+        $twice = FinishedRound::twice($plan, $lineups->byGroup);
+        if (null !== $twice) {
+            throw $saved->invalid($twice, 'changes');
+        }
+    }
+
+    private static function newId(SavedState $entry, string $key) : int|string {
+        $id = $entry->id($key);
+        if (is_string($id) && 1 !== preg_match('//u', $id)) {
+            throw $entry->invalid('an id has to be valid UTF-8 text.', $key);
+        }
+
+        return $id;
+    }
+
+    /**
+     * @param list<int|string> $known
+     */
+    private static function knownId(SavedState $entry, Departures $departures, array $known) : int|string {
+        $id = $entry->id('entrant');
+        if (!in_array($id, $known, true)) {
+            throw $entry->invalid(sprintf('the state has no entrant %s.', Id::shown($id)), 'entrant');
+        }
+        self::refuseLeft($entry, $departures, $id, 'entrant');
+
+        return $id;
+    }
+
+    private static function refuseLeft(SavedState $entry, Departures $departures, int|string $id, string $key) : void {
+        if (null !== $departures->find($id)) {
+            throw $entry->invalid(sprintf('the entrant %s has left already.', Id::shown($id)), $key);
+        }
+    }
+
+    /**
+     * @return list<int> the indices of finished rounds, whether they are is checked once those are read
+     */
+    private static function finishedList(SavedState $entry) : array {
+        $rounds = $entry->ints('finished');
+        if (count(array_unique($rounds)) < count($rounds)) {
+            throw $entry->invalid('a round is there twice.', 'finished');
+        }
+
+        return $rounds;
+    }
+
+    /**
+     * @param array<int,string>                     $paths         where the entries were in a converted state, by their place in the list
+     * @param Lineups                               $lineups       who has each spot
+     * @param array<int,mixed>                      $finished      by the index of each finished round
+     * @param array<Game>                           $games         the saved ones, by id
+     * @param array<Game>                           $removed       deciding games that finishing a round removed, by id: the
+     *                                                             changes that added them stay
+     * @param array<string,Result>                  $results       by the id of the game
+     * @param array<LateEntrant|Replaced|Withdrawn> $lineupChanges see lineups()
      *
      * @return array{list<Change>,array<Game>} the changes, and the games with what they say about them; whether the
      *                                         games named by moves were there is checked later
@@ -83,14 +210,19 @@ final readonly class SavedChanges
         SavedState $saved,
         array $paths,
         Plan $plan,
-        array $lineups,
+        Lineups $lineups,
         array $finished,
         array $games,
         array $removed,
         array $results,
-        array $late,
+        array $lineupChanges,
     ) : array {
         $changes = $orders = $added = $moved = [];
+        // An order can name somebody who has been replaced since
+        $held = [];
+        foreach ($plan->groups as $group) {
+            $held[$group->id] = $lineups->held($group->id);
+        }
         foreach ($saved->maps('changes') as $place => $entry) {
             if (isset($paths[$place])) {
                 $entry = $entry->at($paths[$place]);
@@ -99,7 +231,7 @@ final readonly class SavedChanges
 
             switch ($kind) {
                 case OrderByHand::KIND:
-                    $order = OrderByHand::fromState($entry, $plan, $lineups, $finished);
+                    $order = OrderByHand::fromState($entry, $plan, $held, $finished);
                     if (array_any($orders, $order->isOfSameEntrants(...))) {
                         throw $entry->invalid('the state already has an order of these entrants.', 'entrants');
                     }
@@ -107,8 +239,15 @@ final readonly class SavedChanges
 
                     break;
 
+                case Withdrawn::KIND:
+                case Replaced::KIND:
+                    $changes[] = $lineupChanges[$place];
+
+                    break;
+
                 case LateEntrant::KIND:
-                    $change = $late[$place];
+                    $change = $lineupChanges[$place];
+                    assert($change instanceof LateEntrant);
                     $round = $plan->roundOf($change->group);
                     if (!$plan->hasStarted($round, $finished)) {
                         throw $entry->invalid(

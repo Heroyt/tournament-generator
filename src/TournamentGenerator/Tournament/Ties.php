@@ -77,7 +77,11 @@ final readonly class Ties
         $changes = array_values(
             array_filter(
                 $this->state->changes,
-                static fn (Change $other) : bool => !$other instanceof OrderByHand || !$order->isOfSameEntrants($other),
+                function (Change $other) use ($order) : bool {
+                    $standing = $other instanceof OrderByHand ? $this->state->standingOrder($other) : null;
+
+                    return null === $standing || !$order->isOfSameEntrants($standing);
+                },
             )
         );
 
@@ -193,7 +197,7 @@ final readonly class Ties
         return array_values(
             array_filter(
                 $this->state->games,
-                fn (Game $game) : bool => $game->deciding && null === $game->cancelReason && null === $this->levelIn($game),
+                fn (Game $game) : bool => $game->deciding && $game->isInPlay() && null === $this->levelIn($game),
             )
         );
     }
@@ -205,7 +209,18 @@ final readonly class Ties
      * @return null|list<Entrant> null if they aren't level
      */
     public function levelIn(Game $game) : ?array {
-        return self::tieOf($this->tiesOf($this->state->group($game->group), deciding: false), $game->entrants);
+        // Those who have left don't have to be separated from anybody
+        $playing = array_values(
+            array_filter(
+                $game->entrants,
+                static fn (Entrant|OpenSpot $entrant) : bool => $entrant instanceof Entrant
+                    && !in_array($entrant, $game->withdrawn, true),
+            )
+        );
+
+        return count($playing) < 2
+            ? null
+            : self::tieOf($this->tiesOf($this->state->group($game->group), deciding: false), $playing);
     }
 
     /**
@@ -222,13 +237,25 @@ final readonly class Ties
      */
     private function tiesAcross(int $round) : array {
         $ties = [];
+        // In a finished round, those who left since were there when it was decided
+        $gone = null;
+        if (isset($this->state->finished[$round])) {
+            $gone = [];
+            foreach ($this->state->plan->rounds[$round]->groups as $group) {
+                foreach ($this->state->members($group->id) as $id) {
+                    if ($this->state->lineups->departures->hasLeftDuring($id, $round)) {
+                        $gone[spl_object_id($this->state->plan->entrant($id))] = true;
+                    }
+                }
+            }
+        }
         foreach ($this->state->plan->progressions->rulesAfter($round) as [, , $rule]) {
             if (!$rule instanceof BestAcross) {
                 continue;
             }
             $rows = $rule->compared(
                 new Tables(
-                    $this->tables->ofGroups($rule->from),
+                    array_map(static fn (Table $table) : Table => $table->standing($gone), $this->tables->ofGroups($rule->from)),
                     fn (TableRow ...$rows) : array => $this->tables->across($round, array_values($rows), []),
                 ),
             );
@@ -294,7 +321,7 @@ final readonly class Ties
             }
         }
 
-        return self::members($known, $entrants, sprintf('Group %s', Id::shown($group->id)));
+        return self::members($known, $this->left($known), $entrants, sprintf('Group %s', Id::shown($group->id)));
     }
 
     /**
@@ -327,7 +354,9 @@ final readonly class Ties
      * @return non-empty-list<int|string> their ids as they were when the tournament started
      */
     private function membersOfRound(int $round, array $entrants) : array {
-        return self::members($this->knownInRound($round), $entrants, ucfirst($this->state->plan->roundName($round)));
+        $known = $this->knownInRound($round);
+
+        return self::members($known, $this->left($known), $entrants, ucfirst($this->state->plan->roundName($round)));
     }
 
     /**
@@ -406,13 +435,23 @@ final readonly class Ties
     }
 
     /**
+     * @param list<int|string> $known
+     *
+     * @return list<int|string> those among them who have left the tournament
+     */
+    private function left(array $known) : array {
+        return array_values(array_filter($known, $this->state->lineups->departures->hasLeft(...)));
+    }
+
+    /**
      * @param list<int|string>          $known    those who can be named
+     * @param list<int|string>          $left     those among them who have left
      * @param array<Entrant|int|string> $entrants two or more of them
      * @param string                    $where    what has them, for the messages
      *
      * @return non-empty-list<int|string> their ids as they were when the tournament started
      */
-    private static function members(array $known, array $entrants, string $where) : array {
+    private static function members(array $known, array $left, array $entrants, string $where) : array {
         $ids = [];
         foreach ($entrants as $entrant) {
             $id = self::idAmong($known, $entrant) ?? throw new InvalidSettlementException(
@@ -422,6 +461,11 @@ final readonly class Ties
                     Id::shown($entrant instanceof Entrant ? $entrant->id() : $entrant),
                 )
             );
+            if (in_array($id, $left, true)) {
+                throw new InvalidSettlementException(
+                    sprintf('%s: the entrant %s has left the tournament, there is nothing to settle.', $where, Id::shown($id))
+                );
+            }
             if (in_array($id, $ids, true)) {
                 throw new InvalidSettlementException(
                     sprintf('%s: the entrant %s is named twice.', $where, Id::shown($id))
